@@ -1,8 +1,9 @@
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 
-import type {compile as compileUnit, CompileHarnessData} from '@domain/compile'
+import type {compile as compileUnit, CompileHarnessData, CompileInputs, CompileManifest} from '@domain/compile'
 import {
+  COMPILE_INPUT_PARTS,
   COMPILE_STATUSES,
   COMPILE_SUPPORT,
   compileManifestDocument,
@@ -42,6 +43,7 @@ import {
   PLUGIN_LOCK_PATHS,
   PLUGIN_REGISTRARS,
   pluginCacheFiles,
+  readCompileManifest,
   readPluginLock,
   serializePluginLock,
   SKIP_REASONS,
@@ -154,6 +156,14 @@ export async function planPlugins(input: {
     }),
   )
   const retainedHarnesses = PLUGIN_HARNESS_IDS.filter((harness) => !input.enabled.has(harness))
+  const manifestDir = join(root, COMPILE_MANIFEST_DIRS[scope])
+  // A manifest counts only while it records the inputs of the lock entry it was written with.
+  const previousManifests: Partial<Record<PluginHarnessId, CompileManifest>> = {}
+  for (const harness of PLUGIN_HARNESS_IDS) {
+    const manifest = await readCompileManifest(manifestDir, harness)
+    const entry = lock.compile?.[harness]
+    if (manifest && entry?.enabled && manifest.inputs === entry.inputs) previousManifests[harness] = manifest
+  }
   const result = await lockPlugins({
     plugins: input.plugins,
     lock,
@@ -162,7 +172,13 @@ export async function planPlugins(input: {
     defaultHarnesses: [...input.enabled],
     retain: retainedHarnesses,
     deliver,
-    compile: {scope, config: compileConfig, support: compileSupport, run: input.compileRun},
+    compile: {
+      scope,
+      config: compileConfig,
+      support: compileSupport,
+      manifests: previousManifests,
+      run: input.compileRun,
+    },
   })
   // The generated Droid rules hook spawns node; fail before any write when a supported standalone install lacks it.
   const rulesPlugins = result.plugins
@@ -177,11 +193,11 @@ export async function planPlugins(input: {
   // Sync discipline (spec 0005 §5): decide each harness's compile lock entry, report line and output check.
   const compileNotes: CompileNote[] = []
   const compileMap: Record<string, CompileLockEntry> = {}
-  const manifestDir = join(root, COMPILE_MANIFEST_DIRS[scope])
+  const frozenManifests: PluginHarnessId[] = []
   for (const harness of PLUGIN_HARNESS_IDS) {
     const previous = lock.compile?.[harness]
-    const compiled = result.compiles[harness]
-    if (!compiled) {
+    const fresh = result.compileLock[harness]
+    if (!fresh) {
       if (compileConfig.enabled && capable.some((definition) => definition.id === harness) && !compileSupport[harness])
         compileNotes.push({harness, unsupported: true})
       else if (
@@ -190,12 +206,18 @@ export async function planPlugins(input: {
         compileSupport[harness]
       )
         compileMap[harness] = {enabled: false, compiler: COMPILER_VERSION}
-      else if (previous && retainedHarnesses.includes(harness))
-        // A frozen disabled harness keeps its compile entry; an enabled harness whose unit went away loses it.
+      else if (previous && retainedHarnesses.includes(harness)) {
+        // A frozen disabled harness keeps its compile entry and manifest, so re-enabling it later can still name
+        // the input that changed; an enabled harness whose unit went away loses both.
         compileMap[harness] = previous
+        if (previousManifests[harness]) frozenManifests.push(harness)
+      }
       continue
     }
-    compileMap[harness] = result.compileLock[harness]
+    compileMap[harness] = fresh
+    const compiled = result.compiles[harness]
+    // Reused unit: inputs unchanged and the locked outputs installed verbatim from the cache.
+    if (!compiled) continue
     const listed = compiled.components.filter((row) => row.status === COMPILE_STATUSES.LISTED).length
     const deferred = compiled.components.filter((row) => row.status === COMPILE_STATUSES.DEFERRED).length
     if (!previous) {
@@ -204,8 +226,18 @@ export async function planPlugins(input: {
       if (lock.sourceVersion === 1) compileNotes.push({harness, upgrade: {listed, deferred}})
     } else if (!previous.enabled) {
       compileNotes.push({harness, recompiled: 'compile re-enabled'})
-    } else if (previous.inputs !== result.compileLock[harness].inputs) {
-      compileNotes.push({harness, recompiled: recompileReason(previous, lock, result.plugins, harness)})
+    } else if (previous.inputs !== fresh.inputs) {
+      compileNotes.push({
+        harness,
+        recompiled: recompileReason({
+          previous,
+          previousManifest: previousManifests[harness],
+          current: result.compileInputs[harness],
+          lock,
+          plugins: result.plugins,
+          harness,
+        }),
+      })
     } else {
       // Inputs unchanged: the compiler must reproduce the locked outputs byte for byte, else the build is broken.
       for (const plugin of result.plugins) {
@@ -261,10 +293,10 @@ export async function planPlugins(input: {
 
   // Compile manifests (spec 0005 §2): one document per compiled harness; stale harness manifests are pruned.
   const manifestFiles = new Map<string, ManagedFile>()
-  for (const [harness, compiled] of Object.entries(result.compiles)) {
+  for (const [harness, inputs] of Object.entries(result.compileInputs)) {
     const variant = finalLock.variants[harness]
-    const inputs = result.compileLock[harness]?.inputs
-    if (!variant || !inputs) continue
+    const components = result.compiles[harness]?.components ?? previousManifests[harness as PluginHarnessId]?.components
+    if (!variant || !components) continue
     manifestFiles.set(`${harness}.json`, {
       path: join(COMPILE_MANIFEST_DIRS[scope], `${harness}.json`),
       content: serializeCompileManifest(
@@ -274,12 +306,17 @@ export async function planPlugins(input: {
           enabled: true,
           compiler: COMPILER_VERSION,
           inputs,
-          components: compiled.components,
+          components,
           variant,
         }),
       ),
     })
   }
+  for (const harness of frozenManifests)
+    manifestFiles.set(`${harness}.json`, {
+      path: join(COMPILE_MANIFEST_DIRS[scope], `${harness}.json`),
+      content: serializeCompileManifest(previousManifests[harness]!),
+    })
   if (manifestFiles.size)
     manifestFiles.set('.gitignore', {
       path: join(COMPILE_MANIFEST_DIRS[scope], '.gitignore'),
@@ -323,18 +360,27 @@ export async function planPlugins(input: {
 }
 
 /**
- * Names which compile input changed when a relock happens with an unchanged compiler (spec 0005 §5: the sync
- * line says "recompiled for <harness>: <which input changed>"). Plugin-pair changes win over the config part,
- * matching the order sync acts on them.
+ * Names which compile input changed (spec 0005 §5: the sync line says "recompiled for <harness>: <which input
+ * changed>"). The previous manifest's per-part hashes are authoritative: they belong to the compile the lock entry
+ * records, even when the lock's plugin entries moved on while the harness was disabled. Without one, the lock's
+ * plugin pairs stand in. Plugin changes win over the config part, matching the order sync acts on them.
  */
-function recompileReason(
-  previous: CompileLockEntry,
-  lock: PluginLock,
-  plugins: readonly LockedPlugin[],
-  harness: PluginHarnessId,
-): string {
+function recompileReason(input: {
+  previous: CompileLockEntry
+  previousManifest: CompileManifest | undefined
+  current: CompileInputs
+  lock: PluginLock
+  plugins: readonly LockedPlugin[]
+  harness: PluginHarnessId
+}): string {
+  const {previous, previousManifest, current, lock, plugins, harness} = input
   if (previous.compiler !== COMPILER_VERSION)
     return `the compiler version changed (${previous.compiler} -> ${COMPILER_VERSION})`
+  if (previousManifest) {
+    if (previousManifest.inputParts[COMPILE_INPUT_PARTS.PLUGINS] !== current.parts[COMPILE_INPUT_PARTS.PLUGINS])
+      return 'the plugin set changed'
+    return 'the compile config changed'
+  }
   const lockedPairs = lock.plugins
     .filter((entry) => entry.outputs[harness] !== undefined)
     .map((entry) => [entry.name, entry.contentHash])

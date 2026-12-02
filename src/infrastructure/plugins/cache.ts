@@ -47,6 +47,20 @@ export async function readCachedPlugin(cacheRoot: string, entry: PluginLockEntry
 }
 
 /**
+ * The cached emitted plugin directory of one harness for a lock entry (at its emitted version), or null when it is
+ * missing or unreadable. The caller verifies it against the locked `outputs` hash.
+ */
+export async function readCachedOutput(
+  cacheRoot: string,
+  entry: PluginLockEntry,
+  harness: string,
+): Promise<PluginFile[] | null> {
+  const dir = join(cacheRoot, entry.name, entry.emitted?.[harness] ?? entry.version, harness)
+  if (!existsSync(dir)) return null
+  return readPluginFiles(dir).catch(() => null)
+}
+
+/**
  * Cache directories (`<name>` or `<name>/<version>`) that no lock entry references. Only plugin-name directories
  * count, so the marketplace catalogs (`.claude-plugin/`, `.factory-plugin/`) beside them are never pruned.
  */

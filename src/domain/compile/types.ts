@@ -1,4 +1,5 @@
 import type {PluginHarnessId, PluginPackage, PluginScope} from '../plugins/types'
+import type {CompileInputPart} from './inputs'
 
 export const COMPILE_STATUSES = {LISTED: 'listed', DEFERRED: 'deferred', PRUNED: 'pruned', INVALID: 'invalid'} as const
 export type CompileStatus = (typeof COMPILE_STATUSES)[keyof typeof COMPILE_STATUSES]
@@ -36,6 +37,9 @@ export interface CompileManifest {
   compiler: number
   /** `sha256:…` over the compile inputs (spec 0005 §5). */
   inputs: string
+  /** The per-part hashes `inputs` covers, so a later sync can name the input that changed even when the lock's
+   * plugin entries moved on while this harness was disabled. */
+  inputParts: Record<CompileInputPart, string>
   components: ManifestComponent[]
   /** Budget outcome; null until issue 4. */
   budget: {used: number; limit: number | null; measuredCap: number | null} | null

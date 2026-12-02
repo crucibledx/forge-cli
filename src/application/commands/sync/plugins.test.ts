@@ -184,9 +184,28 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     expect((error as Error).message).toContain('upgrade forge')
   })
 
-  it('fails with CompileMismatch when the inputs are unchanged but the output differs', async () => {
+  it('AC-3 installs the locked outputs verbatim on a warm cache with unchanged inputs, without compiling', async () => {
+    await writeHello()
+    const first = await plan()
+    await commit(first)
+    const warm = await plan({
+      compileRun: () => {
+        throw new Error('compile must not run when the inputs are unchanged and the cache is warm')
+      },
+    })
+    expect(warm.report?.compile).toEqual([])
+    expect(warm.prune).toEqual([])
+    // Lock, manifests and emitted trees are byte-identical to what the first sync wrote.
+    const contents = (p: PluginPlan) =>
+      new Map(files(p).map((file) => [file.path, Buffer.from(file.content).toString()]))
+    expect(contents(warm)).toEqual(contents(first))
+  })
+
+  it('AC-3 fails with CompileMismatch when the inputs are unchanged but a recompile of a damaged cache differs', async () => {
     await writeHello()
     await commit(await plan())
+    // A cached tree that no longer hashes to its locked output is a cache miss, not a reusable tree.
+    await writeFile(join(dir(), '.crucible', 'plugins', 'hello', '1.0.0', 'droid', 'skills', 'hello', 'SKILL.md'), 'x')
     const changed = await plan({
       compileRun: (input) => ({
         packages: input.packages.map((pkg) => ({pkg, changed: true})),
@@ -197,6 +216,19 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     expect(changed).toBeInstanceOf(CommandError)
     expect((changed as Error).message).toContain('does not match the locked outputs')
     expect((changed as Error).message).toContain('"hello"')
+  })
+
+  it('AC-3 names the plugin change when a harness disabled across a plugin change is re-enabled', async () => {
+    await writeHello()
+    await commit(await plan())
+    await writeHello('Hello again\n')
+    // Droid is disabled while the plugin changes: its compile entry and manifest stay frozen with the old inputs.
+    const disabled = await plan({enabled: new Set(['claude-code'])})
+    expect(disabled.report?.compile).toEqual([{harness: 'claude-code', recompiled: 'the plugin set changed'}])
+    expect(disabled.prune).not.toContain(join('.crucible', 'compile', 'droid.json'))
+    await commit(disabled)
+    const reenabled = await plan()
+    expect(reenabled.report?.compile).toEqual([{harness: 'droid', recompiled: 'the plugin set changed'}])
   })
 
   it('recompiles on a cache miss and must reproduce the locked outputs, else CompileMismatch', async () => {

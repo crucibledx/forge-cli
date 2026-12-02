@@ -27,7 +27,8 @@ const component = (
   kind,
   name,
   origin: '',
-  root: path,
+  // A skill's root is its directory; every other markdown kind is a single file.
+  root: kind === 'skill' ? path.slice(0, path.lastIndexOf('/')) : path,
   files: [{path, content: enc(text)}],
 })
 
@@ -194,6 +195,80 @@ describe('link pass (spec 0005 §3)', () => {
     const required = linkComponents([pkg('p', '1.0.0', [helper, needing])], 'droid')
     expect(required.find((entry) => entry.id === 'p/command/need')?.deps).toEqual(['p/skill/helper'])
   })
+
+  it('reads a skill from its SKILL.md even when a bundled file sorts before it', () => {
+    const skill: PluginComponent = {
+      kind: 'skill',
+      name: 'deploy',
+      origin: '',
+      root: 'skills/deploy',
+      files: [
+        {path: 'skills/deploy/README.md', content: enc('See /ghost-helper and requires nothing.\n')},
+        {path: 'skills/deploy/SKILL.md', content: enc('---\nname: deploy\nrequires: [setup]\n---\n\nBody.\n')},
+      ],
+    }
+    const [linked] = linkComponents([pkg('p', '1.0.0', [skill, setupAgent])], 'droid')
+    expect(linked.deps).toEqual(['p/agent/setup'])
+    expect(linked.diagnostics).toEqual([])
+  })
+
+  it('reads subagent_type from frontmatter and from quoted JSON keys in the body, warning on misses in both', () => {
+    const frontmatter = component('command', 'fm', '---\nname: fm\nsubagent_type: setup\n---\n', 'commands/fm.md')
+    const json = component('command', 'js', '---\nname: js\n---\n\n{"subagent_type": "setup"}\n', 'commands/js.md')
+    const missing = component(
+      'command',
+      'miss',
+      '---\nname: miss\nsubagent_type: ghost\n---\n\n{"subagent_type": "phantom"}\n',
+      'commands/miss.md',
+    )
+    const linked = linkComponents([pkg('p', '1.0.0', [frontmatter, json, missing, setupAgent])], 'droid')
+    const byId = new Map(linked.map((entry) => [entry.id, entry]))
+    expect(byId.get('p/command/fm')?.deps).toEqual(['p/agent/setup'])
+    expect(byId.get('p/command/js')?.deps).toEqual(['p/agent/setup'])
+    expect(byId.get('p/command/miss')?.diagnostics.map((entry) => entry.message)).toEqual([
+      'unresolved subagent_type: ghost',
+      'unresolved subagent_type: phantom',
+    ])
+  })
+
+  it('resolves a plugin-qualified reference only inside the named plugin', () => {
+    const review = (plugin: string) =>
+      pkg(plugin, '1.0.0', [component('agent', 'review', '---\nname: review\n---\n', 'agents/review.md')])
+    const caller = pkg('c', '1.0.0', [
+      component('command', 'go', '---\nname: go\n---\n\nsubagent_type: b:review\n', 'commands/go.md'),
+      component('command', 'lost', '---\nname: lost\n---\n\nsubagent_type: z:review\n', 'commands/lost.md'),
+    ])
+    const linked = linkComponents([review('a'), review('b'), caller], 'droid')
+    expect(linked.find((entry) => entry.id === 'c/command/go')?.deps).toEqual(['b/agent/review'])
+    const lost = linked.find((entry) => entry.id === 'c/command/lost')
+    expect(lost?.deps).toEqual([])
+    expect(lost?.diagnostics.map((entry) => entry.message)).toEqual(['unresolved subagent_type: z:review'])
+  })
+
+  it('matches the whole /<name> token, so a hyphenated name never links to its prefix', () => {
+    const setupSkill = component('skill', 'setup', '---\nname: setup\n---\n', 'skills/setup/SKILL.md')
+    const extra = component('skill', 'setup-extra', '---\nname: setup-extra\n---\n', 'skills/setup-extra/SKILL.md')
+    const caller = component('command', 'go', '---\nname: go\n---\n\nRun /setup-extra now.\n', 'commands/go.md')
+    const both = linkComponents([pkg('p', '1.0.0', [setupSkill, extra, caller])], 'droid')
+    expect(both.find((entry) => entry.id === 'p/command/go')?.deps).toEqual(['p/skill/setup-extra'])
+    const prefixOnly = linkComponents([pkg('p', '1.0.0', [setupSkill, caller])], 'droid')
+    expect(prefixOnly.find((entry) => entry.id === 'p/command/go')?.deps).toEqual([])
+  })
+
+  it('scans rules and output styles as reference sources, though they are never targets', () => {
+    const deploy = component('skill', 'deploy', '---\nname: deploy\n---\n', 'skills/deploy/SKILL.md')
+    const rule = component('rule', 'style', '---\nrequires: missing\n---\n\nRun /deploy first.\n', 'rules/style.md')
+    const output = component('output-style', 'terse', 'Prefer /deploy.\n', 'output-styles/terse.md')
+    const naming = component('command', 'go', '---\nname: go\nrequires: [style]\n---\n', 'commands/go.md')
+    const linked = linkComponents([pkg('p', '1.0.0', [deploy, rule, output, naming])], 'droid')
+    const byId = new Map(linked.map((entry) => [entry.id, entry]))
+    expect(byId.get('p/rule/style')?.deps).toEqual(['p/skill/deploy'])
+    expect(byId.get('p/rule/style')?.diagnostics.map((entry) => entry.message)).toEqual([
+      'unresolved requires: missing',
+    ])
+    expect(byId.get('p/output-style/terse')?.deps).toEqual(['p/skill/deploy'])
+    expect(byId.get('p/command/go')?.diagnostics.map((entry) => entry.message)).toEqual(['unresolved requires: style'])
+  })
 })
 
 describe('compile unit (spec 0005 §1)', () => {
@@ -222,7 +297,12 @@ describe('compile manifest (spec 0005 §2)', () => {
       scope: 'project',
       enabled: true,
       compiler: 1,
-      inputs: 'sha256:' + '0'.repeat(64),
+      inputs: compileInputs({
+        config: COMPILE_CONFIG_DEFAULTS,
+        harnessData: COMPILE_SUPPORT.droid,
+        compilerVersion: 1,
+        plugins: [],
+      }),
       components: [],
       variant: 'sha256:' + '1'.repeat(64),
     })

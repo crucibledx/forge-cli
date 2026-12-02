@@ -3,7 +3,9 @@ import {createHash} from 'node:crypto'
 import {COMPILE_CONFIG_DEFAULTS} from '../config/types'
 import {getHarness} from '../harnesses'
 import {PLUGIN_EMITTERS} from '../plugins/emitters'
-import {hashDelivered} from '../plugins/hash'
+import {hashDelivered, hashPluginFiles} from '../plugins/hash'
+import type {PluginLockEntry} from '../plugins/lock'
+import {computeVariants} from '../plugins/lock'
 import type {DeliveredFiles, PluginComponent, PluginPackage} from '../plugins/types'
 import {PLUGIN_HARNESS_IDS} from '../plugins/types'
 import {compile} from './compile'
@@ -97,7 +99,7 @@ export function goldenManifestDocument() {
     scope: 'project',
     enabled: true,
     compiler: COMPILER_VERSION,
-    inputs: inputs.hash,
+    inputs,
     components: result.components,
     variant: 'sha256:' + '0'.repeat(64),
   })
@@ -113,34 +115,47 @@ const treeLines = (delivered: DeliveredFiles) =>
   ].sort()
 
 /**
- * The document the COMPILER_VERSION guard compares against the golden: the droid unit's manifest plus, for every
- * harness with compile support, the canonical bytes of each golden package's emitted tree — unstamped, and with
- * the emitted version stamped the way the engine does when a compile changes bytes. Any change to the bytes
- * compile and emit produce changes this document, failing the guard until COMPILER_VERSION is bumped (§5).
+ * The document the COMPILER_VERSION guard compares against the golden. For every harness with compile support it
+ * compiles the golden packages, emits the packages compile returned, stamps the emitted version where compile
+ * reports a change (as the engine does), and records the manifest rows, link edges, each final tree, its output
+ * hash and the unit's variant. Any change to the bytes compile and emit produce changes this document, failing
+ * the guard until COMPILER_VERSION is bumped (§5).
  */
 export function goldenGuardDocument() {
-  const trees: Record<string, unknown> = {}
+  const harnesses: Record<string, unknown> = {}
   for (const harness of PLUGIN_HARNESS_IDS) {
     const support = COMPILE_SUPPORT[harness]
     const emitterName = getHarness(harness).plugin?.emit
     if (!support || !emitterName) continue
     const emitter = PLUGIN_EMITTERS[emitterName]
-    trees[harness] = GOLDEN_PACKAGES.map((pkg) => {
+    const result = compile({packages: GOLDEN_PACKAGES, harness, scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
+    const emitted = result.packages.map(({pkg, changed}) => {
       const delivered = emitter(pkg)
-      const emitted = emittedVersion(
-        pkg.manifest.version,
-        versionSuffix(hashDelivered(delivered)),
-        support.versionSuffix,
-      )
-      return {
-        name: pkg.manifest.name,
-        unstamped: treeLines(delivered),
-        stamped: {
-          version: emitted,
-          files: treeLines({...delivered, plugin: applyEmittedVersion(delivered.plugin, emitted)}),
-        },
-      }
+      const version = changed
+        ? emittedVersion(pkg.manifest.version, versionSuffix(hashDelivered(delivered)), support.versionSuffix)
+        : pkg.manifest.version
+      const final = changed ? {...delivered, plugin: applyEmittedVersion(delivered.plugin, version)} : delivered
+      return {pkg, changed, version, final, output: hashDelivered(final)}
     })
+    const entries: PluginLockEntry[] = emitted.map(({pkg, output}) => ({
+      name: pkg.manifest.name,
+      version: pkg.manifest.version,
+      source: {type: 'generated'},
+      contentHash: hashPluginFiles(pkg.files),
+      outputs: {[harness]: output},
+    }))
+    harnesses[harness] = {
+      components: result.components,
+      links: result.links,
+      packages: emitted.map(({pkg, changed, version, final, output}) => ({
+        name: pkg.manifest.name,
+        changed,
+        version,
+        files: treeLines(final),
+        output,
+      })),
+      variant: computeVariants(entries)[harness],
+    }
   }
-  return {compiler: COMPILER_VERSION, manifest: goldenManifestDocument(), trees}
+  return {compiler: COMPILER_VERSION, manifest: goldenManifestDocument(), harnesses}
 }

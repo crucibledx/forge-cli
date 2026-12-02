@@ -12,6 +12,7 @@
     "enabled",
     "compiler",
     "inputs",
+    "inputParts",
     "components",
     "budget",
     "profile",
@@ -24,6 +25,17 @@
     "enabled": {"type": "boolean"},
     "compiler": {"type": "integer", "minimum": 1},
     "inputs": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "inputParts": {
+      "description": "The per-part sha256 hashes inputs covers, so a later sync can name the input that changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["compiler", "config", "plugins"],
+      "properties": {
+        "compiler": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "config": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "plugins": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
     "components": {
       "type": "array",
       "items": {

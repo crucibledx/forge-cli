@@ -484,6 +484,59 @@ describe('compile units (spec 0005 §1, §5)', () => {
     expect(twice.lock.plugins[0].outputs.droid).toBe(changed.lock.plugins[0].outputs.droid)
   })
 
+  it('AC-3 reuses verified cached emitted trees when inputs are unchanged and compiles only on a miss', async () => {
+    await write(dir(), hello)
+    const first = await lockCompiled(emptyPluginLock(), {run: changedRun})
+    const cacheRoot = join(dir(), '.crucible', 'plugins')
+    const writeCache = async () => {
+      for (const file of pluginCacheFiles(
+        first.lock.plugins[0],
+        first.plugins[0].pkg.files,
+        first.plugins[0].outputs,
+      )) {
+        await mkdir(join(cacheRoot, file.path, '..'), {recursive: true})
+        await writeFile(join(cacheRoot, file.path), file.content)
+      }
+    }
+    await writeCache()
+    const locked: PluginLock = {...first.lock, compile: first.compileLock}
+    const manifests = Object.fromEntries(
+      Object.entries(first.compileLock).map(([harness, entry]) => [harness, {inputs: entry.inputs}]),
+    )
+    let runs = 0
+    const counted = (input: {packages: PluginPackage[]}) => {
+      runs++
+      return changedRun(input)
+    }
+    const failing = () => {
+      throw new Error('compile must not run on a warm cache with unchanged inputs')
+    }
+
+    const warm = await lockCompiled(locked, {manifests, run: failing})
+    expect(warm.reused.sort()).toEqual(['claude-code', 'droid'])
+    expect(warm.compiles).toEqual({})
+    expect(warm.compileLock).toEqual(first.compileLock)
+    // The locked entry, emitted versions included, and the delivered bytes come back exactly.
+    expect(warm.lock.plugins[0]).toEqual(first.lock.plugins[0])
+    for (const harness of ['claude-code', 'droid'])
+      expect(hashDelivered(warm.plugins[0].outputs[harness])).toBe(first.lock.plugins[0].outputs[harness])
+
+    // A damaged cached tree is a miss: only that unit compiles.
+    const emittedDroid = first.lock.plugins[0].emitted!.droid
+    await writeFile(join(cacheRoot, 'hello', emittedDroid, 'droid', 'skills', 'hello', 'SKILL.md'), 'tampered')
+    const damaged = await lockCompiled(locked, {manifests, run: counted})
+    expect([runs, damaged.reused]).toEqual([1, ['claude-code']])
+    expect(damaged.lock.plugins[0]).toEqual(first.lock.plugins[0])
+
+    // A missing tree or a manifest that no longer records the inputs is a miss too.
+    await rm(join(cacheRoot, 'hello', emittedDroid), {recursive: true, force: true})
+    runs = 0
+    expect((await lockCompiled(locked, {manifests, run: counted})).reused).toEqual(['claude-code'])
+    await writeCache()
+    expect((await lockCompiled(locked, {manifests: {droid: manifests.droid}, run: counted})).reused).toEqual(['droid'])
+    expect(runs).toBe(2)
+  })
+
   it('compile.enabled: false is the v0.8 identity with no compile records', async () => {
     await write(dir(), hello)
     const disabled = await lockCompiled(emptyPluginLock(), {config: effectiveCompileConfig({enabled: false})})
