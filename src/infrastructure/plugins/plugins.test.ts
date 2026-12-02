@@ -349,10 +349,11 @@ describe('readCompileManifest', () => {
         }),
       ),
     )
+  /** Writes `content` as `<harness>.json` and reads that harness's manifest back. */
   const read = async (content: unknown, harness = 'droid') => {
     const root = join(dir(), 'compile')
     await mkdir(root, {recursive: true})
-    await writeFile(join(root, 'droid.json'), typeof content === 'string' ? content : JSON.stringify(content))
+    await writeFile(join(root, `${harness}.json`), typeof content === 'string' ? content : JSON.stringify(content))
     return readCompileManifest(root, harness)
   }
 
@@ -363,7 +364,12 @@ describe('readCompileManifest', () => {
   it('treats a missing, unparsable, wrong-harness or schema-invalid manifest as absent', async () => {
     expect(await readCompileManifest(join(dir(), 'none'), 'droid')).toBeNull()
     expect(await read('{not json')).toBeNull()
-    expect(await read(manifest(), 'claude-code')).toBeNull()
+    // A schema-valid droid manifest stored as claude-code.json: present and valid, but for another harness.
+    expect(await read({...manifest(), harness: 'droid'}, 'claude-code')).toBeNull()
+    expect(await read({...manifest(), harness: 'claude-code'}, 'claude-code')).toEqual({
+      ...manifest(),
+      harness: 'claude-code',
+    })
     expect(await read({...manifest(), components: [null]})).toBeNull()
     expect(await read({...manifest(), components: [{id: 'p/skill/s', status: 'listed'}]})).toBeNull()
     const missingVariant = manifest()

@@ -27,10 +27,14 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
  * A quoted value is taken whole; an unquoted one runs to whitespace or a delimiter.
  */
 const SUBAGENT_TYPE = /["']?\bsubagent_type["']?\s*[=:]\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"',;)}\]]+))/g
-/** A `/` that starts a token, followed by the whole non-space token; paths and URLs never start one. */
-const MENTION = /(?<![\w/.~:])\/(\S+)/g
-/** Prose punctuation that may follow a mention; stripped one character at a time until the token names a target. */
-const TRAILING = /[.,:;!?)\]}>'"`*]$/
+/**
+ * A `/<name>` mention: a `/` not inside a path or URL, then the whole token up to whitespace, Markdown or list
+ * punctuation. The token is taken maximally (never cut short to a prefix name) and a token followed by `/` is a path.
+ */
+const MENTION_CHAR = '[^\\s/,;()\\[\\]{}<>"\'`*|]'
+const MENTION = new RegExp(`(?<![\\p{L}\\p{N}/.~:])/(${MENTION_CHAR}+)(?!${MENTION_CHAR}|/)`, 'gu')
+/** Sentence punctuation and `_` emphasis a mention token may end with; trimmed until the token names a target. */
+const TRAILING = /[.,:;!?)\]}>'"`*_]$/
 
 /** The file a markdown component is defined by: a skill's SKILL.md, the single file of every other kind. */
 function primaryFile(component: PluginComponent) {

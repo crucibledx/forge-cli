@@ -277,6 +277,25 @@ describe('link pass (spec 0005 §3)', () => {
     expect(linked.diagnostics.map((entry) => entry.message)).toEqual(['unresolved requires: review.v2'])
   })
 
+  it('takes a mention token up to punctuation and Markdown, without shortening it to a prefix name', () => {
+    const review = component('command', 'review', '---\nname: review\n---\n', 'commands/review.md')
+    const deploy = component('skill', 'deploy', '---\nname: deploy\n---\n', 'skills/deploy/SKILL.md')
+    const deps = (body: string) => {
+      const caller = component('command', 'go', `---\nname: go\n---\n\n${body}\n`, 'commands/go.md')
+      return linkComponents([pkg('p', '1.0.0', [review, deploy, caller])], 'droid').find(
+        (entry) => entry.id === 'p/command/go',
+      )?.deps
+    }
+    const both = ['p/command/review', 'p/skill/deploy']
+    expect(deps('Run /review,/deploy now.')).toEqual(both)
+    expect(deps('Run /review;/deploy.')).toEqual(both)
+    expect(deps('(/review) and [/deploy]')).toEqual(both)
+    expect(deps('**/review** then _/deploy_ and `/review`')).toEqual(both)
+    expect(deps('Finish with /review.')).toEqual(['p/command/review'])
+    expect(deps('Ask "/deploy"? Or /review!')).toEqual(both)
+    expect(deps('Not /review.v2, not /reviewer, not /deploy-prod.')).toEqual([])
+  })
+
   it('never reads a path or URL segment as a mention', () => {
     const setup = component('skill', 'setup', '---\nname: setup\n---\n', 'skills/setup/SKILL.md')
     const caller = component(
@@ -387,11 +406,18 @@ describe('COMPILER_VERSION guard (spec 0005 §5)', () => {
 })
 
 describe('manifest schema (AC-5)', () => {
-  it('the manifest a compile produces validates against docs/schemas/compile-manifest.v1.json', async () => {
-    const {default: Ajv} = await import('ajv/dist/2020')
-    const schema = JSON.parse(
-      readFileSync(join(import.meta.dir, '..', '..', '..', 'docs', 'schemas', 'compile-manifest.v1.json'), 'utf8'),
+  const root = join(import.meta.dir, '..', '..', '..')
+  const shipped = join(root, 'src', 'infrastructure', 'plugins', 'schemas', 'compile-manifest.v1.json')
+
+  it('the documented schema is byte-identical to the one sync validates with', () => {
+    expect(readFileSync(join(root, 'docs', 'schemas', 'compile-manifest.v1.json'), 'utf8')).toBe(
+      readFileSync(shipped, 'utf8'),
     )
+  })
+
+  it('the manifest a compile produces validates against the manifest schema', async () => {
+    const {default: Ajv} = await import('ajv/dist/2020')
+    const schema = JSON.parse(readFileSync(shipped, 'utf8'))
     const validate = new Ajv({strict: false}).compile(schema)
     const manifest = JSON.parse(serializeCompileManifest(goldenManifestDocument()))
     expect(validate(manifest)).toBe(true)

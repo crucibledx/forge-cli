@@ -7,7 +7,7 @@ import type {CompileManifest} from '@domain/compile'
 import type {PluginFile, PluginScope} from '@domain/plugins'
 import {PLUGIN_SCOPES} from '@domain/plugins'
 
-import manifestSchema from '../../../docs/schemas/compile-manifest.v1.json'
+import manifestSchema from './schemas/compile-manifest.v1.json'
 
 /** Manifest directories relative to the project root (project scope) or home (user scope) (spec 0005 §5). */
 export const COMPILE_MANIFEST_DIRS: Record<PluginScope, string> = {
@@ -22,8 +22,8 @@ const validateManifest = (value: unknown): value is CompileManifest =>
   (validator ??= new Ajv2020({allErrors: true, strict: false}).compile(manifestSchema))(value)
 
 /**
- * The manifest a previous sync wrote for one harness, or null when it is missing, unreadable, not valid against
- * docs/schemas/compile-manifest.v1.json, or written for another harness. Null is a cache miss: sync compiles and
+ * The manifest a previous sync wrote for one harness, or null when it is missing, unreadable, not valid against the
+ * manifest schema, or written for another harness. Null is a cache miss: sync compiles and
  * writes a fresh manifest. Callers only trust a manifest whose `inputs` match the lock's.
  */
 export async function readCompileManifest(dir: string, harness: string): Promise<CompileManifest | null> {
