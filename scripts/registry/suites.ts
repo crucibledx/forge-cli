@@ -44,6 +44,8 @@ export const testSuites = {
     'e2e/contracts/security.test.ts',
     'scripts/security-audit.test.ts',
     'scripts/validation-process.test.ts',
+    'src/infrastructure/source/git/arguments.test.ts',
+    'e2e/commands/sync/git.test.ts',
   ],
   platform: [
     'scripts/dotenv-isolation.test.ts',

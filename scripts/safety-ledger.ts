@@ -19,11 +19,13 @@ export const safetyLedger: SafetyRule[] = [
     layer: SAFETY_LAYERS.APPLICATION,
     example: 'Collect all acquisition outcomes before planning',
     counterexample: 'A failed source becomes successful empty input',
-    ac_ids: ['AC-2', 'AC-3'],
+    ac_ids: ['AC-2', 'AC-3', 'AC-33'],
     tests: [
       'src/application/commands/sync/safety.test.ts',
       'e2e/commands/sync/safety/source-failure.test.ts',
       'src/application/commands/sync/source-resolution.test.ts',
+      'src/infrastructure/source/git/arguments.test.ts',
+      'e2e/commands/sync/git.test.ts',
     ],
   },
   {
