@@ -1,10 +1,15 @@
+import type {CompileHarnessData, CompileInputs, CompileResult} from '@domain/compile'
+import {compile as compileUnit, compileInputs, COMPILER_VERSION, stampEmitted} from '@domain/compile'
+import type {CompileConfig} from '@domain/config/types'
 import type {
   DeliveredFiles,
+  EnabledCompileLockEntry,
   LockAction,
   PluginConfig,
   PluginLock,
   PluginLockEntry,
   PluginPackage,
+  PluginScope,
 } from '@domain/plugins'
 import {
   buildPluginLock,
@@ -16,7 +21,7 @@ import {
   sourceWarnings,
 } from '@domain/plugins'
 
-import {readCachedPlugin} from './cache'
+import {readCachedOutput, readCachedPlugin} from './cache'
 import {checkPluginFiles} from './check'
 import {PluginSourceError, PluginValidationError} from './errors'
 import type {AcquiredPlugin, PluginSourceContext} from './source'
@@ -43,6 +48,23 @@ export interface LockPluginsInput {
   retain?: readonly string[]
   /** Emitters by harness. A targeted harness without one is reported in `skipped`, not delivered. */
   deliver: Readonly<Partial<Record<string, PluginDeliver>>>
+  /**
+   * Compile units (spec 0005 §1): one compile per (harness, scope) over everything delivered to that harness,
+   * before emission. Harnesses outside `support` emit v0.8 bytes. `compile.enabled: false` is the identity.
+   */
+  compile?: {
+    scope: PluginScope
+    config: CompileConfig
+    support: Readonly<Partial<Record<string, CompileHarnessData>>>
+    /**
+     * The `inputs` each harness's on-disk compile manifest records. A unit whose fresh inputs equal both the lock's
+     * `compile[<harness>].inputs` and its manifest's reuses the locked emitted trees from the cache instead of
+     * compiling, provided every cached tree still hashes to the locked `outputs` (spec 0005 §5).
+     */
+    manifests?: Readonly<Partial<Record<string, {inputs: string}>>>
+    /** Test seam; defaults to the domain compile. */
+    run?: typeof compileUnit
+  }
 }
 
 export const SKIP_REASONS = {NO_PLUGIN_SUPPORT: 'no-plugin-support', NOT_IN_MANIFEST: 'not-in-manifest'} as const
@@ -68,6 +90,28 @@ export interface LockPluginsResult {
   plugins: LockedPlugin[]
   /** Names in the previous lock that the config no longer lists. */
   removed: string[]
+  /** Per compiled harness: the unit's result, including the manifest rows and link edges. */
+  compiles: Record<string, CompileResult>
+  /** Harnesses whose unit reused the locked emitted trees: no compile ran, so they have no `compiles` entry. */
+  reused: string[]
+  /** Per compile unit (compiled or reused): the fresh `compile[<harness>]` lock entry. */
+  compileLock: Record<string, EnabledCompileLockEntry>
+  /** Per compile unit: the inputs behind `compileLock[<harness>].inputs`, with the per-part hashes. */
+  compileInputs: Record<string, CompileInputs>
+}
+
+interface Acquired {
+  config: PluginConfig
+  previous?: PluginLockEntry
+  action: LockAction
+  reason?: string
+  pkg: PluginPackage
+  contentHash: string
+  resolved?: string
+  /** Harnesses this plugin is emitted for (targeted, deliverable, not ruled out by its manifest). */
+  emitTargets: string[]
+  skipped: LockedPlugin['skipped']
+  warnings: string[]
 }
 
 /**
@@ -76,29 +120,104 @@ export interface LockPluginsResult {
  * cache writes (`serializePluginLock`, `pluginCacheFiles`) from the result.
  */
 export async function lockPlugins(input: LockPluginsInput): Promise<LockPluginsResult> {
-  const plugins: LockedPlugin[] = []
-  for (const config of input.plugins) plugins.push(await lockPlugin(config, input))
+  const acquired: Acquired[] = []
+  for (const config of input.plugins) acquired.push(await acquireOne(config, input))
+
+  // Compile: one unit per (harness, scope), over everything delivered to that harness (spec 0005 §1). The inputs
+  // fingerprint comes first: unchanged inputs with a verified cached tree reuse the locked outputs (spec 0005 §5).
+  const compiles: Record<string, CompileResult> = {}
+  const compiled = new Map<Acquired, Map<string, CompileResult['packages'][number]>>()
+  const reusedOutputs = new Map<Acquired, Map<string, DeliveredFiles>>()
+  const reused: string[] = []
+  const compileLock: Record<string, EnabledCompileLockEntry> = {}
+  const unitInputs: Record<string, CompileInputs> = {}
+  if (input.compile?.config.enabled) {
+    const run = input.compile.run ?? compileUnit
+    const units = new Map<string, Acquired[]>()
+    for (const plugin of acquired)
+      for (const harness of plugin.emitTargets)
+        if (input.compile.support[harness] !== undefined) units.set(harness, [...(units.get(harness) ?? []), plugin])
+    for (const [harness, unit] of units) {
+      const inputs = compileInputs({
+        config: input.compile.config,
+        harnessData: input.compile.support[harness],
+        compilerVersion: COMPILER_VERSION,
+        plugins: unit.map((plugin) => ({name: plugin.config.name, contentHash: plugin.contentHash})),
+      })
+      unitInputs[harness] = inputs
+      compileLock[harness] = {enabled: true, inputs: inputs.hash, compiler: COMPILER_VERSION}
+      const hits = await reuseLockedUnit(harness, unit, inputs.hash, input)
+      if (hits) {
+        reused.push(harness)
+        for (const [plugin, delivered] of hits)
+          reusedOutputs.set(plugin, (reusedOutputs.get(plugin) ?? new Map()).set(harness, delivered))
+        continue
+      }
+      const result = run({
+        packages: unit.map((plugin) => plugin.pkg),
+        harness: harness as never,
+        scope: input.compile.scope,
+        config: input.compile.config,
+      })
+      compiles[harness] = result
+      result.packages.forEach((compiledPackage, index) => {
+        const perPlugin = compiled.get(unit[index]) ?? new Map()
+        perPlugin.set(harness, compiledPackage)
+        compiled.set(unit[index], perPlugin)
+      })
+    }
+  }
+
+  const plugins = acquired.map((plugin) => emitOne(plugin, input, compiled.get(plugin), reusedOutputs.get(plugin)))
+  const entries = plugins.map((plugin) => plugin.entry)
+
   const names = new Set(input.plugins.map((plugin) => plugin.name))
   return {
-    lock: buildPluginLock(plugins.map((plugin) => plugin.entry)),
+    lock: buildPluginLock(entries),
     plugins,
     removed: input.lock.plugins.filter((entry) => !names.has(entry.name)).map((entry) => entry.name),
+    compiles,
+    reused,
+    compileLock,
+    compileInputs: unitInputs,
   }
 }
 
-async function acquireLocked(config: PluginConfig, entry: PluginLockEntry, input: LockPluginsInput) {
-  const acquired: AcquiredPlugin =
-    (await readCachedPlugin(input.cacheRoot, entry).then((files) => files && {files, resolved: entry.resolved})) ??
-    (await acquirePluginSource(config, input.context, entry.resolved))
-  if (hashPluginFiles(acquired.files) !== entry.contentHash)
-    throw new PluginSourceError(
-      config.name,
-      `content at locked commit ${entry.resolved} does not match the lock's contentHash`,
-    )
-  return acquired
+/**
+ * The locked emitted trees of a unit whose inputs are unchanged, read back from the cache, or null when any is
+ * missing or no longer hashes to its locked output (a cache miss: the caller compiles and checks the result).
+ * Rules delivered outside the plugin directory are not cached; they are re-emitted and covered by the same hash.
+ * The executable bit is never hashed, so it comes from the source package's emission, not from the cached tree.
+ */
+async function reuseLockedUnit(
+  harness: string,
+  unit: readonly Acquired[],
+  inputs: string,
+  input: LockPluginsInput,
+): Promise<Map<Acquired, DeliveredFiles> | null> {
+  const locked = input.lock.compile?.[harness]
+  if (!locked?.enabled || locked.inputs !== inputs || locked.compiler !== COMPILER_VERSION) return null
+  if (input.compile?.manifests?.[harness]?.inputs !== inputs) return null
+  const deliver = input.deliver[harness]!
+  const hits = new Map<Acquired, DeliveredFiles>()
+  for (const plugin of unit) {
+    const output = plugin.previous?.outputs[harness]
+    if (!plugin.previous || output === undefined) return null
+    const files = await readCachedOutput(input.cacheRoot, plugin.previous, harness)
+    if (!files) return null
+    const fresh = deliver(plugin.pkg)
+    const executable = new Set(fresh.plugin.filter((file) => file.executable).map((file) => file.path))
+    const delivered: DeliveredFiles = {
+      ...fresh,
+      plugin: files.map(({path, content}) => ({path, content, ...(executable.has(path) ? {executable: true} : {})})),
+    }
+    if (hashDelivered(delivered) !== output) return null
+    hits.set(plugin, delivered)
+  }
+  return hits
 }
 
-async function lockPlugin(config: PluginConfig, input: LockPluginsInput): Promise<LockedPlugin> {
+async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promise<Acquired> {
   const previous = input.lock.plugins.find((entry) => entry.name === config.name)
   let {action, reason} = decideLockAction(config, previous)
   let acquired: AcquiredPlugin
@@ -118,41 +237,105 @@ async function lockPlugin(config: PluginConfig, input: LockPluginsInput): Promis
     ])
   const supported = pkg.manifest.forge.harnesses
   const skipped: LockedPlugin['skipped'] = []
-  const outputs: Record<string, DeliveredFiles> = {}
+  const emitTargets: string[] = []
   const targeted = new Set(config.harnesses ?? input.defaultHarnesses)
   for (const harness of targeted) {
-    const deliver = input.deliver[harness]
-    if (!deliver) skipped.push({harness, reason: SKIP_REASONS.NO_PLUGIN_SUPPORT})
+    if (!input.deliver[harness]) skipped.push({harness, reason: SKIP_REASONS.NO_PLUGIN_SUPPORT})
     else if (supported && !supported.includes(harness)) skipped.push({harness, reason: SKIP_REASONS.NOT_IN_MANIFEST})
-    else outputs[harness] = deliver(pkg)
+    else emitTargets.push(harness)
+  }
+  return {
+    config,
+    previous,
+    action,
+    reason,
+    pkg,
+    contentHash: hashPluginFiles(acquired.files),
+    resolved: acquired.resolved,
+    emitTargets,
+    skipped,
+    warnings: [...sourceWarnings(config), ...check.warnings],
+  }
+}
+
+async function acquireLocked(config: PluginConfig, entry: PluginLockEntry, input: LockPluginsInput) {
+  const acquired: AcquiredPlugin =
+    (await readCachedPlugin(input.cacheRoot, entry).then((files) => files && {files, resolved: entry.resolved})) ??
+    (await acquirePluginSource(config, input.context, entry.resolved))
+  if (hashPluginFiles(acquired.files) !== entry.contentHash)
+    throw new PluginSourceError(
+      config.name,
+      `content at locked commit ${entry.resolved} does not match the lock's contentHash`,
+    )
+  return acquired
+}
+
+function emitOne(
+  acquired: Acquired,
+  input: LockPluginsInput,
+  compiled: Map<string, CompileResult['packages'][number]> | undefined,
+  reused: Map<string, DeliveredFiles> | undefined,
+): LockedPlugin {
+  const outputs: Record<string, DeliveredFiles> = {}
+  const emitted: Record<string, string> = {}
+  for (const harness of acquired.emitTargets) {
+    const hit = reused?.get(harness)
+    if (hit) {
+      outputs[harness] = hit
+      const lockedEmitted = acquired.previous?.emitted?.[harness]
+      if (lockedEmitted !== undefined) emitted[harness] = lockedEmitted
+      continue
+    }
+    const deliver = input.deliver[harness]!
+    const compiledPackage = compiled?.get(harness)
+    const delivered = deliver(compiledPackage?.pkg ?? acquired.pkg)
+    if (compiledPackage?.changed) {
+      // Compile changed bytes: the emitted version, catalog entry and cache path gain the suffix, computed with
+      // the source version in place; outputs then hash the final bytes (spec 0005 §5).
+      const stamped = stampEmitted(
+        delivered,
+        acquired.pkg.manifest.version,
+        input.compile!.support[harness]!.versionSuffix,
+      )
+      emitted[harness] = stamped.version
+      outputs[harness] = stamped.delivered
+    } else outputs[harness] = delivered
   }
   // Frozen retention: a retained disabled harness keeps its previous output hash instead of a fresh emission,
-  // so its delivered files stay valid while its registration is retained (docs/safety-contract.md).
+  // so its delivered files stay valid while its registration is retained (docs/safety-contract.md). The emitted
+  // version is retained with it: catalog entries and cache paths still resolve against the stamped tree.
   const retainedOutputs: Record<string, string> = {}
+  const retainedEmitted: Record<string, string> = {}
   for (const harness of input.retain ?? []) {
-    const hash = previous?.outputs[harness]
-    if (hash !== undefined && outputs[harness] === undefined) retainedOutputs[harness] = hash
+    const hash = acquired.previous?.outputs[harness]
+    if (hash !== undefined && outputs[harness] === undefined) {
+      retainedOutputs[harness] = hash
+      const previousEmitted = acquired.previous?.emitted?.[harness]
+      if (previousEmitted !== undefined) retainedEmitted[harness] = previousEmitted
+    }
   }
+  const allEmitted = {...retainedEmitted, ...emitted}
   const entry: PluginLockEntry = {
-    name: config.name,
-    version: pkg.manifest.version,
-    source: lockedSource(config.source),
+    name: acquired.config.name,
+    version: acquired.pkg.manifest.version,
+    source: lockedSource(acquired.config.source),
     ...(acquired.resolved === undefined ? {} : {resolved: acquired.resolved}),
-    contentHash: hashPluginFiles(acquired.files),
+    contentHash: acquired.contentHash,
     outputs: {
       ...Object.fromEntries(Object.entries(outputs).map(([harness, files]) => [harness, hashDelivered(files)])),
       ...retainedOutputs,
     },
+    ...(Object.keys(allEmitted).length ? {emitted: allEmitted} : {}),
   }
   return {
-    config,
+    config: acquired.config,
     entry,
-    pkg,
-    action,
-    reason,
+    pkg: acquired.pkg,
+    action: acquired.action,
+    reason: acquired.reason,
     outputs,
     retainedOutputs,
-    skipped,
-    warnings: [...sourceWarnings(config), ...check.warnings],
+    skipped: acquired.skipped,
+    warnings: acquired.warnings,
   }
 }
