@@ -1,12 +1,5 @@
 import type {CompileHarnessData, CompileInputs, CompileResult} from '@domain/compile'
-import {
-  applyEmittedVersion,
-  compile as compileUnit,
-  compileInputs,
-  COMPILER_VERSION,
-  emittedVersion,
-  versionSuffix,
-} from '@domain/compile'
+import {compile as compileUnit, compileInputs, COMPILER_VERSION, stampEmitted} from '@domain/compile'
 import type {CompileConfig} from '@domain/config/types'
 import type {
   DeliveredFiles,
@@ -299,10 +292,13 @@ function emitOne(
     if (compiledPackage?.changed) {
       // Compile changed bytes: the emitted version, catalog entry and cache path gain the suffix, computed with
       // the source version in place; outputs then hash the final bytes (spec 0005 §5).
-      const style = input.compile!.support[harness]!.versionSuffix
-      const version = emittedVersion(acquired.pkg.manifest.version, versionSuffix(hashDelivered(delivered)), style)
-      emitted[harness] = version
-      outputs[harness] = {...delivered, plugin: applyEmittedVersion(delivered.plugin, version)}
+      const stamped = stampEmitted(
+        delivered,
+        acquired.pkg.manifest.version,
+        input.compile!.support[harness]!.versionSuffix,
+      )
+      emitted[harness] = stamped.version
+      outputs[harness] = stamped.delivered
     } else outputs[harness] = delivered
   }
   // Frozen retention: a retained disabled harness keeps its previous output hash instead of a fresh emission,

@@ -1,4 +1,6 @@
+import {hashDelivered} from '../plugins/hash'
 import {compare} from '../plugins/package'
+import type {DeliveredFiles} from '../plugins/types'
 
 /** Covers every byte compile and emit produce for a compiled harness; bump when either changes (§5). */
 export const COMPILER_VERSION = 1
@@ -49,4 +51,17 @@ export function applyEmittedVersion(
     manifest.version = version
     return {...file, content: encoder.encode(JSON.stringify(manifest, null, 2) + '\n')}
   })
+}
+
+/**
+ * The final tree of a package whose bytes compile changed (spec 0005 §5): the emitted version takes its suffix from
+ * the unstamped tree's hash, computed with the source version in place, and is then stamped into the tree.
+ */
+export function stampEmitted(
+  delivered: DeliveredFiles,
+  sourceVersion: string,
+  style: VersionSuffixStyle,
+): {version: string; delivered: DeliveredFiles} {
+  const version = emittedVersion(sourceVersion, versionSuffix(hashDelivered(delivered)), style)
+  return {version, delivered: {...delivered, plugin: applyEmittedVersion(delivered.plugin, version)}}
 }

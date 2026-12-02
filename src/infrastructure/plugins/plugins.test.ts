@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
+import {compileInputs, compileManifestDocument, serializeCompileManifest} from '@domain/compile'
 import {COMPILE_CONFIG_DEFAULTS, effectiveCompileConfig} from '@domain/config/types'
 import type {PluginLockEntry} from '@domain/plugins'
 import {lockedSource, portabilityReport, sourceWarnings} from '@domain/plugins'
@@ -18,6 +19,7 @@ import {
   parsePluginLock,
   PluginLockError,
   pluginsConfigSchema,
+  readCompileManifest,
   readPluginLock,
   serializePluginLock,
 } from '.'
@@ -324,6 +326,51 @@ describe('listCompileManifests', () => {
     const file = join(dir(), 'a-file')
     await writeFile(file, 'x')
     await expect(listCompileManifests(file)).rejects.toThrow()
+  })
+})
+
+describe('readCompileManifest', () => {
+  const manifest = () =>
+    JSON.parse(
+      serializeCompileManifest(
+        compileManifestDocument({
+          harness: 'droid',
+          scope: 'project',
+          enabled: true,
+          compiler: 1,
+          inputs: compileInputs({
+            config: COMPILE_CONFIG_DEFAULTS,
+            harnessData: {},
+            compilerVersion: 1,
+            plugins: [{name: 'p', contentHash: 'a'.repeat(64)}],
+          }),
+          components: [{id: 'p/skill/s', status: 'listed', reasons: [], cost: null, diagnostics: []}],
+          variant: 'sha256:' + 'b'.repeat(64),
+        }),
+      ),
+    )
+  const read = async (content: unknown, harness = 'droid') => {
+    const root = join(dir(), 'compile')
+    await mkdir(root, {recursive: true})
+    await writeFile(join(root, 'droid.json'), typeof content === 'string' ? content : JSON.stringify(content))
+    return readCompileManifest(root, harness)
+  }
+
+  it('returns a schema-valid manifest for its harness', async () => {
+    expect(await read(manifest())).toEqual(manifest())
+  })
+
+  it('treats a missing, unparsable, wrong-harness or schema-invalid manifest as absent', async () => {
+    expect(await readCompileManifest(join(dir(), 'none'), 'droid')).toBeNull()
+    expect(await read('{not json')).toBeNull()
+    expect(await read(manifest(), 'claude-code')).toBeNull()
+    expect(await read({...manifest(), components: [null]})).toBeNull()
+    expect(await read({...manifest(), components: [{id: 'p/skill/s', status: 'listed'}]})).toBeNull()
+    const missingVariant = manifest()
+    delete missingVariant.variant
+    expect(await read(missingVariant)).toBeNull()
+    expect(await read({...manifest(), inputParts: {compiler: 'x', config: 'y', plugins: 'z'}})).toBeNull()
+    expect(await read({...manifest(), extra: true})).toBeNull()
   })
 })
 

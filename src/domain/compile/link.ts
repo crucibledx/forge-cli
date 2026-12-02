@@ -22,13 +22,15 @@ const TARGET_KINDS = new Set<string>([K.SKILL, K.AGENT, K.COMMAND])
 
 const decoder = new TextDecoder()
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
-const NAME = '[A-Za-z0-9_-]+'
-/** A reference is a bare name or `<plugin>:<name>`. */
-const REFERENCE = new RegExp(`^(?:(${NAME}):)?(${NAME})$`)
-/** `subagent_type` in a body: YAML or prose (`subagent_type: x`) and JSON tool-call examples (`"subagent_type": "x"`). */
-const SUBAGENT_TYPE = /["']?\bsubagent_type["']?\s*[=:]\s*["']?([A-Za-z0-9_:-]+)/g
-/** A whole `/<name>` token: a hyphen or other name character never ends the name early. */
-const MENTION = new RegExp(`(?<![\\w/])/(${NAME}(?::${NAME})?)(?![\\w:-])`, 'g')
+/**
+ * `subagent_type` in a body: YAML or prose (`subagent_type: x`) and JSON tool-call examples (`"subagent_type": "x"`).
+ * A quoted value is taken whole; an unquoted one runs to whitespace or a delimiter.
+ */
+const SUBAGENT_TYPE = /["']?\bsubagent_type["']?\s*[=:]\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"',;)}\]]+))/g
+/** A `/` that starts a token, followed by the whole non-space token; paths and URLs never start one. */
+const MENTION = /(?<![\w/.~:])\/(\S+)/g
+/** Prose punctuation that may follow a mention; stripped one character at a time until the token names a target. */
+const TRAILING = /[.,:;!?)\]}>'"`*]$/
 
 /** The file a markdown component is defined by: a skill's SKILL.md, the single file of every other kind. */
 function primaryFile(component: PluginComponent) {
@@ -55,29 +57,29 @@ function splitFrontmatter(content: Uint8Array): {data: Record<string, unknown>; 
 const names = (value: unknown): string[] =>
   (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]).map(String)
 
+type Resolve = (reference: string) => string | undefined
+
 /**
- * Name lookups for one set of target components. Bare names are deterministic: when targets share a name the
- * smallest component id wins, so edges never depend on the order the config lists the unit's packages. A
- * `<plugin>:<name>` reference resolves only inside the named plugin.
+ * Name lookup over one set of target components, keyed by the names the package reader derived, whatever their
+ * characters. Bare names are deterministic: when targets share a name the smallest component id wins, so edges never
+ * depend on the order the config lists the unit's packages. `<plugin>:<name>` resolves only inside the named plugin.
  */
-class NameIndex {
-  private readonly bare = new Map<string, string>()
-  private readonly qualified = new Map<string, string>()
-
-  constructor(targets: ReadonlyArray<{id: string; plugin: string; name: string}>) {
-    for (const target of [...targets].sort((a, b) => compareIds(a.id, b.id))) {
-      if (!this.bare.has(target.name)) this.bare.set(target.name, target.id)
-      const key = `${target.plugin}:${target.name}`
-      if (!this.qualified.has(key)) this.qualified.set(key, target.id)
-    }
+function nameIndex(targets: ReadonlyArray<{id: string; plugin: string; name: string}>): Resolve {
+  const bare = new Map<string, string>()
+  const qualified = new Map<string, string>()
+  for (const target of [...targets].sort((a, b) => compareIds(a.id, b.id))) {
+    if (!bare.has(target.name)) bare.set(target.name, target.id)
+    const key = `${target.plugin}:${target.name}`
+    if (!qualified.has(key)) qualified.set(key, target.id)
   }
+  return (reference) => qualified.get(reference) ?? bare.get(reference)
+}
 
-  resolve(reference: string): string | undefined {
-    const match = REFERENCE.exec(reference)
-    if (!match) return undefined
-    const [, plugin, name] = match
-    return plugin === undefined ? this.bare.get(name) : this.qualified.get(`${plugin}:${name}`)
-  }
+/** The name an unquoted prose token stands for: the whole token if it names a target, else less trailing punctuation. */
+function proseName(resolve: Resolve, token: string): string {
+  for (let candidate = token; candidate; candidate = candidate.slice(0, -1))
+    if (resolve(candidate) !== undefined || !TRAILING.test(candidate)) return candidate
+  return token
 }
 
 /**
@@ -99,21 +101,21 @@ export function linkComponents(packages: readonly PluginPackage[], harness: stri
       })),
   )
   const targets = sources.filter((source) => TARGET_KINDS.has(source.component.kind))
-  const anyTarget = new NameIndex(targets)
-  const agents = new NameIndex(targets.filter((target) => target.component.kind === K.AGENT))
+  const anyTarget = nameIndex(targets)
+  const agents = nameIndex(targets.filter((target) => target.component.kind === K.AGENT))
 
   return sources.map(({component, id, plugin, name}) => {
     const self: LinkComponent = {id, name, plugin, deps: [], diagnostics: []}
     const deps = new Set<string>()
     const warned = new Set<string>()
-    const link = (index: NameIndex, reference: string, source?: string) => {
-      const target = index.resolve(reference)
+    const link = (resolve: Resolve, reference: string, source: string) => {
+      const target = resolve(reference)
       if (target !== undefined) {
         if (target !== id) deps.add(target)
         return
       }
       const message = `unresolved ${source}: ${reference}`
-      if (source === undefined || warned.has(message)) return
+      if (warned.has(message)) return
       warned.add(message)
       self.diagnostics.push({code: DIAGNOSTIC_CODES.LINK_UNRESOLVED, severity: 'warning', message})
     }
@@ -122,8 +124,12 @@ export function linkComponents(packages: readonly PluginPackage[], harness: stri
     const {data, body} = file ? splitFrontmatter(file.content) : {data: {}, body: ''}
     for (const reference of names(data.requires)) link(anyTarget, reference.replace(/^\//, ''), 'requires')
     for (const reference of names(data.subagent_type)) link(agents, reference, 'subagent_type')
-    for (const match of body.matchAll(SUBAGENT_TYPE)) link(agents, match[1], 'subagent_type')
-    for (const match of body.matchAll(MENTION)) link(anyTarget, match[1])
+    for (const [, double, single, bare] of body.matchAll(SUBAGENT_TYPE))
+      link(agents, double ?? single ?? proseName(agents, bare), 'subagent_type')
+    for (const match of body.matchAll(MENTION)) {
+      const target = anyTarget(proseName(anyTarget, match[1]))
+      if (target !== undefined && target !== id) deps.add(target)
+    }
     self.deps = [...deps].sort(compareIds)
     return self
   })

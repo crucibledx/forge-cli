@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import {COMPILE_SUPPORT, COMPILER_VERSION} from '@domain/compile'
+import {compile, COMPILE_SUPPORT, COMPILER_VERSION} from '@domain/compile'
 import type {PluginConfig} from '@domain/plugins'
 import {pluginManifest} from '@e2e/fixtures/plugin-packages'
 import {writeSourceTree} from '@e2e/fixtures/sources'
@@ -216,6 +216,26 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     expect(changed).toBeInstanceOf(CommandError)
     expect((changed as Error).message).toContain('does not match the locked outputs')
     expect((changed as Error).message).toContain('"hello"')
+  })
+
+  it('AC-5 recompiles and rewrites a schema-invalid manifest instead of reusing it', async () => {
+    await writeHello()
+    const first = await plan()
+    await commit(first)
+    const manifestPath = join(dir(), '.crucible', 'compile', 'droid.json')
+    const damaged = {...JSON.parse(await readFile(manifestPath, 'utf8')), components: [null]}
+    await writeFile(manifestPath, JSON.stringify(damaged))
+    let runs = 0
+    const repaired = await plan({
+      compileRun: (input) => {
+        runs++
+        return compile(input)
+      },
+    })
+    // Only the damaged harness compiles; the healthy one still reuses its locked output.
+    expect(runs).toBe(1)
+    const rewritten = files(repaired).find((file) => file.path === join('.crucible', 'compile', 'droid.json'))!
+    expect(rewritten.content).toBe(files(first).find((file) => file.path === rewritten.path)!.content)
   })
 
   it('AC-3 names the plugin change when a harness disabled across a plugin change is re-enabled', async () => {

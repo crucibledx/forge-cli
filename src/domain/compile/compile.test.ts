@@ -255,6 +255,40 @@ describe('link pass (spec 0005 §3)', () => {
     expect(prefixOnly.find((entry) => entry.id === 'p/command/go')?.deps).toEqual([])
   })
 
+  it('resolves the names the package reader accepts, dotted and non-ASCII included, and whole slash tokens', () => {
+    const review = component('command', 'review', '---\nname: review\n---\n', 'commands/review.md')
+    const reviewV2 = component('command', 'review.v2', '---\nname: review.v2\n---\n', 'commands/review.v2.md')
+    const revision = component('agent', 'révision', '---\nname: révision\n---\n', 'agents/révision.md')
+    const caller = component(
+      'command',
+      'go',
+      '---\nname: go\nrequires: [review.v2]\n---\n\nsubagent_type: révision. Then /review.v2 and /review.\n',
+      'commands/go.md',
+    )
+    const all = linkComponents([pkg('p', '1.0.0', [review, reviewV2, revision, caller])], 'droid')
+    const go = all.find((entry) => entry.id === 'p/command/go')
+    expect(go?.deps).toEqual(['p/agent/révision', 'p/command/review', 'p/command/review.v2'])
+    expect(go?.diagnostics).toEqual([])
+
+    // Without review.v2 in the unit, its mention never shortens to review, and the requires warns.
+    const dotted = component('command', 'go', '---\nname: go\nrequires: [review.v2]\n---\n\nRun /review.v2.\n')
+    const [, linked] = linkComponents([pkg('p', '1.0.0', [review, dotted])], 'droid')
+    expect(linked.deps).toEqual([])
+    expect(linked.diagnostics.map((entry) => entry.message)).toEqual(['unresolved requires: review.v2'])
+  })
+
+  it('never reads a path or URL segment as a mention', () => {
+    const setup = component('skill', 'setup', '---\nname: setup\n---\n', 'skills/setup/SKILL.md')
+    const caller = component(
+      'command',
+      'go',
+      '---\nname: go\n---\n\nSee ./setup, ~/setup, https://example.com/setup and /setup/x.\n',
+      'commands/go.md',
+    )
+    const linked = linkComponents([pkg('p', '1.0.0', [setup, caller])], 'droid')
+    expect(linked.find((entry) => entry.id === 'p/command/go')?.deps).toEqual([])
+  })
+
   it('scans rules and output styles as reference sources, though they are never targets', () => {
     const deploy = component('skill', 'deploy', '---\nname: deploy\n---\n', 'skills/deploy/SKILL.md')
     const rule = component('rule', 'style', '---\nrequires: missing\n---\n\nRun /deploy first.\n', 'rules/style.md')
@@ -317,6 +351,22 @@ describe('compile manifest (spec 0005 §2)', () => {
 })
 
 describe('COMPILER_VERSION guard (spec 0005 §5)', () => {
+  it('covers stamped emitted trees even while compile changes no byte', () => {
+    const {harnesses} = goldenGuardDocument() as {
+      harnesses: Record<string, {stamped: Array<{name: string; version: string; files: string[]}>}>
+    }
+    expect(harnesses.droid.stamped.map((entry) => entry.version)).toEqual([
+      expect.stringMatching(/^2\.1\.0\+c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0\+vendor\.1\.c\.[0-9a-f]{8}$/),
+    ])
+    expect(harnesses['claude-code'].stamped.map((entry) => entry.version)).toEqual([
+      expect.stringMatching(/^2\.1\.0-c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}\+vendor\.1$/),
+    ])
+    for (const entry of harnesses.droid.stamped)
+      expect(entry.files.some((line) => line.startsWith('plugin/.claude-plugin/plugin.json '))).toBe(true)
+  })
+
   it('matches the golden for the current compiler version', () => {
     const goldenPath = join(import.meta.dir, 'golden', `compiler-${COMPILER_VERSION}.json`)
     let golden: string

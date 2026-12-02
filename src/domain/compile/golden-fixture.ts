@@ -12,7 +12,7 @@ import {compile} from './compile'
 import {COMPILE_SUPPORT} from './harness-data'
 import {COMPILE_INPUT_PARTS, compileInputs} from './inputs'
 import {compileManifestDocument} from './manifest'
-import {applyEmittedVersion, COMPILER_VERSION, emittedVersion, versionSuffix} from './version'
+import {COMPILER_VERSION, stampEmitted} from './version'
 
 const enc = (text: string) => new TextEncoder().encode(text)
 
@@ -118,8 +118,9 @@ const treeLines = (delivered: DeliveredFiles) =>
  * The document the COMPILER_VERSION guard compares against the golden. For every harness with compile support it
  * compiles the golden packages, emits the packages compile returned, stamps the emitted version where compile
  * reports a change (as the engine does), and records the manifest rows, link edges, each final tree, its output
- * hash and the unit's variant. Any change to the bytes compile and emit produce changes this document, failing
- * the guard until COMPILER_VERSION is bumped (§5).
+ * hash and the unit's variant. `stamped` stamps every compiled package as changed, so the emitted-version bytes stay
+ * covered even while no pass changes any byte. Any change to the bytes compile and emit produce changes this
+ * document, failing the guard until COMPILER_VERSION is bumped (§5).
  */
 export function goldenGuardDocument() {
   const harnesses: Record<string, unknown> = {}
@@ -131,11 +132,14 @@ export function goldenGuardDocument() {
     const result = compile({packages: GOLDEN_PACKAGES, harness, scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
     const emitted = result.packages.map(({pkg, changed}) => {
       const delivered = emitter(pkg)
-      const version = changed
-        ? emittedVersion(pkg.manifest.version, versionSuffix(hashDelivered(delivered)), support.versionSuffix)
-        : pkg.manifest.version
-      const final = changed ? {...delivered, plugin: applyEmittedVersion(delivered.plugin, version)} : delivered
+      const {version, delivered: final} = changed
+        ? stampEmitted(delivered, pkg.manifest.version, support.versionSuffix)
+        : {version: pkg.manifest.version, delivered}
       return {pkg, changed, version, final, output: hashDelivered(final)}
+    })
+    const stamped = result.packages.map(({pkg}) => {
+      const {version, delivered} = stampEmitted(emitter(pkg), pkg.manifest.version, support.versionSuffix)
+      return {name: pkg.manifest.name, version, files: treeLines(delivered), output: hashDelivered(delivered)}
     })
     const entries: PluginLockEntry[] = emitted.map(({pkg, output}) => ({
       name: pkg.manifest.name,
@@ -155,6 +159,7 @@ export function goldenGuardDocument() {
         output,
       })),
       variant: computeVariants(entries)[harness],
+      stamped,
     }
   }
   return {compiler: COMPILER_VERSION, manifest: goldenManifestDocument(), harnesses}
