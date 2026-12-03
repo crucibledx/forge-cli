@@ -1,0 +1,188 @@
+import type {ComponentKind, HarnessDefinition} from '../harnesses/types'
+import {COMPONENT_KINDS as K} from '../harnesses/types'
+import type {PluginFile, PluginHarnessId, PluginScope} from '../plugins/types'
+import {PLUGIN_HARNESSES, PLUGIN_SCOPES} from '../plugins/types'
+import {splitFrontmatter} from './link'
+
+export const LISTINGS = {SKILLS: 'skills', AGENTS: 'agents'} as const
+export type ListingId = (typeof LISTINGS)[keyof typeof LISTINGS]
+
+/** How a harness renders one listing (spec 0005 §4): the entry cost formula and the measured cap. */
+export interface ListingData {
+  label: string
+  /** The component kinds the listing shows. */
+  kinds: readonly ComponentKind[]
+  /** Characters the harness adds around name and description. */
+  overhead: number
+  /** A plugin entry is shown as `<plugin>:<name>`. */
+  qualified: boolean
+  /** `when_to_use` is part of the entry. */
+  whenToUse: boolean
+  /**
+   * The listing size past which the harness was measured to drop entries; used only for reports and
+   * `--strict-cap`, never by the compile. Null when unmeasured.
+   */
+  measuredCap: number | null
+}
+
+export const LISTING_DATA: Readonly<Record<PluginHarnessId, Readonly<Record<ListingId, ListingData>>>> = {
+  [PLUGIN_HARNESSES.DROID]: {
+    [LISTINGS.SKILLS]: {
+      label: 'skills',
+      kinds: [K.SKILL],
+      overhead: 3,
+      qualified: false,
+      whenToUse: false,
+      measuredCap: 15_000,
+    },
+    [LISTINGS.AGENTS]: {
+      label: 'droids',
+      kinds: [K.AGENT],
+      overhead: 25,
+      qualified: false,
+      whenToUse: false,
+      measuredCap: null,
+    },
+  },
+  [PLUGIN_HARNESSES.CLAUDE_CODE]: {
+    [LISTINGS.SKILLS]: {
+      label: 'skills and commands',
+      kinds: [K.SKILL, K.COMMAND],
+      overhead: 4,
+      qualified: true,
+      whenToUse: true,
+      measuredCap: null,
+    },
+    [LISTINGS.AGENTS]: {
+      label: 'subagents',
+      kinds: [K.AGENT],
+      overhead: 4,
+      qualified: true,
+      whenToUse: false,
+      measuredCap: null,
+    },
+  },
+}
+
+/** One entry a harness shows in a listing, with its cost in characters. */
+export interface ListingEntry {
+  listing: ListingId
+  name: string
+  cost: number
+}
+
+/** A markdown file that defines a listing entry: a skill's SKILL.md or an agent or command file. */
+export interface ListingSource {
+  kind: ComponentKind
+  /** The directory or file name, used when the frontmatter has no `name`. */
+  name: string
+  content: Uint8Array
+}
+
+const chars = (value: string) => [...value].length
+const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+const listingFor = (harness: PluginHarnessId, kind: ComponentKind): ListingId | undefined =>
+  (Object.keys(LISTING_DATA[harness]) as ListingId[]).find((id) => LISTING_DATA[harness][id].kinds.includes(kind))
+
+/**
+ * The entry a harness lists for one component, costed as the harness renders it, or null when the harness does not
+ * list it: the kind has no listing, or the frontmatter sets `disable-model-invocation: true`.
+ */
+export function listingEntry(harness: PluginHarnessId, source: ListingSource, plugin?: string): ListingEntry | null {
+  const listing = listingFor(harness, source.kind)
+  if (!listing) return null
+  const {data} = splitFrontmatter(source.content)
+  if (data['disable-model-invocation'] === true) return null
+  const rendering = LISTING_DATA[harness][listing]
+  const name = text(data.name) || source.name
+  const shown = rendering.qualified && plugin ? `${plugin}:${name}` : name
+  const cost =
+    chars(shown) +
+    rendering.overhead +
+    chars(text(data.description)) +
+    (rendering.whenToUse ? chars(text(data.when_to_use)) : 0)
+  return {listing, name, cost}
+}
+
+const PLUGIN_TREE: ReadonlyArray<{kind: ComponentKind; pattern: RegExp}> = [
+  {kind: K.SKILL, pattern: /^skills\/([^/]+)\/SKILL\.md$/},
+  {kind: K.COMMAND, pattern: /^commands\/([^/]+)\.md$/},
+  {kind: K.AGENT, pattern: /^agents\/([^/]+)\.md$/},
+]
+
+/** The listing entries of one emitted plugin tree (the canonical layout both emitters share). */
+export function pluginListingEntries(
+  harness: PluginHarnessId,
+  plugin: string,
+  files: readonly PluginFile[],
+): ListingEntry[] {
+  return files.flatMap((file) => {
+    for (const {kind, pattern} of PLUGIN_TREE) {
+      const match = pattern.exec(file.path)
+      if (!match) continue
+      const entry = listingEntry(harness, {kind, name: match[1], content: file.content}, plugin)
+      return entry ? [entry] : []
+    }
+    return []
+  })
+}
+
+/** A harness directory whose loose entries share a listing with forge's plugins. */
+export interface ListingDir {
+  kind: ComponentKind
+  /** Relative to the project root, or `~/`-prefixed for home. */
+  path: string
+}
+
+/**
+ * The harness's own skill, agent and command directories the foreign-listing scan reads (spec 0005 §4): a project
+ * session lists the project's and the user's entries, a user-scope compile only the user's.
+ */
+export function foreignListingDirs(harness: HarnessDefinition, scope: PluginScope): ListingDir[] {
+  const data = LISTING_DATA[harness.id as PluginHarnessId]
+  if (!data) return []
+  return Object.values(data).flatMap((listing) =>
+    listing.kinds.flatMap((kind) => {
+      const target = harness.components[kind]
+      const paths = scope === PLUGIN_SCOPES.PROJECT ? [target?.project, target?.global] : [target?.global]
+      return paths.filter((path): path is string => path !== undefined).map((path) => ({kind, path}))
+    }),
+  )
+}
+/** One listing's cost: forge's share, the foreign estimate when scanned, and the measured cap. */
+export interface ListingUsage {
+  listing: ListingId
+  label: string
+  forge: {chars: number; entries: number}
+  /** Null when no foreign scan ran. */
+  foreign: {chars: number; entries: number} | null
+  measuredCap: number | null
+  /** Forge's share plus the foreign estimate exceeds the measured cap. */
+  overCap: boolean
+}
+
+const total = (entries: readonly ListingEntry[], listing: ListingId) => {
+  const own = entries.filter((entry) => entry.listing === listing)
+  return {chars: own.reduce((sum, entry) => sum + entry.cost, 0), entries: own.length}
+}
+
+export function listingUsage(
+  harness: PluginHarnessId,
+  forge: readonly ListingEntry[],
+  foreign?: readonly ListingEntry[],
+): ListingUsage[] {
+  return (Object.keys(LISTING_DATA[harness]) as ListingId[]).map((listing) => {
+    const data = LISTING_DATA[harness][listing]
+    const own = total(forge, listing)
+    const other = foreign ? total(foreign, listing) : null
+    return {
+      listing,
+      label: data.label,
+      forge: own,
+      foreign: other,
+      measuredCap: data.measuredCap,
+      overCap: data.measuredCap !== null && own.chars + (other?.chars ?? 0) > data.measuredCap,
+    }
+  })
+}

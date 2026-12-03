@@ -18,4 +18,10 @@ export const HEALTH_MESSAGES = {
   logs: (dir: string, count: number) => `Logs:             ${dir} (${count} file(s))`,
   reports: (dir: string, count: number) => `Reports:          ${dir} (${count} entries)`,
   noReport: 'No sync reports found. Run `forge sync` first.',
+  forgeNotOnPath:
+    '`forge` is not on PATH: the compile guardian runs `forge` from harness hooks and cannot work here. Install it globally: `bun add -g @crucibledx/forge-cli`.',
+  forgeShimOnly: (path: string) =>
+    `\`forge\` is on PATH only as a shim (${path}) that harness hooks cannot wrap; install forge so a native executable is on PATH.`,
+  overCap: (harness: string, label: string, total: number, cap: number) =>
+    `${harness} ${label} listing is ${total.toLocaleString('en-US')} chars, over the measured cap of about ${cap.toLocaleString('en-US')}; the harness may drop entries. Run \`forge compile\` for the breakdown.`,
 } as const

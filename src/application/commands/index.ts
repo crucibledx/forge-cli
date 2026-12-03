@@ -1,3 +1,4 @@
+import './compile'
 import './config'
 import './health'
 import './init'
