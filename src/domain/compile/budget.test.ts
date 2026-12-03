@@ -3,7 +3,7 @@ import {describe, expect, it} from 'bun:test'
 import type {CompileConfig, CompileHarnessOverride} from '../config/types'
 import {COMPILE_CONFIG_DEFAULTS} from '../config/types'
 import type {PluginComponent, PluginHarnessId, PluginPackage} from '../plugins/types'
-import {AGENT_DESCRIPTION_FLOOR, STORE_REASON} from './budget'
+import {AGENT_DESCRIPTION_FLOOR, shrinkDescription, STORE_REASON} from './budget'
 import {compile} from './compile'
 import {skillTriggers} from './features'
 import type {CompileHarnessData} from './harness-data'
@@ -292,6 +292,24 @@ describe('AC-12 budget pass over generated corpora (spec 0005 §3)', () => {
     expect(result.budget.skills).toEqual({used: 23, limit: 30, measuredCap: 15_000})
   })
 
+  it('reserves the cost of a skill that cannot be hidden before filling the rest', () => {
+    // Setting the flag would change `x-flag`, which aliases it: the skill stays listed whatever its order.
+    const stuck = describedSkill('a', 'x'.repeat(60), '\ndisable-model-invocation: &f false\nx-flag: *f')
+    const packages = [pkg('p', [stuck, describedSkill('b', 'x'.repeat(10))])]
+    // Costs: a 64, b 14; a sorts first, so a first fit that ignored it would admit b too.
+    const result = run(packages, budgetOf('droid', {skills: 30}))
+    expect(row(result, 'p/skill/a')).toMatchObject({status: 'listed', cost: 64})
+    expect(codes(result, 'p/skill/a')).toEqual([D.FRONTMATTER_INVALID])
+    expect(emitted(result, 'p')[0]).toBe(stuck)
+    expect(row(result, 'p/skill/b').status).toBe('deferred')
+    expect(result.budget.skills.used).toBe(64)
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({code: D.BUDGET_OVERFLOW, message: expect.stringContaining('over its 30 budget by 34')}),
+    ])
+    // With room for both, nothing is deferred and nothing warns.
+    const roomy = run(packages, budgetOf('droid', {skills: 100}))
+    expect(roomy.components.every((entry) => entry.status === 'listed' && !entry.diagnostics.length)).toBe(true)
+  })
   it('does not count a skill its author already hid, and leaves it alone', () => {
     const hidden = describedSkill('h', 'x'.repeat(50), '\ndisable-model-invocation: true')
     const packages = [pkg('p', [hidden, describedSkill('a', 'x'.repeat(10))])]
@@ -342,6 +360,10 @@ describe('AC-13 deferral strategies (spec 0005 §5)', () => {
     expect(row(result, 'p/skill/d').reasons).toEqual(['matches compile.defer `p/skill/d`', STORE_REASON])
   })
 
+  it('no shipped harness defers with `store` until the guardian package installs a store', () => {
+    // A `store` skill leaves its plugin; only the guardian package (spec 0005 §5) gives it an installed home.
+    for (const data of Object.values(COMPILE_SUPPORT)) expect(data!.strategy).toBe(DEFER_STRATEGIES.FLAG)
+  })
   it('store: a Claude Code command over budget is hidden in place, since the store holds skills', () => {
     const packages = [pkg('p', [single('command', 'go', `description: ${'x'.repeat(40)}`)])]
     const result = run(packages, budgetOf('claude-code', {skills: 10}), 'claude-code', store('claude-code'))
@@ -376,17 +398,40 @@ describe('AC-14 agent budget (spec 0005 §3)', () => {
   it('stops at the floor and warns with the overflow', () => {
     const packages = [pkg('p', agents(10, 400))]
     const result = run(packages, budgetOf('droid', {agents: 500}))
-    for (const component of emitted(result, 'p')) {
-      const description = frontmatter(component).description as string
-      expect(len(description)).toBeLessThanOrEqual(AGENT_DESCRIPTION_FLOOR)
-      expect(len(description)).toBeGreaterThan(AGENT_DESCRIPTION_FLOOR - 10)
-    }
+    for (const component of emitted(result, 'p'))
+      expect(len(frontmatter(component).description as string)).toBe(AGENT_DESCRIPTION_FLOOR)
     expect(result.diagnostics).toEqual([
       expect.objectContaining({code: D.BUDGET_OVERFLOW, message: expect.stringContaining('over its 500 budget')}),
     ])
     expect(emitted(result, 'p')).toHaveLength(10)
   })
 
+  it('never cuts below the floor, even when the last word boundary is further back', () => {
+    // A word cut at 120 would leave 110 characters plus the ellipsis.
+    const description = `${'a'.repeat(110)} ${'b'.repeat(20)}`
+    expect(len(shrinkDescription(description, AGENT_DESCRIPTION_FLOOR))).toBe(AGENT_DESCRIPTION_FLOOR)
+    expect(shrinkDescription(`${'word '.repeat(40)}end`, 150)).toMatch(/^(word )+word…$/)
+    expect(shrinkDescription('short', 150)).toBe('short')
+    const result = run([pkg('p', [single('agent', 'a', `name: a\ndescription: ${description}`)])], {
+      ...budgetOf('droid', {agents: 100}),
+    })
+    const shrunk = frontmatter(emitted(result, 'p')[0]).description as string
+    expect(len(shrunk)).toBe(AGENT_DESCRIPTION_FLOOR)
+    expect(result.diagnostics.map((entry) => entry.code)).toEqual([D.BUDGET_OVERFLOW])
+  })
+
+  it('counts a description it cannot edit at full length and reports the real overflow', () => {
+    // `summary` aliases the description, so cutting it would change another key: name 1 + 25 + 200 = 226.
+    const agent = single('agent', 'a', `name: a\ndescription: &d ${'x'.repeat(200)}\nsummary: *d`)
+    const result = run([pkg('p', [agent])], budgetOf('droid', {agents: 150}))
+    expect(emitted(result, 'p')[0]).toBe(agent)
+    expect(codes(result, 'p/agent/a')).toEqual([D.FRONTMATTER_INVALID])
+    expect(result.budget.agents.used).toBe(226)
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({code: D.BUDGET_OVERFLOW, message: expect.stringContaining('needs 226 characters')}),
+    ])
+    expect(result.diagnostics[0].message).toContain('over its 150 budget by 76')
+  })
   it('leaves agents alone under budget', () => {
     expect(run([pkg('p', agents(3, 100))]).packages[0].changed).toBe(false)
   })

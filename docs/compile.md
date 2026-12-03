@@ -177,10 +177,12 @@ Each edit is a `description-minified` warning.
    `compile.priority`, then components with more dependents in the unit, then plugin name, then component name).
    First fit: an entry that does not fit is deferred with the reason "over budget: …" and a smaller later entry may
    still fit. `keep` matches are always listed; when they alone exceed the budget, a `keep-over-budget` warning says
-   so.
+   so. An entry whose frontmatter cannot take the hide edit is always listed too, so its cost is reserved first, with
+   a `frontmatter-invalid` warning, and a `budget-overflow` warning when those fixed costs exceed the budget.
 3. **Agents** have no hide flag, so none is removed: past the agent budget the longest descriptions are cut to one
-   common length, the largest that fits and never under 120 characters (`description-shrunk`). Overflow left at the
-   floor is a `budget-overflow` warning.
+   common length, the largest that fits and never under 120 characters (`description-shrunk`), at a word boundary
+   when that stays at or above 120 and mid-word otherwise. A description that cannot be edited counts at its full
+   length. Overflow measured after the cuts is a `budget-overflow` warning.
 
 How a deferred skill leaves the listing is the harness's **strategy**:
 
@@ -188,7 +190,8 @@ How a deferred skill leaves the listing is the harness's **strategy**:
   can still invoke it by name (`/<plugin>:<skill>` on Claude Code, its name on Droid).
 - **`store`**: the skill leaves its plugin and lives only in the guardian store, so it is no longer user-invocable.
   The upgrade line, the sync line and `--explain` say so and name `compile.keep` as the way back:
-  "1 deferred (not user-invocable on droid; add to `compile.keep` to restore)".
+  "1 deferred (not user-invocable on droid; add to `compile.keep` to restore)". Both harnesses use `flag` for now:
+  the store is installed by the guardian package, which lands in a later issue.
 
 When skills are deferred for budget and `compile.priority` is empty, `forge sync` and `forge compile` name the plugins
 that lost the most listing slots and print a line to paste under `compile:`:
