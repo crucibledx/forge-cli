@@ -50,8 +50,8 @@ export async function compileHealth(input: {
   for (const harness of installed) {
     const own: ListingEntry[] = []
     for (const entry of lock.plugins.filter((plugin) => plugin.outputs[harness] !== undefined)) {
-      const files = await readCachedOutput(cacheRoot, entry, harness)
-      if (files) own.push(...pluginListingEntries(harness, entry.name, files))
+      const cached = await readCachedOutput(cacheRoot, entry, harness)
+      if (cached) own.push(...pluginListingEntries(harness, entry.name, cached.plugin))
     }
     const sources = await readListingSources(foreignListingDirs(getHarness(harness), input.scope), input)
     const foreign = sources.flatMap((source) => listingEntry(harness, source) ?? [])

@@ -1,39 +1,81 @@
 import type {CompileConfig} from '../config/types'
-import type {PluginHarnessId, PluginPackage, PluginScope} from '../plugins/types'
+import type {PluginComponent, PluginHarnessId, PluginPackage, PluginScope} from '../plugins/types'
+import {dedupe} from './dedupe'
+import type {CompileHarnessData} from './harness-data'
+import {COMPILE_SUPPORT} from './harness-data'
 import {linkComponents} from './link'
-import type {CompileResult, ManifestComponent} from './types'
+import {normalize} from './normalize'
+import {keepMatcher, priorityOrder} from './priority'
+import type {CompileResult, ManifestComponent, UnitComponent} from './types'
 import {COMPILE_STATUSES} from './types'
+import {compareIds} from './version'
+
+const sameBytes = (a: PluginComponent, b: PluginComponent) =>
+  a === b ||
+  (a.files.length === b.files.length &&
+    a.files.every((file, index) => Buffer.from(file.content).equals(Buffer.from(b.files[index].content))))
 
 /**
  * The compile unit (spec 0005 §1): one compile per (harness, scope) over everything 0003 delivers to that
- * harness. Pure: no filesystem, process or network effects. This issue ships the link pass; normalize, dedupe,
- * profile, minify, budget and guardian land in their own issues. Every component a later pass leaves alone is
- * byte-identical to v0.8's output, so `changed` is false for every package here.
+ * harness. Pure: no filesystem, process or network effects. Runs link → normalize → dedupe; profile, minify, budget
+ * and guardian land in their own issues. A component no pass touches keeps v0.8's bytes, and a package is `changed`
+ * only when one of its components was edited or left out.
  */
 export function compile(input: {
   packages: PluginPackage[]
   harness: PluginHarnessId
   scope: PluginScope
   config: CompileConfig
+  /** Defaults to the built-in harness data; the engine passes the data it hashed into the compile inputs. */
+  harnessData?: CompileHarnessData
 }): CompileResult {
-  const linked = linkComponents(input.packages, input.harness)
-  const diagnostics = new Map(linked.map((component) => [component.id, component.diagnostics]))
-  const components: ManifestComponent[] = input.packages.flatMap((pkg) =>
-    pkg.components[input.harness].map((component) => {
+  const {harness, config} = input
+  const data = input.harnessData ?? COMPILE_SUPPORT[harness]
+  const linked = linkComponents(input.packages, harness)
+  const links = Object.fromEntries(linked.map((component) => [component.id, component.deps]))
+  const linkDiagnostics = new Map(linked.map((component) => [component.id, component.diagnostics]))
+  const units: UnitComponent[] = input.packages.flatMap((pkg) =>
+    pkg.components[harness].map((component) => {
       const id = `${pkg.manifest.name}/${component.kind}/${component.name}`
+      const diagnostics = linkDiagnostics.get(id) ?? []
       return {
         id,
+        plugin: pkg.manifest.name,
+        component,
         status: COMPILE_STATUSES.LISTED,
         reasons: [],
-        cost: null,
-        diagnostics: diagnostics.get(id) ?? [],
+        diagnostics,
+        emit: true,
       }
     }),
   )
-  components.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const compiled = data
+    ? dedupe(normalize(units, data.normalize, harness), {
+        harness,
+        keep: keepMatcher(config),
+        order: priorityOrder(config, links),
+      })
+    : units
+
+  const components: ManifestComponent[] = compiled
+    .map(({id, status, reasons, diagnostics}) => ({id, status, reasons, cost: null, diagnostics}))
+    .sort((a, b) => compareIds(a.id, b.id))
+  const byPlugin = Map.groupBy(compiled, (unit) => unit.plugin)
   return {
-    packages: input.packages.map((pkg) => ({pkg, changed: false})),
-    links: Object.fromEntries(linked.map((component) => [component.id, component.deps])),
+    packages: input.packages.map((pkg) => {
+      const original = pkg.components[harness]
+      const mine = byPlugin.get(pkg.manifest.name) ?? []
+      // Compared by bytes: a pass may rebuild a component that comes out identical, and only a byte change may stamp
+      // the emitted version (§5).
+      const final = mine.map((unit, index) =>
+        sameBytes(unit.component, original[index]) ? original[index] : unit.component,
+      )
+      const changed = mine.some((unit, index) => !unit.emit || final[index] !== original[index])
+      if (!changed) return {pkg, changed}
+      const emitted = final.filter((_component, index) => mine[index].emit)
+      return {pkg: {...pkg, components: {...pkg.components, [harness]: emitted}}, changed}
+    }),
+    links,
     components,
   }
 }

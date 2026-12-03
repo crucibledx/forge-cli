@@ -18,7 +18,13 @@ export const PLUGIN_CACHE_DIRS: Record<PluginScope, string> = {
 export const CACHE_GITIGNORE: PluginFile = {path: '.gitignore', content: Buffer.from('*\n')}
 const SOURCE_DIR = 'source'
 
-/** Files to write under the cache root: the package copy and each harness's emitted plugin directory. */
+/** Beside a harness's plugin directory: the rule files delivered outside it, which its `outputs` hash also covers. */
+const rulesDir = (harness: string) => `${harness}.rules`
+
+/**
+ * Files to write under the cache root: the package copy, each harness's emitted plugin directory and the rule files
+ * delivered beside it.
+ */
 export function pluginCacheFiles(
   entry: PluginLockEntry,
   files: PluginFile[],
@@ -29,12 +35,13 @@ export function pluginCacheFiles(
     CACHE_GITIGNORE,
     ...files.map((file) => ({...file, path: `${base}/${SOURCE_DIR}/${file.path}`})),
     // A compiled harness tree lives at the emitted version; the source copy stays at the source version (§5).
-    ...Object.entries(outputs).flatMap(([harness, delivered]) =>
-      delivered.plugin.map((file) => ({
-        ...file,
-        path: `${entry.name}/${entry.emitted?.[harness] ?? entry.version}/${harness}/${file.path}`,
-      })),
-    ),
+    ...Object.entries(outputs).flatMap(([harness, delivered]) => {
+      const dir = `${entry.name}/${entry.emitted?.[harness] ?? entry.version}`
+      return [
+        ...delivered.plugin.map((file) => ({...file, path: `${dir}/${harness}/${file.path}`})),
+        ...(delivered.claudeRules ?? []).map((file) => ({...file, path: `${dir}/${rulesDir(harness)}/${file.path}`})),
+      ]
+    }),
   ]
 }
 
@@ -47,17 +54,22 @@ export async function readCachedPlugin(cacheRoot: string, entry: PluginLockEntry
 }
 
 /**
- * The cached emitted plugin directory of one harness for a lock entry (at its emitted version), or null when it is
- * missing or unreadable. The caller verifies it against the locked `outputs` hash.
+ * The cached delivered files of one harness for a lock entry (at its emitted version): the plugin directory and the
+ * rule files beside it, or null when the directory is missing or either is unreadable. No rules directory means no
+ * rule files. The caller verifies the result against the locked `outputs` hash.
  */
 export async function readCachedOutput(
   cacheRoot: string,
   entry: PluginLockEntry,
   harness: string,
-): Promise<PluginFile[] | null> {
-  const dir = join(cacheRoot, entry.name, entry.emitted?.[harness] ?? entry.version, harness)
+): Promise<DeliveredFiles | null> {
+  const base = join(cacheRoot, entry.name, entry.emitted?.[harness] ?? entry.version)
+  const dir = join(base, harness)
   if (!existsSync(dir)) return null
-  return readPluginFiles(dir).catch(() => null)
+  const plugin = await readPluginFiles(dir).catch(() => null)
+  const rules = join(base, rulesDir(harness))
+  const claudeRules = existsSync(rules) ? await readPluginFiles(rules).catch(() => null) : []
+  return plugin && claudeRules && {plugin, ...(claudeRules.length ? {claudeRules} : {})}
 }
 
 /**

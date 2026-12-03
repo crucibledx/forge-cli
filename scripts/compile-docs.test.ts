@@ -10,6 +10,10 @@ const SECTIONS = [
   '## What sync writes',
   '## Sync discipline',
   '## Statuses and diagnostics',
+  // Normalize and dedupe passes
+  '## Normalize and dedupe',
+  '### Normalize',
+  '### Dedupe',
   // `forge compile` command
   '## `forge compile`',
   '### Foreign listing',

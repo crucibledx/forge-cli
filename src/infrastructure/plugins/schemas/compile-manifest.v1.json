@@ -56,7 +56,18 @@
               "properties": {
                 "code": {
                   "description": "Closed table; a pass adds its codes here and in DIAGNOSTIC_CODES in the same PR.",
-                  "enum": ["link-unresolved"]
+                  "enum": [
+                    "link-unresolved",
+                    "frontmatter-invalid",
+                    "name-added",
+                    "description-added",
+                    "description-missing",
+                    "model-mapped",
+                    "tools-mapped",
+                    "tools-unmapped",
+                    "duplicate",
+                    "near-duplicate"
+                  ]
                 },
                 "severity": {"enum": ["error", "warning"]},
                 "message": {"type": "string"}

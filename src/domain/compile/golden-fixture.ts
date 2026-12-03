@@ -49,6 +49,9 @@ const buildCommand = () =>
     'commands/build.md',
   )
 
+/** No frontmatter: Droid's normalize table fills `name` and `description`. */
+const lintSkill = () => component('skill', 'lint', 'Lint the changed files.\n', 'skills/lint', 'skills/lint/SKILL.md')
+
 /**
  * The fixed compile input of the COMPILER_VERSION guard (compile.test.ts): any change to the bytes compile and
  * emit produce shows up in the golden compiled from this fixture, so the guard fails until COMPILER_VERSION is
@@ -66,10 +69,11 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
   },
   {
     manifest: {name: 'alpha', version: '1.0.0+vendor.1', forge: {}},
-    files: [buildCommand().files[0]],
+    // alpha's deploy repeats bravo's and comes first by plugin name, so dedupe defers bravo's.
+    files: [buildCommand().files[0], deploySkill().files[0], lintSkill().files[0]],
     components: {
-      droid: [buildCommand()],
-      'claude-code': [buildCommand()],
+      droid: [buildCommand(), deploySkill(), lintSkill()],
+      'claude-code': [buildCommand(), deploySkill(), lintSkill()],
     },
     warnings: [],
   },

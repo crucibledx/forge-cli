@@ -10,6 +10,7 @@ import {delimiter, join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
 
+import {COMPILER_VERSION} from '@domain/compile'
 import {buildConfigYaml, writeConfig, writeSourceTree} from '@e2e/fixtures'
 import {COVER_ALL_DIR, HELLO_PLUGIN_V1, HELLO_PLUGIN_V2, pluginManifest} from '@e2e/fixtures/plugin-packages'
 import {
@@ -543,7 +544,13 @@ describe('forge sync — compile (spec 0005 §1, §2, §5)', () => {
     expect(await readFile(join(manifestDir, '.gitignore'), 'utf8')).toBe('*\n')
     const manifest = await readJson(join(manifestDir, 'droid.json'))
     const lock = await readJson(join(proj, '.crucible', 'forge.lock'))
-    expect(manifest).toMatchObject({schema: 1, harness: 'droid', scope: 'project', enabled: true, compiler: 1})
+    expect(manifest).toMatchObject({
+      schema: 1,
+      harness: 'droid',
+      scope: 'project',
+      enabled: true,
+      compiler: COMPILER_VERSION,
+    })
     expect(manifest.variant).toBe(lock.variants.droid)
     expect(manifest.inputs).toBe(lock.compile.droid.inputs)
     expect(manifest.components.length).toBeGreaterThan(0)
@@ -551,7 +558,7 @@ describe('forge sync — compile (spec 0005 §1, §2, §5)', () => {
 
     // Lock v2 with fresh compile entries; the identity compile stamps no emitted version.
     expect(lock.version).toBe(2)
-    expect(lock.compile.droid).toMatchObject({enabled: true, compiler: 1})
+    expect(lock.compile.droid).toMatchObject({enabled: true, compiler: COMPILER_VERSION})
     expect(lock.compile.droid.inputs).toMatch(/^sha256:[a-f0-9]{64}$/)
     expect(lock.plugins[0].emitted).toBeUndefined()
 
@@ -614,7 +621,7 @@ describe('forge sync — compile (spec 0005 §1, §2, §5)', () => {
     )
     expect(plain).toBe(compiled)
     const lock = await readJson(join(other, '.crucible', 'forge.lock'))
-    expect(lock.compile.droid).toEqual({enabled: false, compiler: 1})
+    expect(lock.compile.droid).toEqual({enabled: false, compiler: COMPILER_VERSION})
     expect(existsSync(join(other, '.crucible', 'compile', 'droid.json'))).toBe(false)
 
     // Disabling in the already-synced project prunes the manifests the enabled sync wrote.

@@ -158,6 +158,7 @@ export async function lockPlugins(input: LockPluginsInput): Promise<LockPluginsR
         harness: harness as never,
         scope: input.compile.scope,
         config: input.compile.config,
+        harnessData: input.compile.support[harness],
       })
       compiles[harness] = result
       result.packages.forEach((compiledPackage, index) => {
@@ -184,10 +185,11 @@ export async function lockPlugins(input: LockPluginsInput): Promise<LockPluginsR
 }
 
 /**
- * The locked emitted trees of a unit whose inputs are unchanged, read back from the cache, or null when any is
- * missing or no longer hashes to its locked output (a cache miss: the caller compiles and checks the result).
- * Rules delivered outside the plugin directory are not cached; they are re-emitted and covered by the same hash.
- * The executable bit is never hashed, so it comes from the source package's emission, not from the cached tree.
+ * The locked emitted trees of a unit whose inputs are unchanged, read back from the cache with the rule files
+ * delivered beside them, or null when any is missing or no longer hashes to its locked output (a cache miss: the
+ * caller compiles and checks the result). The rules come from the cache too, not from a fresh emission, because
+ * compile may have dropped some (a Claude Code rule repeated across plugins is emitted once). The executable bit is
+ * never hashed, so it comes from the source package's emission, not from the cached tree.
  */
 async function reuseLockedUnit(
   harness: string,
@@ -203,13 +205,17 @@ async function reuseLockedUnit(
   for (const plugin of unit) {
     const output = plugin.previous?.outputs[harness]
     if (!plugin.previous || output === undefined) return null
-    const files = await readCachedOutput(input.cacheRoot, plugin.previous, harness)
-    if (!files) return null
+    const cached = await readCachedOutput(input.cacheRoot, plugin.previous, harness)
+    if (!cached) return null
     const fresh = deliver(plugin.pkg)
     const executable = new Set(fresh.plugin.filter((file) => file.executable).map((file) => file.path))
     const delivered: DeliveredFiles = {
-      ...fresh,
-      plugin: files.map(({path, content}) => ({path, content, ...(executable.has(path) ? {executable: true} : {})})),
+      ...cached,
+      plugin: cached.plugin.map(({path, content}) => ({
+        path,
+        content,
+        ...(executable.has(path) ? {executable: true} : {}),
+      })),
     }
     if (hashDelivered(delivered) !== output) return null
     hits.set(plugin, delivered)

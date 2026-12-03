@@ -44,7 +44,8 @@ Project scope (relative to the project root) / user scope (relative to your home
 - `.crucible/forge.lock` / `~/.crucible/forge/forge.lock` — the committed lock: each plugin's version, source
   descriptor, resolved commit, content hash, per-harness output hashes, and a `variants` value per harness.
 - `.crucible/plugins/` / `~/.crucible/forge/plugins/` — the cache, never committed (`.gitignore` is `*`): the package
-  copy and one emitted tree per harness (`<plugin>/<version>/claude-code/`, `<plugin>/<version>/droid/`), plus the
+  copy and one emitted tree per harness (`<plugin>/<version>/claude-code/`, `<plugin>/<version>/droid/`), with a
+  copy of the plugin's Claude Code rule files beside its tree (`<plugin>/<version>/claude-code.rules/`), plus the
   marketplace catalogs (`.claude-plugin/marketplace.json` for Claude Code, `.factory-plugin/marketplace.json` for
   Droid), each pointing at its own harness's trees.
 - Per harness, forge-owned keys merged into its settings file without touching your other keys:
