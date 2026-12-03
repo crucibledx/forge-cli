@@ -105,6 +105,8 @@ export function goldenManifestDocument() {
     compiler: COMPILER_VERSION,
     inputs,
     components: result.components,
+    diagnostics: result.diagnostics,
+    budget: result.budget,
     variant: 'sha256:' + '0'.repeat(64),
   })
 }

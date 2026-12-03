@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import {compileInputs, compileManifestDocument, serializeCompileManifest} from '@domain/compile'
+import {compileInputs, compileManifestDocument, serializeCompileManifest, UNPRICED_BUDGET} from '@domain/compile'
 import {COMPILE_CONFIG_DEFAULTS, effectiveCompileConfig} from '@domain/config/types'
 import type {PluginLockEntry} from '@domain/plugins'
 import {lockedSource, portabilityReport, sourceWarnings} from '@domain/plugins'
@@ -345,6 +345,8 @@ describe('readCompileManifest', () => {
             plugins: [{name: 'p', contentHash: 'a'.repeat(64)}],
           }),
           components: [{id: 'p/skill/s', status: 'listed', reasons: [], cost: null, diagnostics: []}],
+          diagnostics: [],
+          budget: UNPRICED_BUDGET,
           variant: 'sha256:' + 'b'.repeat(64),
         }),
       ),

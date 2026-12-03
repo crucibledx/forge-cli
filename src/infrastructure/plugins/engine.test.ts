@@ -6,7 +6,7 @@ import {basename, dirname, isAbsolute, join, relative} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {afterAll, beforeAll, describe, expect, it} from 'bun:test'
 
-import {COMPILE_SUPPORT, COMPILER_VERSION, emittedVersion, versionSuffix} from '@domain/compile'
+import {COMPILE_SUPPORT, COMPILER_VERSION, emittedVersion, UNPRICED_BUDGET, versionSuffix} from '@domain/compile'
 import {effectiveCompileConfig} from '@domain/config/types'
 import type {PluginConfig, PluginFile, PluginHarnessId, PluginLock, PluginPackage} from '@domain/plugins'
 import {emptyPluginLock, hashDelivered, hashPluginFiles, PLUGIN_EMITTERS} from '@domain/plugins'
@@ -411,6 +411,9 @@ describe('compile units (spec 0005 §1, §5)', () => {
           packages: input.packages.map((pkg) => ({pkg, changed: true})),
           links: {},
           components: [],
+          diagnostics: [],
+          budget: UNPRICED_BUDGET,
+          stored: [],
         }),
       },
     })

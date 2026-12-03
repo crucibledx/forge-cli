@@ -2,16 +2,16 @@ import {mkdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
-import {describe, expect, it} from 'bun:test'
+import {describe, expect, it, spyOn} from 'bun:test'
 
-import {compile, COMPILE_SUPPORT, COMPILER_VERSION} from '@domain/compile'
+import {compile, COMPILE_SUPPORT, COMPILER_VERSION, DEFER_STRATEGIES, UNPRICED_BUDGET} from '@domain/compile'
 import type {PluginConfig} from '@domain/plugins'
 import {pluginManifest} from '@e2e/fixtures/plugin-packages'
 import {writeSourceTree} from '@e2e/fixtures/sources'
 
 import {CommandError} from '../types'
 import type {PluginPlan} from './plugins'
-import {planPlugins, validatePluginScopes} from './plugins'
+import {planPlugins, renderPluginReport, validatePluginScopes} from './plugins'
 
 const entry = (scope?: 'project' | 'user'): PluginConfig => ({
   name: 'hello',
@@ -156,6 +156,44 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     expect((await plan()).report?.compile).toEqual([])
   })
 
+  it('AC-13 says stored skills are not user-invocable and names compile.keep in the upgrade and sync lines', async () => {
+    await writeHello()
+    const enabled = new Set(['droid'])
+    const droid = COMPILE_SUPPORT.droid!
+    const compileSupport = {
+      droid: {
+        ...droid,
+        strategy: DEFER_STRATEGIES.STORE,
+        listings: {...droid.listings, skills: {...droid.listings.skills, budget: 1}},
+      },
+    }
+    await commit(await plan({enabled, compileSupport}))
+    const v1 = await readLock()
+    delete v1.compile
+    v1.version = 1
+    await writeFile(lockPath(), JSON.stringify(v1, null, 2) + '\n')
+
+    const upgraded = await plan({enabled, compileSupport})
+    expect(upgraded.report?.compile).toEqual([{harness: 'droid', upgrade: {listed: 0, deferred: 1, stored: 1}}])
+    // `store` leaves the skill out of its plugin entirely.
+    expect(files(upgraded).some((file) => /droid[\\/]skills[\\/]hello/.test(file.path))).toBe(false)
+
+    const lines: string[] = []
+    const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => void lines.push(args.join(' ')))
+    try {
+      renderPluginReport(upgraded.report!, false)
+    } finally {
+      log.mockRestore()
+    }
+    const text = lines.join('\n')
+    const note = '1 deferred (not user-invocable on droid; add to `compile.keep` to restore)'
+    expect(text).toContain(`forge 0.9 compiles plugins for droid: 0 listed, ${note}.`)
+    expect(text).toContain(`droid: 0 listed, ${note} (0/1 chars), guardian off`)
+    expect(text).toContain(
+      'droid: most deferred skills come from hello (1). To list a plugin first, add it to compile.priority',
+    )
+    expect(text).toContain('priority: [hello]   # under compile:')
+  })
   it('names the changed input when a relock recompiles', async () => {
     await writeHello()
     await commit(await plan())
@@ -212,6 +250,9 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
         packages: input.packages.map((pkg) => ({pkg, changed: true})),
         links: {},
         components: [],
+        diagnostics: [],
+        budget: UNPRICED_BUDGET,
+        stored: [],
       }),
     }).catch((e: unknown) => e)
     expect(changed).toBeInstanceOf(CommandError)
@@ -265,6 +306,9 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
         packages: input.packages.map((pkg) => ({pkg, changed: true})),
         links: {},
         components: [],
+        diagnostics: [],
+        budget: UNPRICED_BUDGET,
+        stored: [],
       }),
     }).catch((e: unknown) => e)
     expect(broken).toBeInstanceOf(CommandError)

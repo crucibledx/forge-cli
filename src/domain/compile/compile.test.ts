@@ -6,7 +6,7 @@ import {describe, expect, it} from 'bun:test'
 import {COMPILE_CONFIG_DEFAULTS, effectiveCompileConfig} from '../config/types'
 import type {PluginComponent, PluginPackage} from '../plugins/types'
 import {canonicalDocument, canonicalJson} from './canonical'
-import {compile} from './compile'
+import {compile, UNPRICED_BUDGET} from './compile'
 import {goldenGuardDocument, goldenManifestDocument} from './golden-fixture'
 import {COMPILE_SUPPORT} from './harness-data'
 import {COMPILE_INPUT_PARTS, compileInputs} from './inputs'
@@ -328,17 +328,15 @@ describe('compile unit (spec 0005 §1)', () => {
   it('lists every component of the unit, changed: false for every package, sorted by id', () => {
     const setup = component('agent', 'setup', '---\nname: setup\n---\n', 'agents/setup.md')
     const packages = [
-      pkg('b', '1.0.0', [component('skill', 'two', '---\nname: two\n---\n'), setup]),
+      pkg('b', '1.0.0', [component('skill', 'two', '---\nname: two\n---\n', 'skills/two/SKILL.md'), setup]),
       pkg('a', '1.0.0', [component('command', 'one', '---\nname: one\n---\n')]),
     ]
     const result = compile({packages, harness: 'droid', scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
     expect(result.packages.map((entry) => entry.changed)).toEqual([false, false])
     expect(result.components.map((entry) => entry.id)).toEqual(['a/command/one', 'b/agent/setup', 'b/skill/two'])
-    expect(
-      result.components.every(
-        (entry) => entry.status === 'listed' && entry.reasons.length === 0 && entry.cost === null,
-      ),
-    ).toBe(true)
+    expect(result.components.every((entry) => entry.status === 'listed' && entry.reasons.length === 0)).toBe(true)
+    // Droid lists skills and droids, not commands: name + 3 + description, name + 25 + description.
+    expect(result.components.map((entry) => entry.cost)).toEqual([null, 5 + 25, 3 + 3])
     expect(result.links['b/skill/two']).toEqual([])
   })
 })
@@ -357,13 +355,15 @@ describe('compile manifest (spec 0005 §2)', () => {
         plugins: [],
       }),
       components: [],
+      diagnostics: [],
+      budget: UNPRICED_BUDGET,
       variant: 'sha256:' + '1'.repeat(64),
     })
     const text = serializeCompileManifest(manifest)
     expect(text.endsWith('\n')).toBe(true)
     expect(text).not.toMatch(/time|date/i)
     expect(Object.keys(JSON.parse(text))).toEqual([...Object.keys(JSON.parse(text))].sort())
-    expect(manifest.budget).toBeNull()
+    expect(manifest.budget).toEqual(UNPRICED_BUDGET)
     expect(manifest.profile).toBeNull()
     expect(manifest.schema).toBe(1)
   })
@@ -422,7 +422,7 @@ describe('manifest schema (AC-5)', () => {
     const manifest = JSON.parse(serializeCompileManifest(goldenManifestDocument()))
     expect(validate(manifest)).toBe(true)
     // And the closed diagnostic table in the schema matches the domain's.
-    const codes = schema.properties.components.items.properties.diagnostics.items.properties.code.enum
+    const codes = schema.$defs.diagnostic.properties.code.enum
     expect(codes).toEqual(Object.values(DIAGNOSTIC_CODES))
   })
 })

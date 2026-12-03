@@ -9,7 +9,6 @@ const harnessOverrideSchema = z
   .object({
     skills: budget.optional(),
     agents: budget.optional(),
-    commands: budget.optional(),
     skill_description: cap.optional(),
     agent_description: cap.optional(),
   })

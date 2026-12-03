@@ -9,7 +9,9 @@ import {
   compileManifestDocument,
   COMPILER_VERSION,
   LISTINGS,
+  priorityHint,
   serializeCompileManifest,
+  STORE_REASON,
 } from '@domain/compile'
 import type {CompileConfigInput} from '@domain/config/types'
 import {effectiveCompileConfig} from '@domain/config/types'
@@ -67,8 +69,8 @@ export interface ManagedFile {
 /** One compile outcome line of the sync report (spec 0005 §5 sync discipline). */
 export interface CompileNote {
   harness: string
-  /** One-time v0.8 upgrade message, with the unit's status counts. */
-  upgrade?: {listed: number; deferred: number}
+  /** One-time v0.8 upgrade message, with the unit's status counts; `stored` deferred skills are not user-invocable. */
+  upgrade?: {listed: number; deferred: number; stored: number}
   /** `inputs` changed: the named input that changed. */
   recompiled?: string
   /** Enabled and compile-capable, but compile has no support for it yet. */
@@ -84,6 +86,11 @@ export interface PluginReport {
   compile: CompileNote[]
   /** The manifest documents this plan writes for the enabled, compiled harnesses. */
   manifests: CompileManifest[]
+  /**
+   * Per harness, when skills were deferred for budget and `compile.priority` is empty: the plugins that lost the most
+   * listing slots (spec 0005 §2).
+   */
+  priorityHints: Partial<Record<PluginHarnessId, Array<{plugin: string; deferred: number}>>>
 }
 
 export interface PluginPlan {
@@ -224,10 +231,11 @@ export async function planPlugins(input: {
     if (!compiled) continue
     const listed = compiled.components.filter((row) => row.status === COMPILE_STATUSES.LISTED).length
     const deferred = compiled.components.filter((row) => row.status === COMPILE_STATUSES.DEFERRED).length
+    const stored = storedCount(compiled.components)
     if (!previous) {
       // The v0.8 upgrade line appears once: when a v0.8 lock gains its first compile entries. A v2 lock that
       // gains a harness's first unit later (new compile support) upgrades silently.
-      if (lock.sourceVersion === 1) compileNotes.push({harness, upgrade: {listed, deferred}})
+      if (lock.sourceVersion === 1) compileNotes.push({harness, upgrade: {listed, deferred, stored}})
     } else if (!previous.enabled) {
       compileNotes.push({harness, recompiled: 'compile re-enabled'})
     } else if (previous.inputs !== fresh.inputs) {
@@ -298,20 +306,25 @@ export async function planPlugins(input: {
   // Compile manifests (spec 0005 §2): one document per compiled harness; stale harness manifests are pruned.
   const manifestFiles = new Map<string, ManagedFile>()
   const manifests: CompileManifest[] = []
+  const priorityHints: PluginReport['priorityHints'] = {}
   for (const [harness, inputs] of Object.entries(result.compileInputs)) {
     const variant = finalLock.variants[harness]
-    const components = result.compiles[harness]?.components ?? previousManifests[harness as PluginHarnessId]?.components
-    if (!variant || !components) continue
+    const source = result.compiles[harness] ?? previousManifests[harness as PluginHarnessId]
+    if (!variant || !source) continue
     const manifest = compileManifestDocument({
       harness: harness as PluginHarnessId,
       scope,
       enabled: true,
       compiler: COMPILER_VERSION,
       inputs,
-      components,
+      components: source.components,
+      diagnostics: source.diagnostics,
+      budget: source.budget,
       variant,
     })
     manifests.push(manifest)
+    const hint = priorityHint(compileConfig, manifest.components)
+    if (hint) priorityHints[harness as PluginHarnessId] = hint
     manifestFiles.set(`${harness}.json`, {
       path: join(COMPILE_MANIFEST_DIRS[scope], `${harness}.json`),
       content: serializeCompileManifest(manifest),
@@ -361,9 +374,14 @@ export async function planPlugins(input: {
       variants: finalLock.variants,
       compile: compileNotes,
       manifests,
+      priorityHints,
     },
   }
 }
+
+/** Deferred skills left out of their plugin by the `store` strategy: no longer user-invocable (spec 0005 §5). */
+export const storedCount = (components: ReadonlyArray<{status: string; reasons: readonly string[]}>) =>
+  components.filter((row) => row.status === COMPILE_STATUSES.DEFERRED && row.reasons.includes(STORE_REASON)).length
 
 /**
  * Names which compile input changed (spec 0005 §5: the sync line says "recompiled for <harness>: <which input
@@ -471,12 +489,20 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
   for (const note of report.compile) {
     if (note.unsupported) renderer.render(`  ${M.compileNotSupported(note.harness)}`)
     else if (note.upgrade)
-      renderer.render(`  ${M.compileUpgrade(note.harness, note.upgrade.listed, note.upgrade.deferred)}`)
+      renderer.render(
+        `  ${M.compileUpgrade(note.harness, note.upgrade.listed, note.upgrade.deferred, note.upgrade.stored)}`,
+      )
     else if (note.recompiled) renderer.render(`  ${M.recompiled(note.harness, note.recompiled)}`)
   }
   for (const {harness, counts, listings, manifest} of harnessSummaries(report)) {
     const skills = listings.find((listing) => listing.listing === LISTINGS.SKILLS)
-    renderer.render(`  ${M.harnessLine(harness, counts, skills?.forge.chars ?? 0, manifest.budget?.limit ?? null)}`)
+    const limit = manifest.budget[LISTINGS.SKILLS].limit
+    renderer.render(
+      `  ${M.harnessLine(harness, counts, storedCount(manifest.components), skills?.forge.chars ?? 0, limit)}`,
+    )
+    manifest.diagnostics.forEach((diagnostic) => renderer.renderWarning(`${harness}: ${diagnostic.message}`))
+    const hint = report.priorityHints[harness]
+    if (hint) M.priorityHint(harness, hint).forEach((line) => renderer.renderDim(`  ${line}`))
   }
   const variants = Object.entries(report.variants)
   if (variants.length) {

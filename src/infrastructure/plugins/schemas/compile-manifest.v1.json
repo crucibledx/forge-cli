@@ -14,6 +14,7 @@
     "inputs",
     "inputParts",
     "components",
+    "diagnostics",
     "budget",
     "profile",
     "variant"
@@ -46,48 +47,80 @@
           "id": {"type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$"},
           "status": {"enum": ["listed", "deferred", "pruned", "invalid"]},
           "reasons": {"type": "array", "items": {"type": "string"}},
-          "cost": {"type": ["integer", "null"], "minimum": 0},
-          "diagnostics": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["code", "severity", "message"],
-              "properties": {
-                "code": {
-                  "description": "Closed table; a pass adds its codes here and in DIAGNOSTIC_CODES in the same PR.",
-                  "enum": [
-                    "link-unresolved",
-                    "frontmatter-invalid",
-                    "name-added",
-                    "description-added",
-                    "description-missing",
-                    "model-mapped",
-                    "tools-mapped",
-                    "tools-unmapped",
-                    "duplicate",
-                    "near-duplicate"
-                  ]
-                },
-                "severity": {"enum": ["error", "warning"]},
-                "message": {"type": "string"}
-              }
-            }
-          }
+          "cost": {
+            "description": "What the listing entry costs in characters, hidden or not; null for a kind the harness does not list.",
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}}
         }
       }
     },
+    "diagnostics": {
+      "description": "Diagnostics about the unit rather than one component, such as a compile.keep entry that matches nothing.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/diagnostic"}
+    },
     "budget": {
-      "type": ["object", "null"],
+      "description": "Per listing: the characters forge's listed entries use, the budget and the measured cap.",
+      "type": "object",
       "additionalProperties": false,
-      "required": ["used", "limit", "measuredCap"],
+      "required": ["skills", "agents"],
       "properties": {
-        "used": {"type": "integer", "minimum": 0},
-        "limit": {"type": ["integer", "null"], "minimum": 0},
-        "measuredCap": {"type": ["integer", "null"], "minimum": 0}
+        "skills": {"$ref": "#/$defs/listingBudget"},
+        "agents": {"$ref": "#/$defs/listingBudget"}
       }
     },
     "profile": {"type": ["object", "null"]},
     "variant": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}
+  },
+  "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": {
+          "description": "Closed table; a pass adds its codes here and in DIAGNOSTIC_CODES in the same PR.",
+          "enum": [
+            "link-unresolved",
+            "frontmatter-invalid",
+            "name-added",
+            "description-added",
+            "description-missing",
+            "model-mapped",
+            "tools-mapped",
+            "tools-unmapped",
+            "duplicate",
+            "near-duplicate",
+            "description-minified",
+            "description-shrunk",
+            "budget-overflow",
+            "keep-over-budget",
+            "keep-over-defer",
+            "defer-ignored",
+            "config-unmatched",
+            "triggers-invalid",
+            "reduced-features"
+          ]
+        },
+        "severity": {"enum": ["error", "warning"]},
+        "message": {"type": "string"}
+      }
+    },
+    "listingBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["used", "limit", "measuredCap"],
+      "properties": {
+        "used": {"type": "integer", "minimum": 0},
+        "limit": {
+          "description": "The budget in characters; null when the budget pass is off for this listing.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "measuredCap": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
   }
 }
