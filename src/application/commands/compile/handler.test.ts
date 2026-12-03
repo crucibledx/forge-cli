@@ -4,8 +4,8 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {afterEach, beforeEach, describe, expect, it, spyOn} from 'bun:test'
 
-import type {CompileResult} from '@domain/compile'
-import {compile} from '@domain/compile'
+import type {CompileResult, DeferStrategy} from '@domain/compile'
+import {compile, COMPILE_SUPPORT, DEFER_STRATEGIES} from '@domain/compile'
 import type {ProjectConfig} from '@domain/config/types'
 import {setGlobalMode} from '@domain/scope'
 import {PLUGIN_LOCK_PATHS} from '@infrastructure/plugins'
@@ -146,6 +146,42 @@ describe('forge compile --explain', () => {
   })
 })
 
+describe('forge compile budget reports (spec 0005 §2, §5)', () => {
+  const droid = COMPILE_SUPPORT.droid!
+  /** Droid with a one-character skills budget, so the hello skill is deferred for budget. */
+  const tight = (strategy: DeferStrategy): typeof compile => {
+    const harnessData = {
+      ...droid,
+      strategy,
+      listings: {...droid.listings, skills: {...droid.listings.skills, budget: 1}},
+    }
+    return (input) => compile({...input, harnessData})
+  }
+
+  it('AC-15 prints the priority hint when skills are deferred for budget and compile.priority is empty', async () => {
+    const {run} = await project()
+    await run({}, tight(DEFER_STRATEGIES.FLAG))
+    const text = out.join('\n')
+    expect(text).toContain('components: 0 listed, 1 deferred, 0 pruned, 0 invalid')
+    expect(text).toContain('skills listing: forge 0 chars (0 entries), budget 1')
+    expect(text).toContain(
+      'droid: most deferred skills come from hello (1). To list a plugin first, add it to compile.priority, for example:',
+    )
+    expect(text).toContain('priority: [hello]   # under compile:')
+  })
+
+  it('AC-13 --explain says a stored skill is not user-invocable and names compile.keep', async () => {
+    const {run} = await project()
+    await run({explain: 'hello/skill/hello'}, tight(DEFER_STRATEGIES.STORE))
+    const text = out.join('\n')
+    expect(text).toContain('hello/skill/hello (droid, project scope): deferred')
+    expect(text).toContain('1. over budget: costs 18 characters, 1 of the 1-character skills budget left')
+    expect(text).toContain('2. store')
+    expect(text).toContain(
+      'remedy: not user-invocable on droid: the store strategy left it out of its plugin; add the id to `compile.keep` to restore it',
+    )
+  })
+})
 describe('forge compile options', () => {
   it.each([
     [{scope: 'team'}, 'Unknown scope "team"'],

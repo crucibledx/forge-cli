@@ -4,7 +4,7 @@
       "id": "claude-port/agent/fetcher",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 65,
       "diagnostics": [
         {
           "code": "tools-mapped",
@@ -17,7 +17,7 @@
       "id": "claude-port/agent/helper",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 68,
       "diagnostics": [
         {
           "code": "description-added",
@@ -35,14 +35,14 @@
       "id": "claude-port/agent/native",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 71,
       "diagnostics": []
     },
     {
       "id": "claude-port/agent/notebook",
       "status": "invalid",
       "reasons": ["no listed tool maps to a tool of this harness; an empty tools list would allow every tool"],
-      "cost": null,
+      "cost": 57,
       "diagnostics": [
         {
           "code": "tools-unmapped",
@@ -55,7 +55,7 @@
       "id": "claude-port/agent/planner",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 69,
       "diagnostics": [
         {
           "code": "model-mapped",
@@ -73,14 +73,14 @@
       "id": "claude-port/agent/scout",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 69,
       "diagnostics": []
     },
     {
       "id": "claude-port/skill/ci-logs",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 46,
       "diagnostics": [
         {
           "code": "name-added",
@@ -98,7 +98,7 @@
       "id": "claude-port/skill/placeholder",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 14,
       "diagnostics": [
         {
           "code": "description-missing",
@@ -111,14 +111,20 @@
       "id": "claude-port/skill/release-notes",
       "status": "listed",
       "reasons": [],
-      "cost": null,
-      "diagnostics": []
+      "cost": 150,
+      "diagnostics": [
+        {
+          "code": "description-minified",
+          "severity": "warning",
+          "message": "description shortened from 1889 to 134 characters (cap 199)"
+        }
+      ]
     },
     {
       "id": "claude-port/skill/sql-format",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 50,
       "diagnostics": [
         {
           "code": "name-added",
@@ -136,7 +142,7 @@
       "id": "cover-all/agent/reviewer",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 63,
       "diagnostics": []
     },
     {
@@ -199,14 +205,14 @@
       "id": "cover-all/skill/review",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 52,
       "diagnostics": []
     },
     {
       "id": "mirror/agent/reviewer",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 63,
       "diagnostics": [
         {
           "code": "duplicate",
@@ -245,7 +251,7 @@
       "id": "mirror/skill/review",
       "status": "deferred",
       "reasons": ["duplicate of `cover-all/skill/review`"],
-      "cost": null,
+      "cost": 52,
       "diagnostics": [
         {
           "code": "duplicate",
@@ -258,7 +264,7 @@
       "id": "mirror/skill/review-strict",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 59,
       "diagnostics": [
         {
           "code": "near-duplicate",
@@ -271,7 +277,7 @@
       "id": "mirror/skill/review-tools",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 58,
       "diagnostics": [
         {
           "code": "near-duplicate",
@@ -294,6 +300,7 @@
         "agents/helper.md": "---\nname: helper\nmodel: inherit\ndescription: Answers questions about the codebase.\n---\n\nAnswers questions about the codebase.\n",
         "agents/planner.md": "---\nname: planner\ndescription: Plans changes before code is written.\nmodel: inherit\ntools: [Read, Grep, Glob, Create]\n---\n\nRead the code, then write a plan.\n",
         "skills/ci-logs/SKILL.md": "---\nname: ci-logs\ndescription: Explain build failures from CI logs.\n---\nExplain build failures from CI logs.\n",
+        "skills/release-notes/SKILL.md": "---\nname: release-notes\ndescription: Write release notes from merged pull requests, grouping changes by area and calling out breaking changes, migrations and deprecations.\n---\n\nCollect the merged pull requests since the last tag and group them by area.\n",
         "skills/sql-format/SKILL.md": "---\nallowed-tools: Read, Edit\nname: sql-format\ndescription: Format SQL files with the team style.\n---\n\nFormat SQL files with the team style.\n\nRun the formatter, then fix what it cannot.\n"
       },
       "removed": ["agents/notebook.md"]

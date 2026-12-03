@@ -9,11 +9,11 @@
 (spec [0005](../specs/0005-compile-and-guardian.md)). The unit is everything [0003](./plugins.md) delivers to that
 harness in that scope, so one scope's plugins are always compiled together and never mixed with the other scope's.
 
-This version ships the core (the compile unit, its config, lock v2, the manifest and the sync discipline) and three
+This version ships the core (the compile unit, its config, lock v2, the manifest and the sync discipline) and these
 passes, in order: **link** (dependency edges from frontmatter `requires`, `subagent_type` references and explicit
-`/<name>` mentions), **normalize** and **dedupe** ([below](#normalize-and-dedupe)); profile, minify, budget and
-guardian land in later issues. Every component the compile leaves alone is emitted byte-identical to v0.8, so a
-plugin no pass touches installs exactly what v0.8 produced.
+`/<name>` mentions), **normalize** and **dedupe** ([below](#normalize-and-dedupe)), then **minify** and **budget**
+([below](#listing-budgets)); profile and guardian land in later issues. Every component the compile leaves alone is
+emitted byte-identical to v0.8, so a plugin no pass touches installs exactly what v0.8 produced.
 
 ## Config
 
@@ -22,18 +22,20 @@ plugin no pass touches installs exactly what v0.8 produced.
 ```yaml
 compile:
   enabled: true # default; false keeps v0.8 output
-  priority: [] # plugins that come first: dedupe keeps theirs; the budget pass (later issue) lists them first
-  keep: [] # component ids always listed, even as duplicates
-  defer: [] # component ids always deferred (later issue)
+  priority: [] # plugins that come first: dedupe keeps theirs, the budget pass lists them first
+  keep: [] # component ids always listed, even as duplicates or over budget
+  defer: [] # component ids always deferred
   profile: false # false | rank | prune | {mode, include, exclude} (later issue)
   guardian: {hook: auto, mcp: auto, min_score: 6} # or `guardian: off` (later issue)
-  harnesses: # per-harness budget and cap overrides (later issue)
-    droid: {skills: 9500, skill_description: 199}
+  harnesses: # per-harness budget (characters or off) and description cap overrides
+    droid: {skills: 9500, agents: 9000, skill_description: 199, agent_description: 500}
+    claude-code: {skills: off, skill_description: 1536} # a number for skills turns its budget pass on
 ```
 
-The schema rejects unknown keys. This version acts on `enabled`, `priority` and `keep`; the rest are validated and
-locked now so the later passes can read them without a config migration. `keep` entries are `Bun.Glob` patterns over
-whole component ids.
+The schema rejects unknown keys. This version acts on every key but `profile` and `guardian`, which are validated and
+locked now so the later passes can read them without a config migration. `keep` and `defer` entries are `Bun.Glob`
+patterns over whole component ids; an id both match is kept, with a `keep-over-defer` warning. A `keep`, `defer` or
+`priority` entry that matches nothing in a unit gets a `config-unmatched` warning naming it.
 
 ## What sync writes
 
@@ -73,10 +75,11 @@ v0.8-identical output.
 ## Statuses and diagnostics
 
 Every component of the unit lands in the manifest with a status: `listed`, `deferred`, `pruned` or `invalid`
-(spec 0005 §1). Normalize marks an agent `invalid` and dedupe defers repeated skills; the later passes introduce
-`pruned` and budget deferral. Diagnostics carry a severity and a code from the closed table in the manifest schema;
-the link pass adds `link-unresolved` when a `requires` or `subagent_type` names nothing in the unit (a `/<name>`
-mention that matches nothing is prose, not a reference).
+(spec 0005 §1). Normalize marks an agent `invalid`, dedupe defers repeated skills, and the budget pass defers what does
+not fit; the profile pass introduces `pruned`. Diagnostics carry a severity and a code from the closed table in the
+manifest schema; per component, and for warnings about a whole listing, once per unit. The link pass adds
+`link-unresolved` when a `requires` or `subagent_type` names nothing in the unit (a `/<name>` mention that matches
+nothing is prose, not a reference).
 
 ## Normalize and dedupe
 
@@ -143,6 +146,80 @@ name, then component name.
 
 Dedupe never renames anything.
 
+## Listing budgets
+
+Each harness lists its skills, agents and commands to the model in a few listings, one entry per component. Minify
+and budget keep forge's share of each listing inside a character budget, so the harness never has to drop entries on
+its own. Every limit below is harness data that `compile.harnesses` overrides.
+
+| Harness     | Listing             | Entry cost                                        | Budget | Description cap | Strategy |
+| ----------- | ------------------- | ------------------------------------------------- | ------ | --------------- | -------- |
+| Droid       | skills              | `name + 3 + description`                          | 9,500  | 199             | `flag`   |
+| Droid       | droids              | `name + 25 + description`                         | 9,000  | 500             | —        |
+| Claude Code | skills and commands | `plugin:name + 4 + description` (+ `when_to_use`) | off    | 1,536           | `flag`   |
+| Claude Code | subagents           | `plugin:name + 4 + description`                   | 40,000 | 1,536           | —        |
+
+Claude Code ranks skill overflow by usage and scales its listing with the context window, so its skills budget is off
+unless an override sets a number. Entries already hidden with `disable-model-invocation: true` cost nothing.
+
+### Minify
+
+A listed component whose description (Claude Code skills: `description` plus `when_to_use`) is over its listing's
+description cap keeps its first sentence plus its first "Use when …" or "Use for …" sentence, and is cut at a word
+boundary with `…` if still over. Only those frontmatter keys change; bodies and text under the cap stay byte for byte.
+Each edit is a `description-minified` warning.
+
+### Defer and budget
+
+1. **`compile.defer`**: a listed component its patterns match leaves the listing, unless `keep` also matches it. A kind
+   with no hide flag (agents) stays listed with a `defer-ignored` warning.
+2. **Budget**: for each listing with a budget, components are walked in priority order (`keep` matches, then
+   `compile.priority`, then components with more dependents in the unit, then plugin name, then component name).
+   First fit: an entry that does not fit is deferred with the reason "over budget: …" and a smaller later entry may
+   still fit. `keep` matches are always listed; when they alone exceed the budget, a `keep-over-budget` warning says
+   so.
+3. **Agents** have no hide flag, so none is removed: past the agent budget the longest descriptions are cut to one
+   common length, the largest that fits and never under 120 characters (`description-shrunk`). Overflow left at the
+   floor is a `budget-overflow` warning.
+
+How a deferred skill leaves the listing is the harness's **strategy**:
+
+- **`flag`**: the skill stays in its plugin with `disable-model-invocation: true`. The model no longer sees it, but you
+  can still invoke it by name (`/<plugin>:<skill>` on Claude Code, its name on Droid).
+- **`store`**: the skill leaves its plugin and lives only in the guardian store, so it is no longer user-invocable.
+  The upgrade line, the sync line and `--explain` say so and name `compile.keep` as the way back:
+  "1 deferred (not user-invocable on droid; add to `compile.keep` to restore)".
+
+When skills are deferred for budget and `compile.priority` is empty, `forge sync` and `forge compile` name the plugins
+that lost the most listing slots and print a line to paste under `compile:`:
+
+```text
+droid: most deferred skills come from big-plugin (12), testing-kit (3). To list a plugin first, add it to compile.priority, for example:
+  priority: [big-plugin, testing-kit]   # under compile:
+```
+
+### Triggers and reduced features
+
+A skill may declare `metadata.triggers` as a comma-separated string (`"pytest failure, flaky test, conftest"`). The
+guardian router and the profile matcher use them; they never enter an emitted description. Agent Skills types
+`metadata` as a string map, so any other value gets a `triggers-invalid` warning and is ignored.
+
+A skill deferred for budget or by `compile.defer` is reached through the guardian, which cannot honor some skill
+features: `allowed-tools`, `context: fork`, `$ARGUMENTS`, `${CLAUDE_SKILL_DIR}` and `!` injection. Each deferred skill
+that uses one gets a `reduced-features` warning naming them.
+
+| Code                   | Meaning                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `description-minified` | a description over its cap was shortened                                       |
+| `description-shrunk`   | an agent description was cut to fit the agent budget                           |
+| `budget-overflow`      | unit: the agents still exceed their budget with every description at the floor |
+| `keep-over-budget`     | unit: `compile.keep` alone needs more than the budget                          |
+| `keep-over-defer`      | `keep` and `defer` both match; `keep` wins                                     |
+| `defer-ignored`        | `defer` matches a kind with no hide flag; it stays listed                      |
+| `config-unmatched`     | unit: a `keep`, `defer` or `priority` entry matches nothing                    |
+| `triggers-invalid`     | `metadata.triggers` is not a string; ignored                                   |
+| `reduced-features`     | a deferred skill uses features the guardian cannot honor                       |
+
 ## `forge compile`
 
 ```bash
@@ -159,17 +236,16 @@ Per compiled harness the report prints:
 
 - **components**: the count per status (`listed`, `deferred`, `pruned`, `invalid`);
 - **each listing** (Droid: skills and droids; Claude Code: skills and commands, and subagents): forge's share in
-  characters, costed the way the harness renders an entry (Droid skills `name + 3 + description`, droids
-  `name + 25 + description`; Claude Code `plugin:name + 4 + description`, plus `when_to_use` for skills), and the
-  budget, which stays off until the budget pass lands;
+  characters, costed the way the harness renders an entry ([above](#listing-budgets)), and the budget (or `off`);
+  then the priority hint, when it applies;
 - **outside forge's plugins**: the foreign-listing estimate (below) and, where the harness has one, the measured cap;
-- **diagnostics**, with severity, code and component id.
+- **diagnostics**, with severity and code: listing-wide ones first, then each component's, with its id.
 
 ```text
 Plan only; nothing written. Run `forge sync` to apply.
   droid (project scope):
     components: 1 listed, 0 deferred, 0 pruned, 0 invalid
-    skills listing: forge 18 chars (1 entry), budget off
+    skills listing: forge 18 chars (1 entry), budget 9,500
       outside forge's plugins: 26 chars (1 entry, read-only scan of the harness's own directories)
       total 44 of the measured cap of about 15,000 chars
 ```
@@ -210,15 +286,16 @@ forge compile --check
 ### `--explain <id>`
 
 Prints one component's status in each compiled harness, the reason chain behind it, its diagnostics and the remedy
-(for a deferred skill: add it to `compile.keep`). Component ids are `<plugin>/<kind>/<name>`, as in the manifest.
+(for a deferred skill: add it to `compile.keep`; a `store`-deferred skill also says it is not user-invocable). Component ids are `<plugin>/<kind>/<name>`, as in the manifest.
 
 ### Sync and health
 
 `forge sync` ends its plugin report with one line per compiled harness: the listed and deferred counts, forge's
-share of the skills listing (`/budget` once a budget applies) and the guardian state:
+share of the skills listing over its budget (just the share when the budget is off) and the guardian state, followed
+by any listing-wide warning and the priority hint:
 
 ```text
-droid: 1 listed, 0 deferred (18 chars), guardian off
+droid: 1 listed, 0 deferred (18/9,500 chars), guardian off
 ```
 
 `forge health` warns, for a scope whose lock records an enabled compile, when `forge` is not on `PATH` (or only as a

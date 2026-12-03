@@ -3,7 +3,7 @@ import {compare} from '../plugins/package'
 import type {DeliveredFiles} from '../plugins/types'
 
 /** Covers every byte compile and emit produce for a compiled harness; bump when either changes (§5). */
-export const COMPILER_VERSION = 2
+export const COMPILER_VERSION = 3
 
 /** SemVer 2.0.0 with the optional prerelease and build groups captured (same shape as SEMVER in the plugin schema). */
 const SEMVER_PARSE =
