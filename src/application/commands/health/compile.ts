@@ -3,8 +3,9 @@ import {join} from 'node:path'
 import type {ListingEntry} from '@domain/compile'
 import {foreignListingDirs, listingEntry, listingUsage, pluginListingEntries} from '@domain/compile'
 import {getHarness} from '@domain/harnesses'
-import type {PluginScope} from '@domain/plugins'
+import type {PluginLock, PluginScope} from '@domain/plugins'
 import {PLUGIN_HARNESS_IDS} from '@domain/plugins'
+import {redact} from '@domain/redact'
 import {resolveExecutable} from '@infrastructure/fs'
 import {
   PLUGIN_CACHE_DIRS,
@@ -22,12 +23,23 @@ import {HEALTH_MESSAGES as M} from './messages'
  * compile is checked, since the compile guardian is what runs `forge` from the harness. The listing is the installed
  * plugin trees plus the harness's own directories, read-only.
  */
-export async function compileHealth(input: {root: string; home: string; scope: PluginScope}): Promise<string[]> {
-  const lock = await readPluginLock(join(input.root, PLUGIN_LOCK_PATHS[input.scope])).catch(() => null)
-  const compiled = PLUGIN_HARNESS_IDS.filter((harness) => lock?.compile?.[harness]?.enabled)
-  if (!lock || !compiled.length) return []
+export async function compileHealth(input: {
+  root: string
+  home: string
+  scope: PluginScope
+  which?: (name: string) => string | null
+}): Promise<string[]> {
+  const lockPath = PLUGIN_LOCK_PATHS[input.scope]
+  let lock: PluginLock
+  try {
+    lock = await readPluginLock(join(input.root, lockPath))
+  } catch (error) {
+    return [M.lockUnreadable(lockPath, redact(error instanceof Error ? error.message : String(error)))]
+  }
+  const compiled = PLUGIN_HARNESS_IDS.filter((harness) => lock.compile?.[harness]?.enabled)
+  if (!compiled.length) return []
   const warnings: string[] = []
-  const forge = resolveExecutable('forge')
+  const forge = (input.which ?? resolveExecutable)('forge')
   if (forge === null) warnings.push(M.forgeNotOnPath)
   else if (/\.(cmd|bat)$/i.test(forge)) warnings.push(M.forgeShimOnly(forge))
   const cacheRoot = join(input.root, PLUGIN_CACHE_DIRS[input.scope])

@@ -11,14 +11,16 @@ import {LOCK_ACTIONS, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES, PLUGIN_SCOPES} from 
 import {redact} from '@domain/redact'
 import {isGlobalMode, setGlobalMode} from '@domain/scope'
 import * as renderer from '@infrastructure/cli/renderer'
+import {createConfinement} from '@infrastructure/fs/confinement'
 import type {IOService} from '@infrastructure/io'
 import io from '@infrastructure/io'
 import {PLUGIN_LOCK_PATHS, readListingSources} from '@infrastructure/plugins'
 
 import type {HarnessSummary} from '../sync/compile-summary'
 import {harnessSummaries} from '../sync/compile-summary'
+import {validateConfig} from '../sync/handler'
 import type {PluginPlan, PluginReport} from '../sync/plugins'
-import {planPlugins, validatePluginScopes} from '../sync/plugins'
+import {planPlugins, pluginInstallExists, validatePluginScopes} from '../sync/plugins'
 import {CommandError} from '../types'
 import {COMPILE_MESSAGES as M} from './messages'
 import type {CompileCommandAction, CompileOptions} from './types'
@@ -59,6 +61,8 @@ async function compile(options: CompileOptions, dependencies: CompileDependencie
   const scope = resolveScope(options.scope)
   if (options.explain !== undefined && options.json)
     throw new CommandError(M.errors.explainWithJson, M.errors.explainWithJsonHint)
+  if (options.explain !== undefined && options.check)
+    throw new CommandError(M.errors.explainWithCheck, M.errors.explainWithCheckHint)
   if (options.strictCap && !options.check)
     throw new CommandError(M.errors.strictCapWithoutCheck, M.errors.strictCapWithoutCheckHint)
   const only = options.harness
@@ -67,9 +71,10 @@ async function compile(options: CompileOptions, dependencies: CompileDependencie
   // The scope decides the sync root (home for user scope) and the harness destinations the foreign scan reads.
   setGlobalMode(scope === PLUGIN_SCOPES.USER)
   const service = dependencies.io ?? io
-  const root = service.resolveProjectRoot()
+  const root = (await createConfinement(service.resolveProjectRoot())).root
   const config = (await service.buildContext(root)).projectConfig
   if (!config) throw new CommandError(M.errors.noConfig, M.errors.noConfigHint)
+  validateConfig(config, true, await pluginInstallExists(root, scope))
   validatePluginScopes(config.plugins ?? [], scope)
 
   const say = options.json ? (line: string) => console.error(line) : (line: string) => console.log(line)
@@ -95,6 +100,11 @@ async function compile(options: CompileOptions, dependencies: CompileDependencie
   const harnesses = report.manifests
     .map((manifest) => manifest.harness)
     .filter((harness) => only === undefined || harness === only)
+  if (only !== undefined && !harnesses.length)
+    throw new CommandError(
+      M.errors.harnessNotCompiled(only, scope),
+      M.errors.harnessNotCompiledHint(report.manifests.map((manifest) => manifest.harness)),
+    )
   // The scan reads the harness's own directories for the report only; it never reaches the compile.
   const foreign: Partial<Record<PluginHarnessId, ListingEntry[]>> = {}
   if (!options.json || options.strictCap)
@@ -124,7 +134,9 @@ function renderSummary({harness, counts, listings, manifest}: HarnessSummary, sc
   renderer.render(M.harnessHeader(harness, scope))
   renderer.render(`  ${M.counts(counts)}`)
   for (const listing of listings) {
-    renderer.render(`  ${M.listing(listing.label, listing.forge.chars, listing.forge.entries)}`)
+    renderer.render(
+      `  ${M.listing(listing.label, listing.forge.chars, listing.forge.entries, manifest.budget?.limit ?? null)}`,
+    )
     const outside = listing.foreign?.chars ?? 0
     if (listing.foreign) renderer.renderDim(`    ${M.foreign(listing.foreign.chars, listing.foreign.entries)}`)
     if (listing.measuredCap === null) {
@@ -179,7 +191,8 @@ async function check(input: {
   const lockPath = PLUGIN_LOCK_PATHS[input.scope]
   const planned = input.plan.files.find((file) => file.path === lockPath)
   const current = await readFile(join(input.root, lockPath), 'utf8').catch(() => null)
-  if (planned && Buffer.from(planned.content).toString('utf8') !== current) {
+  // A checkout with autocrlf has CRLF line endings; sync writes LF and reads both.
+  if (planned && Buffer.from(planned.content).toString('utf8') !== current?.replace(/\r\n/g, '\n')) {
     failures.push(M.drift(lockPath))
     failures.push(...driftDetails(input.report).map((line) => `  ${line}`))
   }

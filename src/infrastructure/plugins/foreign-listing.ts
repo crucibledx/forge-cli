@@ -6,8 +6,8 @@ import {COMPONENT_KINDS} from '@domain/harnesses'
 
 /**
  * The loose entries in a harness's own skill, agent and command directories (spec 0005 §4 foreign listing). Strictly
- * read-only, and an estimate: a missing directory or an unreadable entry is skipped, never an error. A directory
- * reached twice (a project rooted at home) is read once.
+ * read-only, and an estimate: a missing directory, or an entry that is not a readable skill or markdown file, is
+ * skipped. Other read errors (permissions) propagate. A directory reached twice (a project rooted at home) is read once.
  */
 export async function readListingSources(
   dirs: readonly ListingDir[],
@@ -20,13 +20,18 @@ export async function readListingSources(
     const absolute = resolve(path)
     if (seen.has(absolute)) continue
     seen.add(absolute)
-    const names = (await readdir(absolute).catch(() => [] as string[])).sort()
+    const names = ((await readdir(absolute).catch(absent)) ?? []).sort()
     for (const name of names) {
       const skill = dir.kind === COMPONENT_KINDS.SKILL
       if (!skill && !name.endsWith('.md')) continue
-      const content = await readFile(skill ? join(absolute, name, 'SKILL.md') : join(absolute, name)).catch(() => null)
+      const content = await readFile(skill ? join(absolute, name, 'SKILL.md') : join(absolute, name)).catch(absent)
       if (content) sources.push({kind: dir.kind, name: skill ? name : name.slice(0, -'.md'.length), content})
     }
   }
   return sources
+}
+
+function absent(error: NodeJS.ErrnoException): null {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'EISDIR') return null
+  throw error
 }

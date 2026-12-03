@@ -134,7 +134,8 @@ line and errors included, on stderr. One document per run: when the plan compile
 `forge compile --check` exits 1 when the plan differs from the lock (a plugin not locked yet, changed or removed, or a
 compile config change that would recompile a harness) or any component has an `error` diagnostic, and 0 otherwise. A
 listing over its measured cap prints a warning; add `--strict-cap` to fail on it too. Run it in CI after committing
-the lock:
+the lock. The lock is one file per scope, so the lock comparison covers every harness in the scope even with
+`--harness`; the diagnostic and cap checks follow `--harness`.
 
 ```bash
 forge compile --check

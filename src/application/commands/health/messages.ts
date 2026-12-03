@@ -19,7 +19,9 @@ export const HEALTH_MESSAGES = {
   reports: (dir: string, count: number) => `Reports:          ${dir} (${count} entries)`,
   noReport: 'No sync reports found. Run `forge sync` first.',
   forgeNotOnPath:
-    '`forge` is not on PATH: the compile guardian runs `forge` from harness hooks and cannot work here. Install it globally: `bun add -g @crucibledx/forge-cli`.',
+    '`forge` is not on PATH: a compile guardian runs `forge` from harness hooks and could not work here. Install it globally: `bun add -g @crucibledx/forge-cli`.',
+  lockUnreadable: (path: string, reason: string) =>
+    `${path} could not be read (${reason}), so compile health was not checked. Run \`forge sync\` to rewrite it.`,
   forgeShimOnly: (path: string) =>
     `\`forge\` is on PATH only as a shim (${path}) that harness hooks cannot wrap; install forge so a native executable is on PATH.`,
   overCap: (harness: string, label: string, total: number, cap: number) =>

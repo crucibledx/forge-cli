@@ -12,7 +12,7 @@ export const COMPILE_MESSAGES = {
     harness: 'Only this harness (droid, claude-code)',
     scope: 'project or user (default: project, or user with --global)',
     json: 'Print the compile manifest document to stdout',
-    check: 'Exit 1 when the plan differs from the lock or has an error diagnostic',
+    check: "Exit 1 when the scope's plan differs from the lock or has an error diagnostic",
     strictCap: 'With --check, also exit 1 when a listing exceeds its measured cap',
     explain: 'Explain one component (<plugin>/<kind>/<name>): status, reasons and remedy',
   },
@@ -25,6 +25,11 @@ export const COMPILE_MESSAGES = {
     badHarnessHint: (harnesses: readonly string[]) => `Use one of: ${harnesses.join(', ')}.`,
     explainWithJson: '--explain prints text; it cannot be combined with --json',
     explainWithJsonHint: 'Run `forge compile --json` for the manifest, or drop --json.',
+    explainWithCheck: '--explain prints one component; it cannot be combined with --check',
+    explainWithCheckHint: 'Run `forge compile --check` and `forge compile --explain <id>` separately.',
+    harnessNotCompiled: (harness: string, scope: string) => `${harness} is not compiled in ${scope} scope`,
+    harnessNotCompiledHint: (compiled: readonly string[]) =>
+      compiled.length ? `Compiled harnesses: ${compiled.join(', ')}.` : 'No harness is compiled in this scope.',
     strictCapWithoutCheck: '--strict-cap only changes the exit code of --check',
     strictCapWithoutCheckHint: 'Run `forge compile --check --strict-cap`.',
     jsonNeedsHarness: (harnesses: readonly string[]) =>
@@ -47,8 +52,8 @@ export const COMPILE_MESSAGES = {
     `components: ${Object.values(COMPILE_STATUSES)
       .map((status) => `${counts[status]} ${status}`)
       .join(', ')}`,
-  listing: (label: string, used: number, count: number) =>
-    `${label} listing: forge ${chars(used)} chars (${entries(count)}), budget off`,
+  listing: (label: string, used: number, count: number, budget: number | null) =>
+    `${label} listing: forge ${chars(used)} chars (${entries(count)}), budget ${budget === null ? 'off' : chars(budget)}`,
   foreign: (used: number, count: number) =>
     `outside forge's plugins: ${chars(used)} chars (${entries(count)}, read-only scan of the harness's own directories)`,
   measuredCap: (total: number, cap: number) => `total ${chars(total)} of the measured cap of about ${chars(cap)} chars`,

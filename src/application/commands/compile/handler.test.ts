@@ -1,4 +1,4 @@
-import {rm} from 'node:fs/promises'
+import {readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -8,6 +8,7 @@ import type {CompileResult} from '@domain/compile'
 import {compile} from '@domain/compile'
 import type {ProjectConfig} from '@domain/config/types'
 import {setGlobalMode} from '@domain/scope'
+import {PLUGIN_LOCK_PATHS} from '@infrastructure/plugins'
 import {pluginManifest} from '@e2e/fixtures/plugin-packages'
 import {writeSourceTree} from '@e2e/fixtures/sources'
 
@@ -91,6 +92,14 @@ describe('forge compile --check (spec 0005 §10)', () => {
     expect(process.exitCode ?? 0).toBe(0)
     expect(out.join('\n')).toContain('Check passed')
 
+    // An autocrlf checkout of the same lock still matches.
+    const lock = join(root, PLUGIN_LOCK_PATHS.project)
+    await writeFile(lock, (await readFile(lock, 'utf8')).replace(/\n/g, '\r\n'))
+    out = []
+    await run({check: true})
+    expect(process.exitCode ?? 0).toBe(0)
+    expect(out.join('\n')).toContain('Check passed')
+
     // Without its manifest the unit recompiles; the lock stays in step, the diagnostic is the only failure.
     await rm(join(root, '.crucible', 'compile', 'droid.json'))
     out = []
@@ -142,6 +151,8 @@ describe('forge compile options', () => {
     [{scope: 'team'}, 'Unknown scope "team"'],
     [{harness: 'cursor'}, '"cursor" is not a compile harness'],
     [{strictCap: true}, '--strict-cap only changes the exit code of --check'],
+    [{explain: 'hello/skill/hello', check: true}, '--explain prints one component'],
+    [{harness: 'claude-code'}, 'claude-code is not compiled in project scope'],
   ] as Array<[CompileOptions, string]>)('rejects %p', async (options, message) => {
     const {run} = await project()
     const error = await run(options).catch((caught: unknown) => caught)
@@ -155,9 +166,10 @@ describe('forge compile options', () => {
     expect(process.exitCode ?? 0).toBe(1)
     expect(out).toEqual([])
     expect(err[0]).toContain('Unknown scope "team"')
+    err = []
     await run({json: true, explain: 'a/skill/b'})
     expect(out).toEqual([])
-    expect(err[2]).toContain('--explain prints text')
+    expect(err[0]).toContain('--explain prints text')
   })
 
   it('prints only the manifest document on stdout under --json', async () => {

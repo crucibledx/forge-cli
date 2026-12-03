@@ -195,7 +195,7 @@ describe('forge compile --check (AC-7)', () => {
     expect(drifted.output).toContain('droid: would recompile: the compile config changed')
   })
 
-  it('fails a measured-cap overrun only with --strict-cap', async () => {
+  it('fails a measured-cap overrun only with --strict-cap; health warns about it', async () => {
     const {home, run, compile} = await setup()
     expect((await run('sync')).exitCode).toBe(0)
     // 16 loose skills of about 1,000 chars each push Droid's skills listing past its measured cap of 15,000.
@@ -209,6 +209,9 @@ describe('forge compile --check (AC-7)', () => {
     const strict = await compile('--check', '--strict-cap')
     expect(strict.exitCode).toBe(1)
     expect(strict.output).toContain('droid skills listing exceeds its measured cap (--strict-cap)')
+    const health = await run('health')
+    expect(health.output).toContain('droid skills listing is 16,')
+    expect(health.output).toContain('over the measured cap of about 15,000')
   })
 })
 
@@ -227,9 +230,10 @@ describe('foreign listing (AC-8)', () => {
 
   it('compiles identical output with and without foreign skills present', async () => {
     const {dir, home, proj, run, compile} = await setup(['droid', 'claude-code'])
+    // --strict-cap makes --json run the foreign scan too, so the comparison covers it.
     const manifests = async () => [
-      (await compile('--json', '--harness', 'droid')).stdout,
-      (await compile('--json', '--harness', 'claude-code')).stdout,
+      (await compile('--json', '--harness', 'droid', '--check', '--strict-cap')).stdout,
+      (await compile('--json', '--harness', 'claude-code', '--check', '--strict-cap')).stdout,
     ]
     const clean = await manifests()
     await seedSkills(join(home, '.factory', 'skills'), {mine: 'Mine.'})
@@ -293,19 +297,7 @@ describe('forge health compile warnings (AC-7)', () => {
     expect((await run('sync')).exitCode).toBe(0)
     const warned = await run('health', [], {PATH: missing})
     expect(warned.exitCode).toBe(0)
-    expect(warned.output).toContain('`forge` is not on PATH: the compile guardian runs `forge` from harness hooks')
+    expect(warned.output).toContain('`forge` is not on PATH: a compile guardian runs `forge` from harness hooks')
     expect((await run('health', [], {PATH: present})).output).not.toContain('is not on PATH')
-  })
-
-  it('warns when an installed listing exceeds its measured cap', async () => {
-    const {home, run} = await setup()
-    expect((await run('sync')).exitCode).toBe(0)
-    await seedSkills(
-      join(home, '.factory', 'skills'),
-      Object.fromEntries(Array.from({length: 16}, (_, index) => [`loose-${index}`, 'x'.repeat(1_000)])),
-    )
-    const result = await run('health')
-    expect(result.output).toContain('droid skills listing is 16,')
-    expect(result.output).toContain('over the measured cap of about 15,000')
   })
 })
