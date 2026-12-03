@@ -8,6 +8,7 @@ import type {PluginFile} from '@domain/plugins'
 import {hashContent} from '@domain/sync/state'
 
 import {absoluteRemoteUrl, objectFormatOf, runGit} from '../source/git/load'
+import {isOptionLike} from '../source/git/schema.types'
 import {readPluginFiles} from './files'
 
 const FULL_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i
@@ -43,6 +44,9 @@ export async function resolveGitCommit(
   ref: string,
   locked?: string,
 ): Promise<{bare: string; sha: string}> {
+  // The config and lockfile schemas reject these already; a caller that skips them must not reach git either.
+  if (isOptionLike(url)) throw new Error('git url must not start with a dash')
+  if (isOptionLike(ref)) throw new Error('git ref must not start with a dash')
   // Fetches run inside the cache, so a relative path must be resolved against the caller's working directory first.
   const remote = absoluteRemoteUrl(url)
   const want = locked ?? (FULL_SHA.test(ref) ? ref.toLowerCase() : undefined)
@@ -84,13 +88,13 @@ async function resolveInCache(bare: string, format: string, url: string, ref: st
 
 async function fetchCommit(bare: string, url: string, ref: string, want?: string) {
   if (want) {
-    if (!(await hasCommit(bare, want))) await runGit(bare, ['fetch', '--quiet', '--depth', '1', url, want])
+    if (!(await hasCommit(bare, want))) await runGit(bare, ['fetch', '--quiet', '--depth', '1', '--', url, want])
     return {bare, sha: want}
   }
   // A private ref per call: another process resolving the same URL must not overwrite it before rev-parse.
   const target = `refs/forge/resolve-${randomUUID()}`
   try {
-    await runGit(bare, ['fetch', '--quiet', '--depth', '1', url, `+${ref}:${target}`])
+    await runGit(bare, ['fetch', '--quiet', '--depth', '1', '--', url, `+${ref}:${target}`])
     return {bare, sha: (await runGit(bare, ['rev-parse', `${target}^{commit}`])).trim()}
   } finally {
     await runGit(bare, ['update-ref', '-d', target]).catch(() => {})
