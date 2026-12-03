@@ -4,5 +4,10 @@
  * prerequisites of the files it delivers, such as the interpreter a generated Droid hook spawns.
  */
 export function executableOnPath(name: string): boolean {
-  return Bun.which(name) !== null
+  return resolveExecutable(name) !== null
+}
+
+/** The path `name` resolves to on PATH (PATHEXT-aware on Windows), or null when it does not resolve. */
+export function resolveExecutable(name: string): string | null {
+  return Bun.which(name)
 }

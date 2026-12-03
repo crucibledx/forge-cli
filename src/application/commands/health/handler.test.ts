@@ -42,6 +42,7 @@ mock.module('@infrastructure/config', () => ({
 
 mock.module('@infrastructure/fs', () => ({
   readDiskContents: async () => ({}),
+  resolveExecutable: () => '/usr/local/bin/forge',
 }))
 
 mock.module('@infrastructure/io', () => ({

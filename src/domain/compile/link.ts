@@ -43,7 +43,7 @@ function primaryFile(component: PluginComponent) {
 }
 
 /** Frontmatter and body of a markdown file; frontmatter that is not YAML parses as empty. */
-function splitFrontmatter(content: Uint8Array): {data: Record<string, unknown>; body: string} {
+export function splitFrontmatter(content: Uint8Array): {data: Record<string, unknown>; body: string} {
   const text = decoder.decode(content)
   const match = FRONTMATTER.exec(text)
   if (!match) return {data: {}, body: text}

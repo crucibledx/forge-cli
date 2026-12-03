@@ -76,3 +76,85 @@ Every component of the unit lands in the manifest with a status: `listed`, `defe
 severity and a code from the closed table in the manifest schema; the link pass adds `link-unresolved` when a
 `requires` or `subagent_type` names nothing in the unit (a `/<name>` mention that matches nothing is prose, not a
 reference).
+
+## `forge compile`
+
+```bash
+forge compile [--harness <id>] [--scope project|user] [--json] [--check] [--strict-cap] [--explain <id>]
+```
+
+`forge compile` shows what `forge sync` would compile, and writes nothing. It plans from the current config exactly as
+sync's planning does: local sources are read in place and new or changed git sources are fetched into temporary
+storage, never into the project, the plugin cache, the lock or the manifests. Its first line is always
+"Plan only; nothing written. Run `forge sync` to apply." `--scope` picks the config (default: the project, or the
+user config with `--global`); `--harness` limits the report to one harness.
+
+Per compiled harness the report prints:
+
+- **components**: the count per status (`listed`, `deferred`, `pruned`, `invalid`);
+- **each listing** (Droid: skills and droids; Claude Code: skills and commands, and subagents): forge's share in
+  characters, costed the way the harness renders an entry (Droid skills `name + 3 + description`, droids
+  `name + 25 + description`; Claude Code `plugin:name + 4 + description`, plus `when_to_use` for skills), and the
+  budget, which stays off until the budget pass lands;
+- **outside forge's plugins**: the foreign-listing estimate (below) and, where the harness has one, the measured cap;
+- **diagnostics**, with severity, code and component id.
+
+```text
+Plan only; nothing written. Run `forge sync` to apply.
+  droid (project scope):
+    components: 1 listed, 0 deferred, 0 pruned, 0 invalid
+    skills listing: forge 18 chars (1 entry), budget off
+      outside forge's plugins: 26 chars (1 entry, read-only scan of the harness's own directories)
+      total 44 of the measured cap of about 15,000 chars
+```
+
+### Foreign listing
+
+Built-ins, loose skills and other plugins share each listing with forge's plugins. `forge compile` scans the harness's
+own skill, droid, agent and command directories read-only (project scope: the project's `.factory/skills/`,
+`.claude/skills/` and so on, plus the user's `~/.factory/skills/`, `~/.claude/skills/`; user scope: the user's only)
+and prints their cost next to forge's share. The **measured cap** is how large a listing was measured to grow before
+the harness drops entries: about 15,000 characters for Droid skills. Claude Code has no fixed cap (it ranks overflow
+by usage and scales with the context window), so the report points at `/context` instead. Entries with
+`disable-model-invocation: true` are not listed and cost nothing. Built-in skills and plugins installed outside forge
+are not counted.
+
+The scan only feeds the report: compiled output, the lock and the manifests are identical whatever the machine has in
+those directories.
+
+### `--json`
+
+Prints the compile manifest document (the one sync writes to `.crucible/compile/<harness>.json`, validated by
+[schemas/compile-manifest.v1.json](schemas/compile-manifest.v1.json)) on stdout, and everything else, the plan-only
+line and errors included, on stderr. One document per run: when the plan compiles more than one harness, pass
+`--harness`.
+
+### `--check` in CI
+
+`forge compile --check` exits 1 when the plan differs from the lock (a plugin not locked yet, changed or removed, or a
+compile config change that would recompile a harness) or any component has an `error` diagnostic, and 0 otherwise. A
+listing over its measured cap prints a warning; add `--strict-cap` to fail on it too. Run it in CI after committing
+the lock. The lock is one file per scope, so the lock comparison covers every harness in the scope even with
+`--harness`; the diagnostic and cap checks follow `--harness`.
+
+```bash
+forge compile --check
+```
+
+### `--explain <id>`
+
+Prints one component's status in each compiled harness, the reason chain behind it, its diagnostics and the remedy
+(for a deferred skill: add it to `compile.keep`). Component ids are `<plugin>/<kind>/<name>`, as in the manifest.
+
+### Sync and health
+
+`forge sync` ends its plugin report with one line per compiled harness: the listed and deferred counts, forge's
+share of the skills listing (`/budget` once a budget applies) and the guardian state:
+
+```text
+droid: 1 listed, 0 deferred (18 chars), guardian off
+```
+
+`forge health` warns, for a scope whose lock records an enabled compile, when `forge` is not on `PATH` (or only as a
+Windows `.cmd`/`.bat` shim that harness hooks cannot wrap), since the compile guardian runs `forge` from harness
+hooks, and when an installed listing plus the foreign estimate exceeds its measured cap.

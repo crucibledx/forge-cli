@@ -1,5 +1,9 @@
+import {homedir} from 'node:os'
+
 import {formatTimeAgo} from '@domain/format'
+import {PLUGIN_SCOPES} from '@domain/plugins'
 import {describeCron} from '@domain/scheduler'
+import {isGlobalMode} from '@domain/scope'
 import {detectDrift} from '@domain/sync/drift'
 import * as renderer from '@infrastructure/cli/renderer'
 import {loadSyncState} from '@infrastructure/config'
@@ -11,6 +15,7 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {getSourceLoader} from '@infrastructure/source'
 
 import {CommandError} from '../types'
+import {compileHealth} from './compile'
 import {HEALTH_MESSAGES as M} from './messages'
 import type {HealthCommandAction} from './types'
 
@@ -74,6 +79,11 @@ export const runHealth: HealthCommandAction = async () => {
   // Harnesses
   const activeHarnesses = config.harnesses.filter((a) => a.enabled !== false).map((a) => a.id)
   renderer.renderDim(M.harnesses(activeHarnesses))
+
+  // Compile
+  const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
+  for (const warning of await compileHealth({root: projectRoot, home: homedir(), scope}))
+    renderer.renderWarning(warning)
 
   // Logs
   const logDir = getLogDir()
