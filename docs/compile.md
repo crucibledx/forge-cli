@@ -92,12 +92,14 @@ the way its author meant on the other.
 
 The model aliases are `default`, `best`, `fable`, `sonnet`, `opus`, `haiku`, `sonnet[1m]`, `opus[1m]` and
 `opusplan`; a full model id is left alone. Tool names map to the Droid tool with the same reach: `Write` → `Create`,
-`MultiEdit` → `Edit`, `Bash` → `Execute`, `WebFetch` → `FetchUrl`, `Agent` → `Task`, and Droid's own names (`Read`,
-`Grep`, `Glob`, `LS`, `Edit`, `WebSearch`, `TodoWrite`, `Task`, …) stay. A name with no Droid tool of the same reach,
-such as `Bash(git:*)` or `NotebookEdit`, is dropped rather than widened, so an agent's tools only ever narrow.
+`MultiEdit` → `Edit`, `Bash` → `Execute`, `WebFetch` → `FetchUrl`, and Droid's own names (`Read`, `Grep`, `Glob`,
+`LS`, `Edit`, `WebSearch`, `TodoWrite`, …) stay. A name with no Droid tool of the same reach, such as `Bash(git:*)`
+or `NotebookEdit`, is dropped rather than widened, so an agent's tools only ever narrow. Delegation (`Agent`, or
+`Task`) is dropped as well: a custom droid runs as a subagent, and Droid subagents cannot spawn subagents.
 Claude Code MCP tool names (`mcp__<server>__<tool>`) are dropped too: Droid accepts registered MCP tool ids but does
 not document their form, and an unknown id fails Droid's validation. An agent that needs an MCP tool on Droid can
-ship a Droid copy in `ai.factory/`. A comma-separated `tools` string becomes a list; a Droid tool category
+ship a Droid copy in `ai.factory/`. A comma-separated `tools` string becomes a list, split only at commas outside
+parentheses, so a scoped entry such as `Agent(worker, Read)` stays one entry and is dropped whole; a Droid tool category
 (`read-only`, `edit`, `execute`, `web`, `mcp`) is left alone. An agent none of whose tools map is `invalid` and left out of its plugin with a `tools-unmapped`
 error, because an empty list would allow every tool.
 
@@ -105,7 +107,8 @@ Components from the harness's own extension folder (`ai.factory/` for Droid) are
 model and tools are not mapped. Normalize fills only keys that are absent or blank, never edits a body, never adds
 `model:`, and only touches the frontmatter keys it reports: every other byte of the file stays as it was. A file
 whose frontmatter is not a plain YAML mapping (a parse error, an explicit `null`, a list, or an alias that refers
-back into itself) is left alone with a `frontmatter-invalid` warning, because its keys cannot be read.
+back into itself) is left alone with a `frontmatter-invalid` warning, because its keys cannot be read; so is a file
+that is not valid UTF-8, or one whose edit would change any other byte or key.
 Each edit is a warning in the manifest:
 
 | Code                  | Meaning                                                             |

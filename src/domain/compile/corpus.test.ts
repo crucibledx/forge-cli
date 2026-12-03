@@ -36,8 +36,14 @@ function withoutKeys(text: string, keys: ReadonlySet<string>): string {
   return kept.join('\n')
 }
 
+// Entries of a tools string: runs of anything but commas and parentheses, or whole parenthesized scopes.
 const toolList = (value: unknown) =>
-  (Array.isArray(value) ? value.map(String) : value === undefined ? [] : String(value).split(','))
+  (Array.isArray(value)
+    ? value.map(String)
+    : value === undefined
+      ? []
+      : (String(value).match(/(?:[^,()]|\([^)]*\))+/g) ?? [])
+  )
     .map((tool) => tool.trim())
     .filter(Boolean)
 

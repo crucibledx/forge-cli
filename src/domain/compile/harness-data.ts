@@ -27,9 +27,12 @@ export interface CompileHarnessData {
   normalize: NormalizeTable
 }
 
-/** Droid tool ids (docs.factory.ai, custom droids), each of which maps to itself. */
+/**
+ * Droid tool ids (docs.factory.ai, custom droids), each of which maps to itself. `Task` is not one: a custom droid runs
+ * as a subagent, which cannot spawn subagents, so Claude Code's `Agent` (formerly `Task`) has no Droid equivalent.
+ */
 const DROID_TOOLS = ['Read', 'LS', 'Grep', 'Glob', 'Create', 'Edit', 'ApplyPatch', 'Execute', 'WebSearch', 'FetchUrl']
-const DROID_SHARED_TOOLS = ['TodoWrite', 'Task']
+const DROID_SHARED_TOOLS = ['TodoWrite']
 
 /**
  * Harnesses with compile support. An enabled plugin harness missing here gets the
@@ -57,7 +60,6 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
         Write: 'Create',
         Bash: 'Execute',
         WebFetch: 'FetchUrl',
-        Agent: 'Task',
       },
     },
   },

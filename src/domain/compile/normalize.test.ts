@@ -93,6 +93,20 @@ describe('setFrontmatter (targeted edits)', () => {
     expect(setFrontmatter('---\n  name: a\n---\n', {model: 'inherit'})).toBe('---\n  name: a\n  model: inherit\n---\n')
   })
 
+  it('keeps the line endings of every line it does not edit, delimiters included', () => {
+    const mixed = '---\r\nname: a\ndescription: A.\nmodel: sonnet\r\n---\nBody\r\n'
+    expect(setFrontmatter(mixed, {model: 'inherit'})).toBe(
+      '---\r\nname: a\ndescription: A.\nmodel: inherit\r\n---\nBody\r\n',
+    )
+    expect(setFrontmatter(mixed, {name: 'b', tools: ['Read']})).toBe(
+      '---\r\nname: b\ndescription: A.\nmodel: sonnet\r\ntools: [Read]\r\n---\nBody\r\n',
+    )
+    expect(setFrontmatter('---\ntools:\r\n  - Bash\n  - Read\r\nmodel: x\n---\r\n', {tools: ['Read']})).toBe(
+      '---\ntools: [Read]\r\nmodel: x\n---\r\n',
+    )
+    expect(setFrontmatter('---\nname: a\n---', {model: 'inherit'})).toBe('---\nname: a\nmodel: inherit\n---')
+  })
+
   it('keeps anchors where they are, so aliases elsewhere resolve to the same values', () => {
     const text = '---\n&key description: A.\nmodel: sonnet\nmetadata: {original-key: *key}\n---\nBody\n'
     const out = setFrontmatter(text, {model: 'inherit', name: 'a'})!
@@ -159,7 +173,11 @@ describe('AC-9 normalize tables (spec 0005 §3)', () => {
     const kept = droid(input)
     expect(kept.component).toBe(input.component)
     expect(kept.diagnostics).toEqual([
-      {code: D.FRONTMATTER_INVALID, severity: 'warning', message: 'frontmatter cannot be edited in place; left as is'},
+      {
+        code: D.FRONTMATTER_INVALID,
+        severity: 'warning',
+        message: 'frontmatter cannot be edited without changing other bytes; left as is',
+      },
     ])
   })
 
@@ -217,9 +235,49 @@ describe('AC-9 normalize tables (spec 0005 §3)', () => {
       'Create',
       'Execute',
       'FetchUrl',
-      'Task',
     ])
-    expect(out.diagnostics[0].message).toContain('dropped Bash(git:*)')
+    expect(out.diagnostics[0].message).toBe(
+      'tools mapped to Read, Create, Execute, FetchUrl; dropped Bash(git:*), Agent (no tool of the same reach)',
+    )
+  })
+
+  it('keeps a scoped entry with commas whole, so its contents never become tools of their own', () => {
+    const scoped = droid(
+      unit('agent', 'a', '---\nname: a\ndescription: A.\ntools: Agent(worker, Read, reviewer)\n---\n'),
+    )
+    expect(scoped).toMatchObject({status: COMPILE_STATUSES.INVALID, emit: false})
+    expect(codes(scoped)).toEqual([D.TOOLS_UNMAPPED])
+    const mixed = droid(
+      unit('agent', 'b', '---\nname: b\ndescription: B.\ntools: Grep, Bash(git add, git commit)\n---\n'),
+    )
+    expect(splitFrontmatter(primaryFile(mixed.component)!.content).data.tools).toEqual(['Grep'])
+    expect(mixed.diagnostics[0].message).toBe(
+      'tools mapped to Grep; dropped Bash(git add, git commit) (no tool of the same reach)',
+    )
+  })
+
+  it('drops delegation tools, which a Droid subagent cannot use, and an agent with nothing else is invalid', () => {
+    const mixed = droid(unit('agent', 'a', '---\nname: a\ndescription: A.\ntools: [Read, Agent, Task]\n---\n'))
+    expect(splitFrontmatter(primaryFile(mixed.component)!.content).data.tools).toEqual(['Read'])
+    expect(mixed.diagnostics[0].message).toBe('tools mapped to Read; dropped Agent, Task (no tool of the same reach)')
+    for (const tools of ['[Agent]', 'Task']) {
+      const out = droid(unit('agent', 'd', `---\nname: d\ndescription: D.\ntools: ${tools}\n---\n`))
+      expect(out).toMatchObject({status: COMPILE_STATUSES.INVALID, emit: false})
+      expect(codes(out)).toEqual([D.TOOLS_UNMAPPED])
+    }
+  })
+
+  it('leaves a file that is not valid UTF-8 byte-identical instead of re-encoding it', () => {
+    const bytes = new Uint8Array([...enc('---\nname: a\ndescription: A.\nmodel: sonnet\n---\nCaf'), 0xe9, 0x0a])
+    const input: UnitComponent = {
+      ...unit('agent', 'a', ''),
+      component: {...unit('agent', 'a', '').component, files: [{path: 'agents/a.md', content: bytes}]},
+    }
+    const out = droid(input)
+    expect(out.component).toBe(input.component)
+    expect(out.diagnostics.map((entry) => [entry.code, entry.message])).toEqual([
+      [D.FRONTMATTER_INVALID, 'frontmatter cannot be edited without changing other bytes; left as is'],
+    ])
   })
 
   it('rewrites a comma string of Droid tools as a list, and leaves a list already in Droid form or a category alone', () => {

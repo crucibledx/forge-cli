@@ -14,9 +14,25 @@ const missing = (value: unknown) =>
 /** Droid's tool categories: a `tools` string naming one is already Droid's own form. */
 const TOOL_CATEGORIES = new Set(['read-only', 'edit', 'execute', 'web', 'mcp'])
 
+/** A comma-separated tools string split at top-level commas: a scoped entry such as `Agent(a, b)` stays one entry. */
+function splitTools(text: string): string[] {
+  const entries: string[] = []
+  let depth = 0
+  let start = 0
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === '(') depth++
+    else if (text[index] === ')') depth = Math.max(0, depth - 1)
+    else if (text[index] === ',' && depth === 0) {
+      entries.push(text.slice(start, index))
+      start = index + 1
+    }
+  }
+  return [...entries, text.slice(start)]
+}
+
 /** Claude Code writes `tools` as a comma-separated string or a list. */
 const toolList = (value: unknown): string[] =>
-  (Array.isArray(value) ? value.map(String) : String(value).split(',')).map((tool) => tool.trim()).filter(Boolean)
+  (Array.isArray(value) ? value.map(String) : splitTools(String(value))).map((tool) => tool.trim()).filter(Boolean)
 
 /**
  * Model and tool mapping for an agent: `model` alias to `inherit`, `tools` through the harness's tool table. Returns
@@ -95,7 +111,7 @@ function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: Plugi
   if (!Object.keys(edits).length)
     return diagnostics.length ? {...unit, diagnostics: [...unit.diagnostics, ...diagnostics]} : unit
   const component = editFrontmatter(unit.component, file, edits)
-  if (!component) return uneditable(unit, 'frontmatter cannot be edited in place; left as is')
+  if (!component) return uneditable(unit, 'frontmatter cannot be edited without changing other bytes; left as is')
   return {...unit, component, diagnostics: [...unit.diagnostics, ...diagnostics]}
 }
 

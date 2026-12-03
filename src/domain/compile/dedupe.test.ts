@@ -302,6 +302,24 @@ describe('AC-10 dedupe (spec 0005 §3)', () => {
       }
   })
 
+  it('compares a file that is not valid UTF-8 by its bytes, and never re-encodes it to hide it', () => {
+    const latin = (byte: number) => {
+      const component = skill('lint')
+      const content = new Uint8Array([...enc(SKILL.replace('linter.\n', 'linter caf')), byte, 0x0a])
+      return {...component, files: [{...component.files[0], content}]}
+    }
+    // 0xE9 and 0xE8 both decode to U+FFFD, so only a byte comparison tells them apart.
+    expect(contentKey(latin(0xe9))).not.toBe(contentKey(latin(0xe8)))
+    const result = run([pkg('alpha', [latin(0xe9)]), pkg('bravo', [latin(0xe9)]), pkg('charlie', [latin(0xe8)])])
+    expect(row(result, 'bravo/skill/lint')).toMatchObject({status: 'listed', reasons: []})
+    expect(row(result, 'bravo/skill/lint').diagnostics.map((entry) => entry.message)).toEqual([
+      'duplicate of `alpha/skill/lint`; stays listed because its frontmatter cannot be edited to hide it',
+    ])
+    // Same description, different bytes: a near-duplicate, not a duplicate.
+    expect(codes(result, 'charlie/skill/lint')).toEqual([D.NEAR_DUPLICATE, D.NEAR_DUPLICATE])
+    expect(result.packages.every((entry) => !entry.changed)).toBe(true)
+  })
+
   it('compares frontmatter with a cyclic alias as raw text instead of crashing', () => {
     const cyclic = (description: string) =>
       `---\nname: lint\ndescription: ${description}\nmetadata: &meta {self: *meta}\n---\n\nRun the linter.\n`

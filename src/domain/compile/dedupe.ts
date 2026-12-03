@@ -4,7 +4,7 @@ import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginHarnessId} from '../plugins/types'
 import {PLUGIN_HARNESSES} from '../plugins/types'
 import {canonicalJson} from './canonical'
-import {editFrontmatter} from './frontmatter'
+import {decodeExact, editFrontmatter} from './frontmatter'
 import {primaryFile, splitFrontmatter} from './link'
 import type {CompileDiagnostic, UnitComponent} from './types'
 import {COMPILE_STATUSES, DIAGNOSTIC_CODES as D} from './types'
@@ -27,13 +27,14 @@ const sha256 = (content: Uint8Array | string) => createHash('sha256').update(con
 
 /**
  * What makes two components the same (spec 0005 §3): their kind, every frontmatter key except `name`, the body, and
- * every bundled file by path and hash. Frontmatter that does not parse is compared as raw text.
+ * every bundled file by path and hash. A file whose frontmatter does not parse, or that is not valid UTF-8, is compared
+ * by its raw bytes, so decoding never makes two different files look the same.
  */
 export function contentKey(component: PluginComponent): string {
   const file = primaryFile(component)
   const {data, body, invalid} = file ? splitFrontmatter(file.content) : {data: {}, body: '', invalid: false}
   const frontmatter = Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'name'))
-  const raw = file && invalid ? sha256(file.content) : null
+  const raw = file && (invalid || decodeExact(file.content) === null) ? sha256(file.content) : null
   const bundled = component.files
     .filter((entry) => entry !== file)
     .map((entry) => [entry.path.slice(component.root.length), sha256(entry.content)])
