@@ -64,20 +64,23 @@ function setFlowKey(yaml: string, node: YAMLMap.Parsed, key: string, value: Fron
 
 /**
  * Sets one top-level key of a block mapping: the lines the parser places its pair on are replaced (trailing blank and
- * comment lines kept), or a line is appended at the mapping's indent.
+ * comment lines kept) and the key keeps its own anchor or tag, or a line is appended at the mapping's indent.
  */
 function setBlockKey(yaml: string, node: YAMLMap.Parsed | null, key: string, value: FrontmatterValue, eol: string) {
   const lines = yaml === '' ? [] : yaml.split(/\r?\n/)
   const lineAt = (offset: number) => yaml.slice(0, offset).split('\n').length - 1
-  const first = node?.items[0]?.key.range[0]
-  const indent = first === undefined ? '' : yaml.slice(yaml.lastIndexOf('\n', first - 1) + 1, first)
-  const entry = `${indent}${key}: ${render(value)}`
+  // Text in front of a key on its line: indentation, then any anchor or tag the key carries.
+  const lead = (offset: number) => yaml.slice(yaml.lastIndexOf('\n', offset - 1) + 1, offset)
   const pair = node?.items.find((item) => isScalar(item.key) && item.key.value === key)
-  if (!pair) return [...lines, entry].join(eol)
+  if (!pair) {
+    const first = node?.items[0]?.key.range[0]
+    const indent = first === undefined ? '' : /^\s*/.exec(lead(first))![0]
+    return [...lines, `${indent}${key}: ${render(value)}`].join(eol)
+  }
   const start = lineAt(pair.key.range[0])
   let stop = lineAt(Math.max(end(pair) - 1, pair.key.range[0])) + 1
   while (stop - 1 > start && /^\s*(#.*)?$/.test(lines[stop - 1])) stop--
-  lines.splice(start, stop - start, entry)
+  lines.splice(start, stop - start, `${lead(pair.key.range[0])}${key}: ${render(value)}`)
   return lines.join(eol)
 }
 
@@ -85,8 +88,8 @@ function setBlockKey(yaml: string, node: YAMLMap.Parsed | null, key: string, val
  * Sets top-level frontmatter keys in a markdown file and leaves every other byte alone (spec 0005 §3: frontmatter
  * edits are targeted). The YAML parser locates each key, quoted or not, in a block or flow mapping: a key that exists
  * is replaced in place, a new key is added to the mapping, and a file without frontmatter gains one. Line endings and
- * a leading byte order mark follow the file's own. Returns null when the frontmatter is not a mapping or the edit
- * would not read back as the values set; the caller then leaves the file alone.
+ * a leading byte order mark follow the file's own. Returns null when the frontmatter is not a mapping or the edited
+ * mapping would not read back as the values set with every other key unchanged; the caller then leaves the file alone.
  */
 export function setFrontmatter(text: string, values: Readonly<Record<string, FrontmatterValue>>): string | null {
   const bom = text.startsWith(BOM) ? BOM : ''
@@ -94,6 +97,8 @@ export function setFrontmatter(text: string, values: Readonly<Record<string, Fro
   const match = FRONTMATTER.exec(source)
   const eol = match?.[1] ?? (source.includes('\r\n') ? '\r\n' : '\n')
   let yaml = match?.[2] ?? ''
+  const before = parseMapping(yaml)
+  if (!before) return null
   for (const [key, value] of Object.entries(values)) {
     const mapping = parseMapping(yaml)
     if (!mapping) return null
@@ -101,9 +106,13 @@ export function setFrontmatter(text: string, values: Readonly<Record<string, Fro
       ? setFlowKey(yaml, mapping.node, key, value)
       : setBlockKey(yaml, mapping.node, key, value, eol)
   }
-  const result = parseMapping(yaml)
-  const landed = (key: string) => JSON.stringify(result?.data[key]) === JSON.stringify(values[key])
-  if (!result || !Object.keys(values).every(landed)) return null
+  // Every other key must read back unchanged too: an edit that drops an anchor, or moves one onto another node, would
+  // change what an alias elsewhere resolves to.
+  const after = parseMapping(yaml)
+  const same = (key: string) =>
+    JSON.stringify(after?.data[key]) === JSON.stringify(Object.hasOwn(values, key) ? values[key] : before.data[key])
+  const keys = new Set([...Object.keys(before.data), ...Object.keys(values), ...Object.keys(after?.data ?? {})])
+  if (!after || ![...keys].every(same)) return null
   const block = `---${eol}${yaml}${eol}---${eol}`
   return bom + block + (match ? source.slice(match[0].length) : source)
 }

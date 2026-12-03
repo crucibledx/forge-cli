@@ -93,6 +93,20 @@ describe('setFrontmatter (targeted edits)', () => {
     expect(setFrontmatter('---\n  name: a\n---\n', {model: 'inherit'})).toBe('---\n  name: a\n  model: inherit\n---\n')
   })
 
+  it('keeps anchors where they are, so aliases elsewhere resolve to the same values', () => {
+    const text = '---\n&key description: A.\nmodel: sonnet\nmetadata: {original-key: *key}\n---\nBody\n'
+    const out = setFrontmatter(text, {model: 'inherit', name: 'a'})!
+    expect(out).toBe('---\n&key description: A.\nmodel: inherit\nmetadata: {original-key: *key}\nname: a\n---\nBody\n')
+    expect(splitFrontmatter(enc(out)).data.metadata).toEqual({'original-key': 'description'})
+    // A replaced key keeps its own anchor.
+    expect(setFrontmatter('---\n&k model: sonnet\nother: *k\n---\n', {model: 'inherit'})).toBe(
+      '---\n&k model: inherit\nother: *k\n---\n',
+    )
+    // Replacing a value another key aliases would change that key, so the edit is refused.
+    expect(setFrontmatter('---\nmodel: &m sonnet\nfallback: *m\n---\n', {model: 'inherit'})).toBeNull()
+    expect(setFrontmatter('---\n{model: &m sonnet, fallback: *m}\n---\n', {model: 'inherit'})).toBeNull()
+  })
+
   it('refuses frontmatter that is not a plain mapping: an explicit null, a list or a cyclic alias', () => {
     for (const yaml of ['null', '~', '[a, b]', 'metadata: &meta {self: *meta}', 'a: 1\na: 2']) {
       expect(setFrontmatter(`---\n${yaml}\n---\nBody\n`, {name: 'a'})).toBeNull()
@@ -133,6 +147,20 @@ describe('AC-9 normalize tables (spec 0005 §3)', () => {
           },
         ])
       }
+  })
+
+  it('maps an agent model without moving an anchor, and leaves the file alone when an edit would change an alias', () => {
+    const anchored = '---\n&key description: A.\nmodel: sonnet\nmetadata: {original-key: *key}\n---\nBody\n'
+    const out = droid(unit('agent', 'a', anchored))
+    expect(textOf(out)).toBe(anchored.replace('model: sonnet', 'model: inherit'))
+    expect(codes(out)).toEqual([D.MODEL_MAPPED])
+
+    const input = unit('agent', 'b', '---\ndescription: B.\nmodel: &m sonnet\nfallback: *m\n---\nBody\n')
+    const kept = droid(input)
+    expect(kept.component).toBe(input.component)
+    expect(kept.diagnostics).toEqual([
+      {code: D.FRONTMATTER_INVALID, severity: 'warning', message: 'frontmatter cannot be edited in place; left as is'},
+    ])
   })
 
   it('keeps a present name or description the author wrote, even when it is not a string', () => {
