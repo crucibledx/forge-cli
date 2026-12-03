@@ -61,10 +61,46 @@ describe('configWithLastSync', () => {
   })
 
   it.each([
+    [
+      'a literal',
+      `lastSync: |- # set by forge\n  ${T1}\nversion: '1'\n`,
+      `lastSync: ${T2} # set by forge\nversion: '1'\n`,
+    ],
+    ['a folded', `lastSync: >\n  ${T1}\n\nversion: '1'\n`, `lastSync: ${T2}\n\nversion: '1'\n`],
+    ['a tagged literal', `lastSync: !!str |\n  ${T1}\nversion: '1'`, `lastSync: !!str ${T2}\nversion: '1'`],
+  ])('replaces %s block scalar and keeps its header comment and the line break before the next key', (_, text, out) => {
+    expect(edit(text, T2).toString()).toBe(out)
+  })
+
+  it.each([
+    ['an explicit first key', "? version\n: '1'\nharnesses: []\n"],
+    ['an anchored first key', "&v version: '1'\nharnesses: []\n"],
+    ['a tagged first key', "!!str version: '1'\nharnesses: []\n"],
+    ['a tagged mapping', "--- !!map\nversion: '1'\nharnesses: []\n"],
+  ])('appends at the mapping indentation after %s', (_, text) => {
+    expect(edit(text).toString()).toBe(`${text}lastSync: ${T1}\n`)
+  })
+
+  it.each([
+    ['appended', "%YAML 1.1\n---\nversion: '1'\n", `%YAML 1.1\n---\nversion: '1'\nlastSync: "${T1}"\n`],
+    [
+      'replaced',
+      `%YAML 1.1\n---\nlastSync: '${T2}' # when\nversion: '1'\n`,
+      `%YAML 1.1\n---\nlastSync: "${T1}" # when\nversion: '1'\n`,
+    ],
+  ])('quotes the timestamp it %s so a YAML 1.1 document reads it back as a string', (_, text, out) => {
+    const result = edit(text).toString()
+    expect(result).toBe(out)
+    expect(parse(result).lastSync).toBe(T1)
+  })
+
+  it.each([
     ['a missing file', null],
     ['a flow mapping', "{version: '1', harnesses: []}\n"],
     ['a document end marker', "version: '1'\n...\n"],
+    ['a commented document end marker', "version: '1'\n... # end of config\n"],
     ['a non-scalar lastSync', "version: '1'\nlastSync: {at: x}\n"],
+    ['an edit that would change another value', `lastSync: &at ${T2}\nversion: '1'\nalso: *at\n`],
   ])('falls back to the full serialization for %s', (_, text) => {
     const result = edit(text).toString()
     expect(result.startsWith(CONFIG_HEADER)).toBe(true)
