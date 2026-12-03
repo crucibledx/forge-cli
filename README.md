@@ -186,7 +186,7 @@ Forge auto-detects how your source is organized — no configuration needed:
 - **Multi-source** — collect every source outcome; any failed acquisition aborts the complete sync before protected writes
 - **SHA-256 change detection** — no unnecessary writes
 - **Conflict strategies** — source `first-wins`/`last-wins`/`error`; local `remote-wins`/`local-wins`/`error`
-- **Backup** — `.bak` copies before overwrites
+- **Backup** — a `.bak` copy before forge overwrites or deletes bytes it did not write (local edits, untracked files)
 - **Dry-run** — preview everything before writing
 - **Rollback** — handled failures compensate targets and metadata; incomplete recovery names untrusted paths instead of claiming success
 - **Auto-sync** — OS-level scheduling: launchd (macOS), crontab (Linux), Task Scheduler (Windows)

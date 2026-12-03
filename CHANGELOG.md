@@ -18,6 +18,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Downgrade note** — a converted config (only `harnesses:`) is rejected by forge 0.7 and earlier, whose schema requires `assistants:`. Rename the key back by hand before downgrading.
 - **Extensions** — forge's own unbuilt extension point is now named "extension" (`io/extension`, `ExtensionRequest`/`ExtensionResponse`), so "plugin" means a harness plugin from here on. The reserved `plugins: []` example key in `docs/forge.config.yaml` is now `extensions: []`.
 
+### Fixed
+
+- **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
+
 ---
 
 ## [0.7.0] — 2026-11-25
