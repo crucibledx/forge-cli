@@ -1,0 +1,265 @@
+{
+  "components": [
+    {
+      "id": "claude-port/agent/fetcher",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/agent/haiku",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/agent/helper",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "description-missing",
+          "severity": "warning",
+          "message": "no description"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/agent/notebook",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/agent/planner",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/agent/scout",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/skill/ci-logs",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "description-missing",
+          "severity": "warning",
+          "message": "no description"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/skill/placeholder",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "description-missing",
+          "severity": "warning",
+          "message": "no description"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/skill/release-notes",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/skill/sql-format",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "description-missing",
+          "severity": "warning",
+          "message": "no description"
+        }
+      ]
+    },
+    {
+      "id": "cover-all/agent/reviewer",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/command/review",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/hook/hooks",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/lsp/lsp",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/mcp/mcp",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/output-style/terse",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/rule/api",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/rule/style",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/setting/setting",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/skill/review",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "mirror/agent/reviewer",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/agent/reviewer`; still emitted, under its own plugin's namespace"
+        }
+      ]
+    },
+    {
+      "id": "mirror/command/review",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/command/review`; still emitted, under its own plugin's namespace"
+        }
+      ]
+    },
+    {
+      "id": "mirror/rule/style",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/rule/style`; its rule file is emitted once"
+        }
+      ]
+    },
+    {
+      "id": "mirror/skill/review",
+      "status": "deferred",
+      "reasons": ["duplicate of `cover-all/skill/review`"],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/skill/review`"
+        }
+      ]
+    },
+    {
+      "id": "mirror/skill/review-strict",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "near-duplicate",
+          "severity": "warning",
+          "message": "description overlaps `cover-all/skill/review` (word Jaccard 1.00)"
+        }
+      ]
+    },
+    {
+      "id": "mirror/skill/review-tools",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "near-duplicate",
+          "severity": "warning",
+          "message": "description overlaps `cover-all/skill/review` (word Jaccard 1.00)"
+        }
+      ]
+    }
+  ],
+  "plugins": {
+    "cover-all": {
+      "changed": false,
+      "edited": {},
+      "removed": []
+    },
+    "claude-port": {
+      "changed": false,
+      "edited": {},
+      "removed": []
+    },
+    "mirror": {
+      "changed": true,
+      "edited": {
+        "skills/review/SKILL.md": "---\nname: review\ndescription: Review a change against the team checklist.\ndisable-model-invocation: true\n---\n\nRead [the checklist](references/checklist.md) and apply each item to the diff.\n"
+      },
+      "removed": ["rules/mirror--style.md"]
+    }
+  }
+}

@@ -61,7 +61,8 @@ const files = (plan: PluginPlan) => plan.files
 describe('planPlugins compile discipline (spec 0005 §5)', () => {
   const dir = useTmpDir('plugin-plan-compile')
   const helloPlugin: PluginConfig = {name: 'hello', source: {type: 'local', path: 'plugins/hello'}}
-  const writeHello = (body = 'Hello\n') =>
+  // Complete frontmatter, so compile's normalize pass leaves the skill byte-identical.
+  const writeHello = (body = '---\nname: hello\ndescription: Says hello.\n---\nHello\n') =>
     writeSourceTree(dir(), {
       'plugins/hello/plugin.json': pluginManifest('hello', '1.0.0'),
       'plugins/hello/skills/hello/SKILL.md': body,

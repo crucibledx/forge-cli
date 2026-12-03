@@ -362,7 +362,8 @@ describe('compile units (spec 0005 §1, §5)', () => {
     writeSourceTree(root, Object.fromEntries(Object.entries(files).map(([path, text]) => [`${prefix}/${path}`, text])))
   const hello = {
     'plugin.json': pluginManifest('hello', '1.0.0'),
-    'skills/hello/SKILL.md': 'Hello\n',
+    // Complete frontmatter, so compile's normalize pass leaves the skill byte-identical.
+    'skills/hello/SKILL.md': '---\nname: hello\ndescription: Says hello.\n---\nHello\n',
   }
   const plugin: PluginConfig = {name: 'hello', source: {type: 'local', path: 'plugins/hello'}}
   const compileInput = {scope: 'project' as const, config: effectiveCompileConfig(), support: COMPILE_SUPPORT}

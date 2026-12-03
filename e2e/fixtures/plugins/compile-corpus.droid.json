@@ -1,0 +1,309 @@
+{
+  "components": [
+    {
+      "id": "claude-port/agent/fetcher",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "tools-mapped",
+          "severity": "warning",
+          "message": "tools mapped to FetchUrl, Execute, Edit"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/agent/helper",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "description-added",
+          "severity": "warning",
+          "message": "added description from the first body line"
+        },
+        {
+          "code": "model-mapped",
+          "severity": "warning",
+          "message": "model \"opus\" is a Claude Code alias; set to inherit"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/agent/native",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/agent/notebook",
+      "status": "invalid",
+      "reasons": ["no listed tool maps to a tool of this harness; an empty tools list would allow every tool"],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "tools-unmapped",
+          "severity": "error",
+          "message": "no listed tool maps to a tool of this harness; an empty tools list would allow every tool"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/agent/planner",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "model-mapped",
+          "severity": "warning",
+          "message": "model \"sonnet\" is a Claude Code alias; set to inherit"
+        },
+        {
+          "code": "tools-mapped",
+          "severity": "warning",
+          "message": "tools mapped to Read, Grep, Glob, Create; dropped Bash(git:*) (no tool of the same reach)"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/agent/scout",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/skill/ci-logs",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "name-added",
+          "severity": "warning",
+          "message": "added name \"ci-logs\" from the directory name"
+        },
+        {
+          "code": "description-added",
+          "severity": "warning",
+          "message": "added description from the first body line"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/skill/placeholder",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "description-missing",
+          "severity": "warning",
+          "message": "no description"
+        }
+      ]
+    },
+    {
+      "id": "claude-port/skill/release-notes",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "claude-port/skill/sql-format",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "name-added",
+          "severity": "warning",
+          "message": "added name \"sql-format\" from the directory name"
+        },
+        {
+          "code": "description-added",
+          "severity": "warning",
+          "message": "added description from the first body line"
+        }
+      ]
+    },
+    {
+      "id": "cover-all/agent/reviewer",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/command/review",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/hook/hooks",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/lsp/lsp",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/mcp/mcp",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/output-style/terse",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/rule/api",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/rule/style",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/setting/setting",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "cover-all/skill/review",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": []
+    },
+    {
+      "id": "mirror/agent/reviewer",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/agent/reviewer`; still emitted, under its own plugin's namespace"
+        }
+      ]
+    },
+    {
+      "id": "mirror/command/review",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/command/review`; still emitted, under its own plugin's namespace"
+        }
+      ]
+    },
+    {
+      "id": "mirror/rule/style",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/rule/style`; each plugin's rules hook still carries it"
+        }
+      ]
+    },
+    {
+      "id": "mirror/skill/review",
+      "status": "deferred",
+      "reasons": ["duplicate of `cover-all/skill/review`"],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "duplicate",
+          "severity": "warning",
+          "message": "duplicate of `cover-all/skill/review`"
+        }
+      ]
+    },
+    {
+      "id": "mirror/skill/review-strict",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "near-duplicate",
+          "severity": "warning",
+          "message": "description overlaps `cover-all/skill/review` (word Jaccard 1.00)"
+        }
+      ]
+    },
+    {
+      "id": "mirror/skill/review-tools",
+      "status": "listed",
+      "reasons": [],
+      "cost": null,
+      "diagnostics": [
+        {
+          "code": "near-duplicate",
+          "severity": "warning",
+          "message": "description overlaps `cover-all/skill/review` (word Jaccard 1.00)"
+        }
+      ]
+    }
+  ],
+  "plugins": {
+    "cover-all": {
+      "changed": false,
+      "edited": {},
+      "removed": []
+    },
+    "claude-port": {
+      "changed": true,
+      "edited": {
+        "agents/fetcher.md": "---\nname: fetcher\ndescription: Fetches and summarizes web pages.\nmodel: claude-sonnet-4-5-20250929\ntools: [FetchUrl, Execute, Edit]\n---\n\nFetch the page and summarize it.\n",
+        "agents/helper.md": "---\nname: helper\nmodel: inherit\ndescription: Answers questions about the codebase.\n---\n\nAnswers questions about the codebase.\n",
+        "agents/planner.md": "---\nname: planner\ndescription: Plans changes before code is written.\nmodel: inherit\ntools: [Read, Grep, Glob, Create]\n---\n\nRead the code, then write a plan.\n",
+        "skills/ci-logs/SKILL.md": "---\nname: ci-logs\ndescription: Explain build failures from CI logs.\n---\nExplain build failures from CI logs.\n",
+        "skills/sql-format/SKILL.md": "---\nallowed-tools: Read, Edit\nname: sql-format\ndescription: Format SQL files with the team style.\n---\n\nFormat SQL files with the team style.\n\nRun the formatter, then fix what it cannot.\n"
+      },
+      "removed": ["agents/notebook.md"]
+    },
+    "mirror": {
+      "changed": true,
+      "edited": {
+        "skills/review/SKILL.md": "---\nname: review\ndescription: Review a change against the team checklist.\ndisable-model-invocation: true\n---\n\nRead [the checklist](references/checklist.md) and apply each item to the diff.\n"
+      },
+      "removed": []
+    }
+  }
+}

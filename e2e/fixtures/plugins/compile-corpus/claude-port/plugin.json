@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "claude-port",
+  "version": "1.0.0",
+  "description": "Components written for Claude Code"
+}

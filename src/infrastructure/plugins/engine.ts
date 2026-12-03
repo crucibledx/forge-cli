@@ -158,6 +158,7 @@ export async function lockPlugins(input: LockPluginsInput): Promise<LockPluginsR
         harness: harness as never,
         scope: input.compile.scope,
         config: input.compile.config,
+        harnessData: input.compile.support[harness],
       })
       compiles[harness] = result
       result.packages.forEach((compiledPackage, index) => {

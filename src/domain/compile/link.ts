@@ -2,6 +2,7 @@ import {parse as parseYaml} from 'yaml'
 
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginPackage} from '../plugins/types'
+import {FRONTMATTER} from './frontmatter'
 import type {CompileDiagnostic} from './types'
 import {DIAGNOSTIC_CODES} from './types'
 import {compareIds} from './version'
@@ -21,7 +22,6 @@ const SOURCE_KINDS = new Set<string>([K.SKILL, K.AGENT, K.COMMAND, K.RULE, K.OUT
 const TARGET_KINDS = new Set<string>([K.SKILL, K.AGENT, K.COMMAND])
 
 const decoder = new TextDecoder()
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
 /**
  * `subagent_type` in a body: YAML or prose (`subagent_type: x`) and JSON tool-call examples (`"subagent_type": "x"`).
  * A quoted value is taken whole; an unquoted one runs to whitespace or a delimiter.
@@ -37,24 +37,28 @@ const MENTION = new RegExp(`(?<![\\p{L}\\p{N}/.~:])/(${MENTION_CHAR}+)(?!${MENTI
 const TRAILING = /[.,:;!?)\]}>'"`*_]$/
 
 /** The file a markdown component is defined by: a skill's SKILL.md, the single file of every other kind. */
-function primaryFile(component: PluginComponent) {
+export function primaryFile(component: PluginComponent) {
   const path = component.kind === K.SKILL ? `${component.root}/SKILL.md` : component.root
   return component.files.find((file) => file.path === path)
 }
 
-/** Frontmatter and body of a markdown file; frontmatter that is not YAML parses as empty. */
-function splitFrontmatter(content: Uint8Array): {data: Record<string, unknown>; body: string} {
+/**
+ * Frontmatter and body of a markdown file. Frontmatter that is not a YAML mapping parses as empty and is flagged
+ * `invalid`, so a pass can tell it from a file without frontmatter.
+ */
+export function splitFrontmatter(content: Uint8Array): {data: Record<string, unknown>; body: string; invalid: boolean} {
   const text = decoder.decode(content)
   const match = FRONTMATTER.exec(text)
-  if (!match) return {data: {}, body: text}
+  if (!match) return {data: {}, body: text, invalid: false}
+  const body = text.slice(match[0].length)
   try {
-    const data: unknown = parseYaml(match[1], {logLevel: 'error'})
-    return {
-      data: typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {},
-      body: text.slice(match[0].length),
-    }
+    const data: unknown = parseYaml(match[2] ?? '', {logLevel: 'error'})
+    if (data === null) return {data: {}, body, invalid: false}
+    if (typeof data === 'object' && !Array.isArray(data))
+      return {data: data as Record<string, unknown>, body, invalid: false}
+    return {data: {}, body, invalid: true}
   } catch {
-    return {data: {}, body: text.slice(match[0].length)}
+    return {data: {}, body, invalid: true}
   }
 }
 
@@ -125,7 +129,7 @@ export function linkComponents(packages: readonly PluginPackage[], harness: stri
     }
 
     const file = primaryFile(component)
-    const {data, body} = file ? splitFrontmatter(file.content) : {data: {}, body: ''}
+    const {data, body} = file ? splitFrontmatter(file.content) : {data: {} as Record<string, unknown>, body: ''}
     for (const reference of names(data.requires)) link(anyTarget, reference.replace(/^\//, ''), 'requires')
     for (const reference of names(data.subagent_type)) link(agents, reference, 'subagent_type')
     for (const [, double, single, bare] of body.matchAll(SUBAGENT_TYPE))
