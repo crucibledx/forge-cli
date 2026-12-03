@@ -73,6 +73,30 @@ describe('configWithLastSync', () => {
   })
 
   it.each([
+    ['a literal', `lastSync: |-\r\n  ${T1}\r\nversion: '1'\r\n`, `lastSync: ${T2}\r\nversion: '1'\r\n`],
+    [
+      'a commented literal',
+      `lastSync: |- # at\r\n  ${T1}\r\nversion: '1'\r\n`,
+      `lastSync: ${T2} # at\r\nversion: '1'\r\n`,
+    ],
+    ['a folded', `lastSync: >\r\n  ${T1}\r\nversion: '1'\r\n`, `lastSync: ${T2}\r\nversion: '1'\r\n`],
+    [
+      'a commented folded',
+      `lastSync: >- # at\r\n  ${T1}\r\nversion: '1'\r\n`,
+      `lastSync: ${T2} # at\r\nversion: '1'\r\n`,
+    ],
+  ])('keeps the CRLF line break after %s block scalar', (_, text, out) => {
+    expect(edit(text, T2).toString()).toBe(out)
+  })
+
+  it.each([
+    ['ends with a line break', "version: '1'\r\nharnesses: []\r\n"],
+    ['does not end with a line break', "version: '1'\r\nharnesses: []"],
+  ])('appends with CRLF to a CRLF file that %s', (_, text) => {
+    expect(edit(text).toString()).toBe(`${text.replace(/(\r\n)?$/, '\r\n')}lastSync: ${T1}\r\n`)
+  })
+
+  it.each([
     ['an explicit first key', "? version\n: '1'\nharnesses: []\n"],
     ['an anchored first key', "&v version: '1'\nharnesses: []\n"],
     ['a tagged first key', "!!str version: '1'\nharnesses: []\n"],

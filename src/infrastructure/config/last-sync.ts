@@ -9,6 +9,7 @@ import {serializeProjectConfig} from './writer'
 
 const KEY = 'lastSync'
 const NEWLINE = 0x0a
+const CR = 0x0d
 const HASH = 0x23
 
 /**
@@ -55,7 +56,8 @@ function replaceScalar(original: Buffer, scalar: Scalar, value: Buffer): Buffer 
   // A block scalar's range runs from its `|`/`>` header through its terminating line break; the header may carry a
   // comment that belongs to the user.
   const lineEnd = original.indexOf(NEWLINE, start)
-  const headerEnd = lineEnd === -1 || lineEnd > end ? end : lineEnd
+  let headerEnd = lineEnd === -1 || lineEnd > end ? end : lineEnd
+  if (original[headerEnd - 1] === CR) headerEnd--
   const hash = original.indexOf(HASH, start)
   let comment: Buffer = Buffer.alloc(0)
   if (hash !== -1 && hash < headerEnd) {
@@ -63,8 +65,10 @@ function replaceScalar(original: Buffer, scalar: Scalar, value: Buffer): Buffer 
     while (original[commentStart - 1] === 0x20 || original[commentStart - 1] === 0x09) commentStart--
     comment = original.subarray(commentStart, headerEnd)
   }
-  const lineBreak = original[end - 1] === NEWLINE ? Buffer.from('\n') : Buffer.alloc(0)
-  return Buffer.concat([original.subarray(0, start), value, comment, lineBreak, original.subarray(end)])
+  let breakStart = end
+  if (original[breakStart - 1] === NEWLINE) breakStart--
+  if (breakStart < end && original[breakStart - 1] === CR) breakStart--
+  return Buffer.concat([original.subarray(0, start), value, comment, original.subarray(breakStart)])
 }
 
 function append(original: Buffer, mappingStart: number | undefined, value: Buffer): Buffer | undefined {
@@ -75,6 +79,7 @@ function append(original: Buffer, mappingStart: number | undefined, value: Buffe
   const lineStart = start === 0 ? 0 : original.lastIndexOf(NEWLINE, start - 1) + 1
   let indent = 0
   while (original[lineStart + indent] === 0x20) indent++
-  const separator = original.length && original[original.length - 1] !== NEWLINE ? '\n' : ''
-  return Buffer.concat([original, Buffer.from(`${separator}${' '.repeat(indent)}${KEY}: `), value, Buffer.from('\n')])
+  const eol = original.includes('\r\n') ? '\r\n' : '\n'
+  const separator = original.length && original[original.length - 1] !== NEWLINE ? eol : ''
+  return Buffer.concat([original, Buffer.from(`${separator}${' '.repeat(indent)}${KEY}: `), value, Buffer.from(eol)])
 }
