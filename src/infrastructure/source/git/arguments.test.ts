@@ -2,7 +2,7 @@ import {mkdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-import {afterEach, describe, expect, it, spyOn} from 'bun:test'
+import {afterEach, describe, expect, it, mock, spyOn} from 'bun:test'
 
 import {projectConfigSchema} from '@infrastructure/config/schema'
 
@@ -36,7 +36,7 @@ afterEach(async () => {
 describe.each([
   ['url', {url: '--quiet', branch: 'main'}],
   ['branch', {url: SAFE_URL, branch: '--quiet'}],
-] as const)('a git source %s that starts with "-"', (field, values) => {
+] as const)('BR-01 a git source %s that starts with "-" (AC-33)', (field, values) => {
   const message = GIT_SOURCE_MESSAGES.optionLike(field)
 
   it('is rejected when the config is parsed', () => {
@@ -60,7 +60,31 @@ describe.each([
   })
 })
 
-describe('git calls end option parsing before positional arguments', () => {
+describe('the git source prompts (AC-33)', () => {
+  type Validate = (value: string) => string | undefined
+  const validators = new Map<string, Validate | undefined>()
+  mock.module('@infrastructure/cli/prompts', () => ({
+    text: async (opts: {message: string; validate?: Validate}) => {
+      validators.set(opts.message, opts.validate)
+      return opts.message === GIT_SOURCE_MESSAGES.url.message ? SAFE_URL : ''
+    },
+    spinner: () => ({start: () => {}, stop: () => {}}),
+    log: {warn: () => {}},
+  }))
+
+  it('reject a url or branch that starts with "-"', async () => {
+    spawnSpy = stubGit()
+    await gitLoader.configure()
+    const url = validators.get(GIT_SOURCE_MESSAGES.url.message)
+    const branch = validators.get(GIT_SOURCE_MESSAGES.branch)
+    expect(url?.(' --quiet')).toBe(GIT_SOURCE_MESSAGES.optionLike('url'))
+    expect(url?.(SAFE_URL)).toBeUndefined()
+    expect(branch?.(' --quiet')).toBe(GIT_SOURCE_MESSAGES.optionLike('branch'))
+    expect(branch?.('main')).toBeUndefined()
+  })
+})
+
+describe('git calls end option parsing before positional arguments (AC-33)', () => {
   const PINNED_SHA = 'a'.repeat(40)
 
   afterEach(() => cleanupCache(SAFE_URL, PINNED_SHA))
@@ -96,6 +120,13 @@ describe('git calls end option parsing before positional arguments', () => {
       'origin',
       `+${PINNED_SHA}:refs/forge/fetched`,
     ])
+  })
+
+  it('remote add and fetch when verifying a commit SHA source', async () => {
+    spawnSpy = stubGit()
+    await verifyGitSource(SAFE_URL, PINNED_SHA)
+    expect(call(spawnSpy, 'remote')).toEqual(['remote', 'add', '--', 'origin', SAFE_URL])
+    expect(call(spawnSpy, 'fetch')).toEqual(['fetch', '--quiet', '--depth', '1', '--', 'origin', PINNED_SHA])
   })
 
   it('fetch on the warm cache', async () => {

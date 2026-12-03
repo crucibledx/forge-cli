@@ -372,6 +372,8 @@ The earlier readiness collector/checker, producer attestations and `docs/quality
 Owner-approved amendment (crucibledx/forge-cli#28): `Deterministic gate` aggregates the run's own lane job results
 (`needs.lanes.result`) instead of re-validating uploaded lane evidence; AC-25, AC-27 and AC-32 are reworded to match.
 The local `check:lanes` runner and its lane-evidence library are withdrawn with it: CI job logs are the lane record.
+Owner-approved amendment (crucibledx/forge-cli#74): AC-33 adds Git argument handling, which no earlier row covered, so
+the security lane can run those tests.
 
 | ID | Behavior that must be true | Check (type) | How to run / evidence |
 | --- | --- | --- | --- |
@@ -407,3 +409,4 @@ The local `check:lanes` runner and its lane-evidence library are withdrawn with 
 | AC-30 | Security tests never execute source scripts or leak secrets; audited high/critical, unavailable/invalid or unaudited results block without hiding sibling successes. No audit modifies dependencies. | test | `bun run test:security`; security wrapper fixtures inject each audit outcome and assert status/evidence/unchanged lock |
 | AC-31 | Performance smoke checks 10/1000-target output/state, records cold/warm timings, fails incorrect output/30-second timeout, reports insufficient baselines advisory; no invented hard latency threshold. | test | `bun run test:performance`; benchmark wrapper fixtures exercise timeout/wrong output/missing baseline |
 | AC-32 | Merge readiness is the CI gate plus human review, not repository tooling: `Deterministic gate` passes only when every required lane job passes on the current head's tested merge revision; a failed, cancelled, skipped or timed-out lane fails it. The repository ships no readiness, producer or attestation collector/checker. The hosted `review` check and code-owner approval then decide the merge through owner-configured branch rules, not a repository test. | test | `bun run test:contracts` (`scripts/check-contracts.test.ts` AC-32 workflow-drift cases); `bun run check:contracts`; `git grep` for readiness/producer tooling and `collect:readiness`/`check:readiness` in `scripts`, `package.json`, `.factory` and `CONTRIBUTING.md` finds none; CI `Deterministic gate` on the PR, red with one red lane and green after "Re-run failed jobs" |
+| AC-33 | Git source values from config or prompts never reach git as options: a `url` or `branch` starting with `-` is rejected at config load, in the prompts and before every git call, with no git process started; git calls end option parsing with `--` before configured values. | test | `bun test src/infrastructure/source/git/arguments.test.ts e2e/commands/sync/git.test.ts` |

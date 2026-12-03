@@ -84,8 +84,8 @@ export const validationLanes: readonly ValidationLane[] = [
   {
     id: 'security',
     fixture_scope: 'offline attack sentinels; public advisory metadata is the only network exception',
-    ac_ids: ['AC-9', 'AC-10', 'AC-11', 'AC-12', 'AC-13', 'AC-15', 'AC-23', 'AC-25', 'AC-30'],
-    br_ids: ['BR-02', 'BR-06', 'BR-07', 'BR-08', 'BR-10'],
+    ac_ids: ['AC-9', 'AC-10', 'AC-11', 'AC-12', 'AC-13', 'AC-15', 'AC-23', 'AC-25', 'AC-30', 'AC-33'],
+    br_ids: ['BR-01', 'BR-02', 'BR-06', 'BR-07', 'BR-08', 'BR-10'],
     checks: [run('test:security'), run('check:security-audit')],
   },
   {
@@ -204,6 +204,7 @@ export const acceptanceIds = [
   'AC-30',
   'AC-31',
   'AC-32',
+  'AC-33',
   // Spec 0003 rows owned by the keyed-merge safety rule (BR-11); spec-prefixed so they never alias 0001's IDs.
   '0003-AC-11',
   '0003-AC-12',
