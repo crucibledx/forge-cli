@@ -160,6 +160,7 @@ sources:
     url: git@github.com:acme/ai-configs.git
     branch: main
     path: skills # optional: sync only a subfolder
+    map: skills # with path: puts the subfolder's files back under skills/ so they map to each harness
     include: ['*.md'] # optional: glob filters
 ```
 
