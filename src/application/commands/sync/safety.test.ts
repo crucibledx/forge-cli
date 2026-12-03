@@ -166,8 +166,17 @@ describe('BR-01–08 safety planning (AC-2–9)', () => {
     ).rejects.toThrow()
     expect(await snapshot(dir())).toEqual({})
   })
-  it('rejects a source target colliding with a generated backup', async () => {
+  it('updates an unchanged installed target without a backup, so an earlier backup never blocks it', async () => {
     await disk(path, 'old')
+    await disk(`${path}.bak`, 'earlier backup')
+    const plan = await buildPlan(dir(), [target()], state(), defaults)
+    expect(plan.mutations).toEqual([{type: 'file_write', path, content: 'desired'}])
+    expect(plan.summaries[0].status).toBe('update')
+    await disk(path, 'edited')
+    await expect(buildPlan(dir(), [target()], state(), defaults)).rejects.toThrow('Different backup')
+  })
+  it('rejects a source target colliding with a generated backup', async () => {
+    await disk(path, 'edited')
     await expect(buildPlan(dir(), [target(), target(`${path}.bak`)], state(), defaults)).rejects.toThrow('Competing')
   })
   it('cleans a tracked source .bak target, but never discovers untracked generated backups as stale', async () => {

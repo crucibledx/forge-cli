@@ -347,7 +347,11 @@ export async function buildPlan(
       let status: SyncFileSummary['status'] = existing === null ? S.NEW : equal ? S.NO_CHANGE : S.UPDATE
       if (existing !== null && !equal) {
         if (detectLocalConflict(target.targetPath, existing, target.content, state)) status = policy(target.targetPath)
-        if (status === S.UPDATE && config.backup) await backup(target.targetPath, existing)
+        // A backup protects bytes forge did not write. Its own unchanged install needs none, so a later upstream
+        // change never collides with a backup taken on an earlier one.
+        const entry = state.files[target.targetPath]
+        const pristine = entry?.baseline === 'installed' && hashContent(existing) === entry.hash
+        if (status === S.UPDATE && config.backup && !pristine) await backup(target.targetPath, existing)
       }
       summaries.push({
         targetPath: target.targetPath,

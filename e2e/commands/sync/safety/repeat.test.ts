@@ -1,4 +1,5 @@
-import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {existsSync} from 'node:fs'
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {syncFixture, trackedPath} from '@test-helpers/sync-fixture'
@@ -66,3 +67,29 @@ it.each(['local-wins', 'remote-wins', 'error'] as const)(
     }
   },
 )
+it('AC-14 upstream updates to an unchanged install need no backup, also after a local edit was overwritten', async () => {
+  const root = dir()
+  await mkdir(join(root, 'upstream/rules'), {recursive: true})
+  await config(root, [{name: 'team', type: 'local', path: 'upstream'}])
+  const sync = async (upstream: string) => {
+    await writeFile(join(root, 'upstream/rules/a.md'), upstream)
+    const result = await command(root)
+    expect(result.stdout + result.stderr).not.toContain('Different backup')
+    expect(result.exitCode).toBe(0)
+    expect(await readFile(join(root, trackedPath), 'utf8')).toBe(upstream)
+  }
+  await sync('v1')
+  await sync('v2')
+  expect(existsSync(join(root, `${trackedPath}.bak`))).toBe(false)
+  // A backup left by an earlier forge does not block forge's own unchanged install, and stays untouched.
+  await writeFile(join(root, `${trackedPath}.bak`), 'earlier backup')
+  await sync('v3')
+  expect(await readFile(join(root, `${trackedPath}.bak`), 'utf8')).toBe('earlier backup')
+  await rm(join(root, `${trackedPath}.bak`))
+  await writeFile(join(root, trackedPath), 'local edit')
+  await sync('v4')
+  expect(await readFile(join(root, `${trackedPath}.bak`), 'utf8')).toBe('local edit')
+  await sync('v5')
+  await sync('v6')
+  expect(await readFile(join(root, `${trackedPath}.bak`), 'utf8')).toBe('local edit')
+})
