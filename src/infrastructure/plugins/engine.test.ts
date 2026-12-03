@@ -538,6 +538,51 @@ describe('compile units (spec 0005 §1, §5)', () => {
     expect(runs).toBe(2)
   })
 
+  it('AC-3 a warm cache keeps the Claude Code rule files dedupe dropped, without compiling', async () => {
+    const rule = {'dev.crucibledx.forge/rules/style.md': 'Be brief.\n'}
+    await write(dir(), {...hello, ...rule})
+    const mirror = {'skills/mirror/SKILL.md': '---\nname: mirror\ndescription: Mirrors.\n---\nMirror\n'}
+    await write(dir(), {'plugin.json': pluginManifest('mirror', '1.0.0'), ...mirror, ...rule}, 'plugins/mirror')
+    const cacheRoot = join(dir(), '.crucible', 'plugins')
+    const sync = (previous: PluginLock, compile: object = {}) =>
+      lockPlugins({
+        plugins: [plugin, {name: 'mirror', source: {type: 'local', path: 'plugins/mirror'}}],
+        lock: previous,
+        context: {root: dir(), home: dir()},
+        cacheRoot,
+        defaultHarnesses: ['claude-code'],
+        deliver,
+        compile: {...compileInput, ...compile},
+      })
+    const rules = (result: Awaited<ReturnType<typeof sync>>) =>
+      result.plugins.map((entry) => (entry.outputs['claude-code'].claudeRules ?? []).map((file) => file.path))
+    const first = await sync(emptyPluginLock())
+    expect(rules(first)).toEqual([['hello--style.md'], []])
+    for (const locked of first.plugins)
+      for (const file of pluginCacheFiles(locked.entry, locked.pkg.files, locked.outputs)) {
+        await mkdir(join(cacheRoot, file.path, '..'), {recursive: true})
+        await writeFile(join(cacheRoot, file.path), file.content)
+      }
+    expect(existsSync(join(cacheRoot, 'hello/1.0.0/claude-code.rules/hello--style.md'))).toBe(true)
+    const locked: PluginLock = {...first.lock, compile: first.compileLock}
+    const manifests = {'claude-code': {inputs: first.compileLock['claude-code'].inputs}}
+    const failing = () => {
+      throw new Error('compile must not run on a warm cache with unchanged inputs')
+    }
+
+    // The second sync installs the locked outputs verbatim: the repeated rule stays dropped and nothing recompiles.
+    const warm = await sync(locked, {manifests, run: failing})
+    expect(warm.reused).toEqual(['claude-code'])
+    expect(rules(warm)).toEqual(rules(first))
+    expect(warm.lock).toEqual(first.lock)
+
+    // A cache without the rule files (as an older forge wrote it) is a miss, and the recompile matches the lock.
+    await rm(join(cacheRoot, 'hello/1.0.0/claude-code.rules'), {recursive: true, force: true})
+    const cold = await sync(locked, {manifests})
+    expect([cold.reused, rules(cold)]).toEqual([[], rules(first)])
+    expect(cold.lock).toEqual(first.lock)
+  })
+
   it('compile.enabled: false is the v0.8 identity with no compile records', async () => {
     await write(dir(), hello)
     const disabled = await lockCompiled(emptyPluginLock(), {config: effectiveCompileConfig({enabled: false})})

@@ -1,8 +1,6 @@
-import {parse as parseYaml} from 'yaml'
-
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginPackage} from '../plugins/types'
-import {FRONTMATTER} from './frontmatter'
+import {FRONTMATTER, parseMapping} from './frontmatter'
 import type {CompileDiagnostic} from './types'
 import {DIAGNOSTIC_CODES} from './types'
 import {compareIds} from './version'
@@ -43,23 +41,16 @@ export function primaryFile(component: PluginComponent) {
 }
 
 /**
- * Frontmatter and body of a markdown file. Frontmatter that is not a YAML mapping parses as empty and is flagged
- * `invalid`, so a pass can tell it from a file without frontmatter.
+ * Frontmatter and body of a markdown file. Frontmatter that is not a plain YAML mapping (see `parseMapping`) parses as
+ * empty and is flagged `invalid`, so a pass can tell it from a file without frontmatter.
  */
 export function splitFrontmatter(content: Uint8Array): {data: Record<string, unknown>; body: string; invalid: boolean} {
   const text = decoder.decode(content)
   const match = FRONTMATTER.exec(text)
   if (!match) return {data: {}, body: text, invalid: false}
   const body = text.slice(match[0].length)
-  try {
-    const data: unknown = parseYaml(match[2] ?? '', {logLevel: 'error'})
-    if (data === null) return {data: {}, body, invalid: false}
-    if (typeof data === 'object' && !Array.isArray(data))
-      return {data: data as Record<string, unknown>, body, invalid: false}
-    return {data: {}, body, invalid: true}
-  } catch {
-    return {data: {}, body, invalid: true}
-  }
+  const mapping = parseMapping(match[2] ?? '')
+  return mapping ? {data: mapping.data, body, invalid: false} : {data: {}, body, invalid: true}
 }
 
 const names = (value: unknown): string[] =>

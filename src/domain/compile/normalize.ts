@@ -1,15 +1,12 @@
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginHarnessId} from '../plugins/types'
 import {VENDOR_NAMESPACES} from '../plugins/types'
-import {firstBodyLine, setFrontmatter} from './frontmatter'
+import {editFrontmatter, firstBodyLine} from './frontmatter'
 import type {NormalizeTable} from './harness-data'
 import {primaryFile, splitFrontmatter} from './link'
 import type {CompileDiagnostic, DiagnosticCode, UnitComponent} from './types'
 import {COMPILE_STATUSES, DIAGNOSTIC_CODES as D} from './types'
 
-// Keeps a byte order mark, so an edited file differs only in the keys it reports.
-const decoder = new TextDecoder('utf-8', {ignoreBOM: true})
-const encoder = new TextEncoder()
 /** A key that is absent, null or blank; any other value is the author's, even one the harness may not accept. */
 const missing = (value: unknown) =>
   value === undefined || value === null || (typeof value === 'string' && !value.trim())
@@ -54,6 +51,11 @@ function mapAgent(
   return edits
 }
 
+const uneditable = (unit: UnitComponent, message: string): UnitComponent => ({
+  ...unit,
+  diagnostics: [...unit.diagnostics, {code: D.FRONTMATTER_INVALID, severity: 'warning', message}],
+})
+
 function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: PluginHarnessId): UnitComponent {
   const {kind, name} = unit.component
   const file = kind === K.SKILL || kind === K.AGENT ? primaryFile(unit.component) : undefined
@@ -61,11 +63,8 @@ function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: Plugi
   const {data, body, invalid} = splitFrontmatter(file.content)
   const diagnostics: CompileDiagnostic[] = []
   const warn = (code: DiagnosticCode, message: string) => diagnostics.push({code, severity: 'warning', message})
-  if (invalid) {
-    // Its keys cannot be read, so filling one could overwrite what the author wrote.
-    warn(D.FRONTMATTER_INVALID, 'frontmatter is not a YAML mapping; left as is')
-    return {...unit, diagnostics: [...unit.diagnostics, ...diagnostics]}
-  }
+  // Its keys cannot be read, so filling one could overwrite what the author wrote.
+  if (invalid) return uneditable(unit, 'frontmatter is not a plain YAML mapping; left as is')
   let edits: Record<string, string | string[]> = {}
   if (kind === K.SKILL && table.fillSkillName && missing(data.name)) {
     edits.name = name
@@ -95,9 +94,9 @@ function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: Plugi
   edits = {...edits, ...mapped}
   if (!Object.keys(edits).length)
     return diagnostics.length ? {...unit, diagnostics: [...unit.diagnostics, ...diagnostics]} : unit
-  const content = encoder.encode(setFrontmatter(decoder.decode(file.content), edits))
-  const files = unit.component.files.map((entry) => (entry === file ? {...entry, content} : entry))
-  return {...unit, component: {...unit.component, files}, diagnostics: [...unit.diagnostics, ...diagnostics]}
+  const component = editFrontmatter(unit.component, file, edits)
+  if (!component) return uneditable(unit, 'frontmatter cannot be edited in place; left as is')
+  return {...unit, component, diagnostics: [...unit.diagnostics, ...diagnostics]}
 }
 
 /**

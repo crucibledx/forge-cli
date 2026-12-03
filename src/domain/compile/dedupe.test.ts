@@ -284,6 +284,38 @@ describe('AC-10 dedupe (spec 0005 §3)', () => {
     }
   })
 
+  it('leaves a duplicate skill whose frontmatter cannot be edited listed and byte-identical', () => {
+    for (const text of ['---\nnull\n---\n\nRun the linter.\n', '---\n[lint]\n---\n\nRun the linter.\n'])
+      for (const harness of ['droid', 'claude-code'] as const) {
+        const packages = [pkg('alpha', [skill('lint', text)]), pkg('bravo', [skill('lint', text)])]
+        const result = run(packages, {}, harness)
+        expect(row(result, 'bravo/skill/lint')).toMatchObject({status: 'listed', reasons: []})
+        expect(row(result, 'bravo/skill/lint').diagnostics.map((entry) => [entry.code, entry.message])).toEqual([
+          [D.FRONTMATTER_INVALID, 'frontmatter is not a plain YAML mapping; left as is'],
+          [
+            D.DUPLICATE,
+            'duplicate of `alpha/skill/lint`; stays listed because its frontmatter cannot be edited to hide it',
+          ],
+        ])
+        expect(result.packages.map((entry) => entry.changed)).toEqual([false, false])
+        expect(dec(primaryFile(result.packages[1].pkg.components[harness][0])!.content)).toBe(text)
+      }
+  })
+
+  it('compares frontmatter with a cyclic alias as raw text instead of crashing', () => {
+    const cyclic = (description: string) =>
+      `---\nname: lint\ndescription: ${description}\nmetadata: &meta {self: *meta}\n---\n\nRun the linter.\n`
+    const result = run([
+      pkg('alpha', [skill('lint', cyclic('Lint.'))]),
+      pkg('bravo', [skill('lint', cyclic('Lint.'))]),
+      pkg('charlie', [skill('lint', cyclic('Lint files.'))]),
+    ])
+    expect(codes(result, 'bravo/skill/lint')).toEqual([D.FRONTMATTER_INVALID, D.DUPLICATE])
+    expect(codes(result, 'charlie/skill/lint')).toEqual([D.FRONTMATTER_INVALID])
+    expect(result.components.every((entry) => entry.status === 'listed')).toBe(true)
+    expect(result.packages.every((entry) => !entry.changed)).toBe(true)
+  })
+
   it('word-Jaccard is the shared words over all words', () => {
     const words = (text: string) => new Set(text.split(' '))
     expect(jaccard(words('a b c'), words('a b d'))).toBe(0.5)

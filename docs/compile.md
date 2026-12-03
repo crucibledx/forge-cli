@@ -104,12 +104,13 @@ error, because an empty list would allow every tool.
 Components from the harness's own extension folder (`ai.factory/` for Droid) are already written for it, so their
 model and tools are not mapped. Normalize fills only keys that are absent or blank, never edits a body, never adds
 `model:`, and only touches the frontmatter keys it reports: every other byte of the file stays as it was. A file
-whose frontmatter is not a YAML mapping is left alone with a `frontmatter-invalid` warning, because its keys cannot
-be read. Each edit is a warning in the manifest:
+whose frontmatter is not a plain YAML mapping (a parse error, an explicit `null`, a list, or an alias that refers
+back into itself) is left alone with a `frontmatter-invalid` warning, because its keys cannot be read.
+Each edit is a warning in the manifest:
 
 | Code                  | Meaning                                                             |
 | --------------------- | ------------------------------------------------------------------- |
-| `frontmatter-invalid` | the frontmatter is not a YAML mapping, so nothing was edited        |
+| `frontmatter-invalid` | the frontmatter is not a plain YAML mapping, so nothing was edited  |
 | `name-added`          | a skill got its directory name as `name`                            |
 | `description-added`   | a skill or agent got its first body line as `description`           |
 | `description-missing` | no `description`, and none was added                                |
@@ -129,7 +130,7 @@ name, then component name.
 
 - A repeated **skill** is `deferred` with the reason "duplicate of `<id>`" and stays in its plugin with
   `disable-model-invocation: true`, so it leaves the model's listing but can still be invoked by name. A skill `keep`
-  matches stays listed, with a warning.
+  matches stays listed, with a warning, and so does one whose frontmatter cannot be edited.
 - A repeated **Claude Code rule file** is emitted once. On Droid, rules travel in each plugin's own session hook, so
   a repeat is reported and kept.
 - Repeated **agents and commands** are reported and still emitted: each plugin's namespace keeps them apart.

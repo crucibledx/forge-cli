@@ -4,6 +4,7 @@ import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginHarnessId} from '../plugins/types'
 import {PLUGIN_HARNESSES} from '../plugins/types'
 import {canonicalJson} from './canonical'
+import {editFrontmatter} from './frontmatter'
 import {primaryFile, splitFrontmatter} from './link'
 import type {CompileDiagnostic, UnitComponent} from './types'
 import {COMPILE_STATUSES, DIAGNOSTIC_CODES as D} from './types'
@@ -79,9 +80,14 @@ function repeat(
     diagnostics: [...unit.diagnostics, warning(D.DUPLICATE, message)],
   })
   switch (unit.component.kind) {
-    case K.SKILL:
+    case K.SKILL: {
       if (keep(unit.id)) return report(`${of}; stays listed because compile.keep matches it`)
-      return report(of, {status: COMPILE_STATUSES.DEFERRED, reasons: [...unit.reasons, of]})
+      // Deferring is the `flag` strategy (spec 0005 §5): the skill stays in its plugin, hidden from the model.
+      const file = primaryFile(unit.component)
+      const hidden = file && editFrontmatter(unit.component, file, {'disable-model-invocation': true})
+      if (!hidden) return report(`${of}; stays listed because its frontmatter cannot be edited to hide it`)
+      return report(of, {component: hidden, status: COMPILE_STATUSES.DEFERRED, reasons: [...unit.reasons, of]})
+    }
     case K.RULE:
       // Claude Code loads every rule file it finds, so an identical file from a second plugin is pure repetition.
       // Droid's rules ship inside each plugin's own session hook, which compile does not merge.
@@ -94,7 +100,8 @@ function repeat(
 
 /**
  * The dedupe pass (spec 0005 §3). Components of the same kind with identical normalized content in different plugins
- * collapse onto the first in priority order: a repeating skill is `deferred` unless `keep` matches it, a repeating
+ * collapse onto the first in priority order: a repeating skill is `deferred` and hidden with
+ * `disable-model-invocation: true` unless `keep` matches it or its frontmatter cannot be edited, a repeating
  * Claude Code rule file is emitted once, and repeating agents and commands are only reported. Same-kind descriptions
  * with word-Jaccard ≥ 0.5 warn on the later one. Nothing is renamed.
  */

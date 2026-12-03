@@ -74,9 +74,33 @@ describe('setFrontmatter (targeted edits)', () => {
   })
 
   it('quotes only values YAML would misread', () => {
-    const out = setFrontmatter('', {a: 'plain words', b: 'yes', c: '- dash', d: true})
+    const out = setFrontmatter('', {a: 'plain words', b: 'yes', c: '- dash', d: true})!
     expect(splitFrontmatter(enc(out)).data).toEqual({a: 'plain words', b: 'yes', c: '- dash', d: true})
     expect(out).toContain('a: plain words\n')
+  })
+
+  it('finds a quoted key with the YAML parser instead of adding a second one', () => {
+    expect(setFrontmatter('---\n"model": sonnet\n\'name\': a\n---\nBody\n', {model: 'inherit', name: 'b'})).toBe(
+      '---\nmodel: inherit\nname: b\n---\nBody\n',
+    )
+  })
+
+  it('edits a flow mapping in place, and a block mapping at its own indent', () => {
+    expect(setFrontmatter('---\n{name: a, model: sonnet}\n---\nBody\n', {model: 'inherit', description: 'x, y'})).toBe(
+      '---\n{name: a, model: "inherit", description: "x, y"}\n---\nBody\n',
+    )
+    expect(setFrontmatter('---\n{ }\n---\n', {name: 'a'})).toBe('---\n{ name: "a"}\n---\n')
+    expect(setFrontmatter('---\n  name: a\n---\n', {model: 'inherit'})).toBe('---\n  name: a\n  model: inherit\n---\n')
+  })
+
+  it('refuses frontmatter that is not a plain mapping: an explicit null, a list or a cyclic alias', () => {
+    for (const yaml of ['null', '~', '[a, b]', 'metadata: &meta {self: *meta}', 'a: 1\na: 2']) {
+      expect(setFrontmatter(`---\n${yaml}\n---\nBody\n`, {name: 'a'})).toBeNull()
+      expect(splitFrontmatter(enc(`---\n${yaml}\n---\nBody\n`))).toEqual({data: {}, body: 'Body\n', invalid: true})
+    }
+    // A block holding only a comment is empty, not null: it can take keys.
+    expect(splitFrontmatter(enc('---\n# draft\n---\n')).invalid).toBe(false)
+    expect(setFrontmatter('---\n# draft\n---\n', {name: 'a'})).toBe('---\n# draft\nname: a\n---\n')
   })
 
   it('takes the first non-empty body line', () => {
@@ -87,16 +111,28 @@ describe('setFrontmatter (targeted edits)', () => {
 
 describe('AC-9 normalize tables (spec 0005 §3)', () => {
   it('leaves frontmatter that is not a YAML mapping alone, on either harness, with one warning', () => {
-    const text = '---\ndescription: Use when: tests fail\n---\nBody line\n'
-    for (const [table, harness] of [
-      [DROID, 'droid'],
-      [CLAUDE, 'claude-code'],
-    ] as const) {
-      const input = unit('skill', 's', text)
-      const [out] = normalize([input], table, harness)
-      expect(out.component).toBe(input.component)
-      expect(codes(out)).toEqual([D.FRONTMATTER_INVALID])
-    }
+    const texts = [
+      '---\ndescription: Use when: tests fail\n---\nBody line\n',
+      '---\nnull\n---\nBody line\n',
+      '---\n~\n---\nBody line\n',
+      '---\nmetadata: &meta {self: *meta}\n---\nBody line\n',
+    ]
+    for (const text of texts)
+      for (const [table, harness] of [
+        [DROID, 'droid'],
+        [CLAUDE, 'claude-code'],
+      ] as const) {
+        const input = unit('skill', 's', text)
+        const [out] = normalize([input], table, harness)
+        expect(out.component).toBe(input.component)
+        expect(out.diagnostics).toEqual([
+          {
+            code: D.FRONTMATTER_INVALID,
+            severity: 'warning',
+            message: 'frontmatter is not a plain YAML mapping; left as is',
+          },
+        ])
+      }
   })
 
   it('keeps a present name or description the author wrote, even when it is not a string', () => {
