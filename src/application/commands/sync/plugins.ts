@@ -8,6 +8,7 @@ import {
   COMPILE_SUPPORT,
   compileManifestDocument,
   COMPILER_VERSION,
+  LISTINGS,
   serializeCompileManifest,
 } from '@domain/compile'
 import type {CompileConfigInput} from '@domain/config/types'
@@ -50,6 +51,7 @@ import {
 } from '@infrastructure/plugins'
 
 import {CommandError} from '../types'
+import {harnessSummaries} from './compile-summary'
 import {SYNC_MESSAGES} from './messages'
 
 const M = SYNC_MESSAGES.plugins
@@ -80,6 +82,8 @@ export interface PluginReport {
   removed: string[]
   variants: PluginLock['variants']
   compile: CompileNote[]
+  /** The manifest documents this plan writes for the enabled, compiled harnesses. */
+  manifests: CompileManifest[]
 }
 
 export interface PluginPlan {
@@ -293,23 +297,24 @@ export async function planPlugins(input: {
 
   // Compile manifests (spec 0005 §2): one document per compiled harness; stale harness manifests are pruned.
   const manifestFiles = new Map<string, ManagedFile>()
+  const manifests: CompileManifest[] = []
   for (const [harness, inputs] of Object.entries(result.compileInputs)) {
     const variant = finalLock.variants[harness]
     const components = result.compiles[harness]?.components ?? previousManifests[harness as PluginHarnessId]?.components
     if (!variant || !components) continue
+    const manifest = compileManifestDocument({
+      harness: harness as PluginHarnessId,
+      scope,
+      enabled: true,
+      compiler: COMPILER_VERSION,
+      inputs,
+      components,
+      variant,
+    })
+    manifests.push(manifest)
     manifestFiles.set(`${harness}.json`, {
       path: join(COMPILE_MANIFEST_DIRS[scope], `${harness}.json`),
-      content: serializeCompileManifest(
-        compileManifestDocument({
-          harness: harness as PluginHarnessId,
-          scope,
-          enabled: true,
-          compiler: COMPILER_VERSION,
-          inputs,
-          components,
-          variant,
-        }),
-      ),
+      content: serializeCompileManifest(manifest),
     })
   }
   for (const harness of frozenManifests)
@@ -355,6 +360,7 @@ export async function planPlugins(input: {
       removed: result.removed,
       variants: finalLock.variants,
       compile: compileNotes,
+      manifests,
     },
   }
 }
@@ -467,6 +473,10 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     else if (note.upgrade)
       renderer.render(`  ${M.compileUpgrade(note.harness, note.upgrade.listed, note.upgrade.deferred)}`)
     else if (note.recompiled) renderer.render(`  ${M.recompiled(note.harness, note.recompiled)}`)
+  }
+  for (const {harness, counts, listings, manifest} of harnessSummaries(report)) {
+    const skills = listings.find((listing) => listing.listing === LISTINGS.SKILLS)
+    renderer.render(`  ${M.harnessLine(harness, counts, skills?.forge.chars ?? 0, manifest.budget?.limit ?? null)}`)
   }
   const variants = Object.entries(report.variants)
   if (variants.length) {

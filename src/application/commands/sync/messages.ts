@@ -1,5 +1,7 @@
 import {SHARED_MESSAGES} from '../shared'
 
+const chars = (count: number) => count.toLocaleString('en-US')
+
 export const SYNC_MESSAGES = {
   errors: {
     ...SHARED_MESSAGES.errors,
@@ -60,6 +62,8 @@ export const SYNC_MESSAGES = {
       `forge 0.9 compiles plugins for ${harness}: ${listed} listed, ${deferred} deferred. Set \`compile.enabled: false\` to keep v0.8 output. See docs/compile.md.`,
     recompiled: (harness: string, reason: string) => `recompiled for ${harness}: ${reason}`,
     compileNotSupported: (harness: string) => `compile is not supported for ${harness} yet`,
+    harnessLine: (harness: string, counts: {listed: number; deferred: number}, used: number, budget: number | null) =>
+      `${harness}: ${counts.listed} listed, ${counts.deferred} deferred (${chars(used)}${budget === null ? '' : `/${chars(budget)}`} chars), guardian off`,
     lockFromNewerCompiler: (harness: string, compiler: number, current: number) =>
       `The plugin lock's compile[${harness}] was written by compiler ${compiler}, newer than this forge's ${current}; upgrade forge. Nothing was changed.`,
     compileMismatch: (plugin: string, harness: string, manifestPath: string) =>

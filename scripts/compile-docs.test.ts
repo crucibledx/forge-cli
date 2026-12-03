@@ -14,6 +14,13 @@ const SECTIONS = [
   '## Normalize and dedupe',
   '### Normalize',
   '### Dedupe',
+  // `forge compile` command
+  '## `forge compile`',
+  '### Foreign listing',
+  '### `--json`',
+  '### `--check` in CI',
+  '### `--explain <id>`',
+  '### Sync and health',
 ]
 
 it('AC-25 docs/compile.md has every shipped issue section', async () => {
