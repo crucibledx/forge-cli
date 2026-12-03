@@ -42,7 +42,7 @@ scoop bucket add crucibledx https://github.com/crucibledx/scoop-bucket
 scoop install forge
 ```
 
-**npm / bun** (requires [Bun](https://bun.sh) runtime)
+**npm / bun** (requires the [Bun](https://bun.sh) runtime, 1.4.2 or later)
 
 ```bash
 bun add -g @crucibledx/forge-cli
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/crucibledx/forge-cli/main/scripts/i
 ## Quick Start
 
 ```bash
-forge init    # wizard detects your AI tools, configures a source
+forge init    # wizard detects your coding harnesses, configures a source
 forge sync    # pulls files, transforms & places them for each tool
 forge health  # dashboard: sync status, drift, source reachability
 ```
@@ -74,7 +74,7 @@ That's it. Commit `.crucible/forge.config.yaml` so the whole team stays in sync.
   <img alt="Platform Flow" src="https://github.com/crucibledx/assets/raw/main/platform/diagrams/light/platform-flow.svg">
 </picture>
 
-Define shared AI configs in a source repo:
+Define shared skills, rules and workflows in a source repo:
 
 ```
 my-source/
@@ -89,14 +89,16 @@ my-source/
 
 Forge auto-detects the layout and maps each file to every harness's native format:
 
-| Harness            | Target paths                                             | Auto-transform               |
-| ------------------ | -------------------------------------------------------- | ---------------------------- |
-| **Claude Code**    | `.claude/skills/`, `.claude/rules/`, `.claude/commands/` | —                            |
-| **Cursor**         | `.cursor/rules/`                                         | `.md` → `.mdc` + frontmatter |
-| **Windsurf**       | `.windsurf/rules/`, `.windsurf/workflows/`               | frontmatter injection        |
-| **GitHub Copilot** | `.github/skills/`, `.github/instructions/`               | `.md` → `.instructions.md`   |
-| **Cline**          | `.cline/skills/`, `.clinerules/`                         | —                            |
-| **Droid**          | `.factory/skills/`, `.factory/commands/` (no rules)      | —                            |
+| Harness                | Target paths                                             | Auto-transform               |
+| ---------------------- | -------------------------------------------------------- | ---------------------------- |
+| **Claude Code**        | `.claude/skills/`, `.claude/rules/`, `.claude/commands/` | —                            |
+| **Cursor**             | `.cursor/rules/`                                         | `.md` → `.mdc` + frontmatter |
+| **Windsurf**           | `.windsurf/rules/`, `.windsurf/workflows/`               | frontmatter injection        |
+| **GitHub Copilot**     | `.github/skills/`, `.github/instructions/`               | `.md` → `.instructions.md`   |
+| **Cline**              | `.cline/skills/`, `.clinerules/`                         | —                            |
+| **Droid** (unreleased) | `.factory/skills/`, `.factory/commands/` (no rules)      | —                            |
+
+The released version (v0.7.0) supports the first five. Droid support is on `main` and ships in the next release.
 
 Only active tools are synced. If your project doesn't use Windsurf, Forge won't touch `.windsurf/`. Adding a new harness is [one file](docs/how-to-add-harness.md).
 
@@ -124,23 +126,26 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 
 ## Commands
 
-| Command                   | Description                                            |
-| ------------------------- | ------------------------------------------------------ |
-| `forge init`              | Interactive wizard — detect tools, configure sources   |
-| `forge sync`              | Fetch, transform, and place files for each harness     |
-| `forge sync --dry-run`    | Preview all changes without writing                    |
-| `forge sync --force`      | Overwrite forge-owned files and keys edited locally    |
-| `forge status`            | Show drift between last sync and filesystem            |
-| `forge health`            | SLI dashboard — sync frequency, drift, reachability    |
-| `forge config`            | Interactive config editor                              |
-| `forge source list`       | List sources with sync counts                          |
-| `forge source add`        | Add a source interactively                             |
-| `forge source remove`     | Remove a source + optional cleanup                     |
-| `forge source edit`       | Edit source with pre-filled values                     |
-| `forge scheduler install` | Register OS-level auto-sync (launchd/crontab/schtasks) |
-| `forge plugin validate`   | Validate a plugin package; per-harness portability    |
-| `forge compile`           | Show what sync would compile, without writing         |
-| `forge uninstall`         | Remove config, scheduler, and synced files             |
+| Command                   | Description                                                                       |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| `forge init`              | Interactive wizard — detect tools, configure sources                              |
+| `forge sync`              | Fetch, transform, and place files for each harness                                |
+| `forge sync --dry-run`    | Preview all changes without writing                                               |
+| `forge sync --force`      | Unreleased: overwrite forge-owned files and keys edited locally                   |
+| `forge status`            | Show drift between last sync and filesystem                                       |
+| `forge health`            | SLI dashboard — sync frequency, drift, reachability                               |
+| `forge config`            | Interactive config editor                                                         |
+| `forge source list`       | List sources with sync counts                                                     |
+| `forge source add`        | Add a source interactively                                                        |
+| `forge source remove`     | Remove a source + optional cleanup                                                |
+| `forge source edit`       | Edit source with pre-filled values                                                |
+| `forge scheduler install` | Register OS-level auto-sync (launchd/crontab/schtasks)                            |
+| `forge plugin validate`   | Unreleased: validate a [plugin package](docs/plugins.md); per-harness portability |
+| `forge compile`           | Unreleased: show what sync would [compile](docs/compile.md), without writing      |
+| `forge telemetry`         | Show telemetry status and collected data; `forge telemetry reset` clears events   |
+| `forge uninstall`         | Remove config, scheduler, and synced files                                        |
+
+Commands marked "Unreleased" are on `main` and not in v0.7.0, the version on npm, Homebrew and Scoop.
 
 Full reference → [crucibledx.dev/forge/commands](https://crucibledx.dev/forge/commands)
 
@@ -154,7 +159,8 @@ sources:
     type: git
     url: git@github.com:acme/ai-configs.git
     branch: main
-    subdirectory: skills # optional: sync only a subfolder
+    path: skills # optional: sync only a subfolder
+    map: skills # with path: puts the subfolder's files back under skills/ so they map to each harness
     include: ['*.md'] # optional: glob filters
 ```
 
@@ -192,12 +198,14 @@ harnesses and untracked files are retained. Different existing backups and porta
 block planning, including case-fold-equivalent spellings such as sigma/final sigma, without renaming stored paths.
 State v2 preserves conservative `legacy-unknown` baselines; do not downgrade without preserving
 edits and restoring a consistent target/config/state snapshot. Silent mode still emits incomplete-recovery emergencies.
-Shared JSON/JSONC settings files get keyed merges: forge edits only the keys it owns (state v3 `ownedKeys`), keeps
-comments, formatting and your keys, and blocks when you edited one of its keys; `forge sync --force` overwrites them,
-lists each overridden key and, with `backup: true`, keeps a `.bak` of the file. An older forge refuses v3 state instead of misreading it.
 This is not crash recovery or concurrent-writer safety, and ownership/xattrs/timestamps/alternate streams are not
-preservation guarantees. Windows access preservation and durable descendant ownership still require native validation
-on this implementation branch. See [the safety ledger, limits and recovery guide](docs/safety-contract.md).
+preservation guarantees. Windows access preservation and durable descendant ownership still require native Windows
+validation. See [the safety ledger, limits and recovery guide](docs/safety-contract.md).
+
+Unreleased (on `main`): shared JSON/JSONC settings files get keyed merges. Forge edits only the keys it owns (state v3
+`ownedKeys`), keeps comments, formatting and your keys, and blocks when you edited one of its keys; `forge sync --force`
+overwrites them, lists each overridden key and, with `backup: true`, keeps a `.bak` of the file. An older forge refuses
+v3 state instead of misreading it.
 
 ## Best With a Skills Platform
 
@@ -211,7 +219,7 @@ workflows.
 
 ## Part of Crucible
 
-Forge is the distribution engine of the [Crucible](https://crucibledx.dev) platform — an ecosystem of focused tools for AI developer experience.
+Forge is the distribution engine of the [Crucible](https://crucibledx.dev) platform — open-source tools that make coding harnesses work better.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/main/crucible/diagrams/dark/crucible-ecosystem.svg">
@@ -223,7 +231,7 @@ Forge is the distribution engine of the [Crucible](https://crucibledx.dev) platf
 ```bash
 bun install --frozen-lockfile # use exact Bun version from .bun-version
 bun run dev -- <command>  # run locally
-bun run test              # unit + e2e tests
+bun run test              # every test suite, in disposable home/temp dirs (never raw `bun test`)
 bun run typecheck         # tsc --noEmit
 bun run build             # compile to dist/
 ```
