@@ -1,4 +1,4 @@
-import {stat} from 'node:fs/promises'
+import {readFile, stat} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {join, relative} from 'node:path'
 
@@ -25,7 +25,7 @@ import {hashContent, isKeyedEntry, keyedStateEntry, withKeyedEntries} from '@dom
 import type {Mutation, ResolvedTarget, SyncFileSummary} from '@domain/sync/types'
 import {MUTATION_TYPES as MT, SYNC_FILE_STATUSES as S} from '@domain/sync/types'
 import * as renderer from '@infrastructure/cli/renderer'
-import {convertAssistantsAlias, loadSyncState, serializeProjectConfig} from '@infrastructure/config'
+import {configWithLastSync, convertAssistantsAlias, loadSyncState} from '@infrastructure/config'
 import type {KeyedValue} from '@infrastructure/config/keyed-merge'
 import {DRIFT_POLICIES, mergeKeyed} from '@infrastructure/config/keyed-merge'
 import {createConfinement} from '@infrastructure/fs/confinement'
@@ -438,7 +438,12 @@ export async function buildPlan(
   return {summaries, mutations, warnings, overridden, keyed}
 }
 
-function operationsFor(mutations: Mutation[], next: SyncState, context: IOContext): FileOperation[] {
+function operationsFor(
+  mutations: Mutation[],
+  next: SyncState,
+  context: IOContext,
+  configBytes: Uint8Array | null,
+): FileOperation[] {
   const operations: FileOperation[] = mutations.map((mutation) => {
     if (mutation.type === MT.FILE_WRITE)
       return {
@@ -457,7 +462,7 @@ function operationsFor(mutations: Mutation[], next: SyncState, context: IOContex
   if (context.projectConfig)
     operations.push({
       path: CONFIG_PATH,
-      content: serializeProjectConfig({...context.projectConfig, lastSync: next.lastSync}),
+      content: configWithLastSync(configBytes, context.projectConfig, next.lastSync),
       private: true,
     })
   return operations
@@ -472,14 +477,20 @@ export async function commitPrepared(prepared: Awaited<ReturnType<typeof prepare
   }
 }
 
-export function prepareSync(
+export async function prepareSync(
   root: string,
   mutations: Mutation[],
   next: SyncState,
   context: IOContext,
   fs = transactionIO,
 ) {
-  return prepareTransaction(root, operationsFor(mutations, next, context), fs)
+  const configBytes = context.projectConfig ? await readFile(join(root, CONFIG_PATH)).catch(missingAsNull) : null
+  return prepareTransaction(root, operationsFor(mutations, next, context, configBytes), fs)
+}
+
+function missingAsNull(error: NodeJS.ErrnoException): null {
+  if (error.code === 'ENOENT') return null
+  throw error
 }
 
 export function displayPlan(
