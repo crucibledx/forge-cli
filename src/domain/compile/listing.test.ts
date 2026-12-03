@@ -25,11 +25,20 @@ describe('listing entry cost (spec 0005 §4)', () => {
     const content = md('---\nname: lint\ndescription: Lints.\nwhen_to_use: Before a commit.\n---\n')
     expect(listingEntry('claude-code', {kind: 'skill', name: 'lint', content}, 'tools')?.cost).toBe(10 + 4 + 6 + 16)
     expect(listingEntry('claude-code', {kind: 'skill', name: 'lint', content})?.cost).toBe(4 + 4 + 6 + 16)
-    expect(listingEntry('claude-code', {kind: 'command', name: 'go', content: md('no frontmatter')})).toEqual({
+  })
+
+  it('charges Claude Code the first non-empty body line when a skill or command has no description', () => {
+    expect(
+      listingEntry('claude-code', {kind: 'command', name: 'go', content: md('\n  Review the changes.\nMore.')}),
+    ).toEqual({
       listing: 'skills',
       name: 'go',
-      cost: 2 + 4,
+      cost: 2 + 4 + 19,
     })
+    const loose = md('---\nname: lint\n---\n\nLint the code.\n')
+    expect(listingEntry('claude-code', {kind: 'skill', name: 'lint', content: loose})?.cost).toBe(4 + 4 + 14)
+    // Droid has no such fallback; compile's normalize pass fills the description of forge's own skills.
+    expect(listingEntry('droid', {kind: 'skill', name: 'lint', content: loose})?.cost).toBe(4 + 3)
   })
 
   it('counts characters, not bytes, and falls back to the directory name', () => {
@@ -43,6 +52,20 @@ describe('listing entry cost (spec 0005 §4)', () => {
     expect(listingEntry('droid', {kind: 'skill', name: 'x', content: hidden})).toBeNull()
     expect(listingEntry('droid', {kind: 'command', name: 'x', content: md('')})).toBeNull()
     expect(listingEntry('claude-code', {kind: 'rule', name: 'x', content: md('')})).toBeNull()
+  })
+
+  it('applies the hide flag and the name override only to the kinds that honor them', () => {
+    const hidden = md('---\nname: x\ndescription: d\ndisable-model-invocation: true\n---\n')
+    expect(listingEntry('claude-code', {kind: 'command', name: 'x', content: hidden})).toBeNull()
+    // Agents have no hide flag, so the harness still lists them.
+    expect(listingEntry('claude-code', {kind: 'agent', name: 'x', content: hidden})?.cost).toBe(1 + 4 + 1)
+    expect(listingEntry('droid', {kind: 'agent', name: 'x', content: hidden})?.cost).toBe(1 + 25 + 1)
+    // Claude Code commands are named by their file; `name` is ignored.
+    const named = md('---\nname: a-much-longer-name\ndescription: d\n---\n')
+    expect(listingEntry('claude-code', {kind: 'command', name: 'go', content: named})).toMatchObject({name: 'go'})
+    expect(listingEntry('claude-code', {kind: 'skill', name: 'go', content: named})).toMatchObject({
+      name: 'a-much-longer-name',
+    })
   })
 })
 
@@ -89,15 +112,16 @@ describe('listingUsage', () => {
 describe('foreignListingDirs', () => {
   it('reads project and user directories in project scope, user ones in user scope', () => {
     expect(foreignListingDirs(getHarness('droid'), 'project')).toEqual([
-      {kind: 'skill', path: '.factory/skills/'},
-      {kind: 'skill', path: '~/.factory/skills/'},
-      {kind: 'agent', path: '.factory/droids/'},
-      {kind: 'agent', path: '~/.factory/droids/'},
+      {kind: 'skill', path: '.factory/skills/', nested: false},
+      {kind: 'skill', path: '~/.factory/skills/', nested: false},
+      {kind: 'agent', path: '.factory/droids/', nested: false},
+      {kind: 'agent', path: '~/.factory/droids/', nested: false},
     ])
-    expect(foreignListingDirs(getHarness('claude-code'), 'user').map((dir) => dir.path)).toEqual([
-      '~/.claude/skills/',
-      '~/.claude/commands/',
-      '~/.claude/agents/',
+    // Claude Code scans its command and agent directories recursively; skills stay one level deep.
+    expect(foreignListingDirs(getHarness('claude-code'), 'user').map((dir) => [dir.path, dir.nested])).toEqual([
+      ['~/.claude/skills/', false],
+      ['~/.claude/commands/', true],
+      ['~/.claude/agents/', true],
     ])
     expect(foreignListingDirs(getHarness('cursor'), 'project')).toEqual([])
   })

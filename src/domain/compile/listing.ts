@@ -7,11 +7,23 @@ import {splitFrontmatter} from './link'
 export const LISTINGS = {SKILLS: 'skills', AGENTS: 'agents'} as const
 export type ListingId = (typeof LISTINGS)[keyof typeof LISTINGS]
 
+/** Which frontmatter a harness honors for one listed kind, and how it discovers loose entries (spec 0005 §3). */
+export interface KindRules {
+  /** `disable-model-invocation: true` keeps the entry out of the listing. Agents have no hide flag. */
+  hide: boolean
+  /** Frontmatter `name` overrides the file or directory name (Claude Code commands ignore it). */
+  name: boolean
+  /** A missing `description` falls back to the first non-empty body line (Claude Code). */
+  bodyDescription: boolean
+  /** The harness's own directory is scanned recursively, not just its top level. */
+  nested: boolean
+}
+
 /** How a harness renders one listing (spec 0005 §4): the entry cost formula and the measured cap. */
 export interface ListingData {
   label: string
-  /** The component kinds the listing shows. */
-  kinds: readonly ComponentKind[]
+  /** The component kinds the listing shows, with the rules the harness applies to each. */
+  kinds: Readonly<Partial<Record<ComponentKind, KindRules>>>
   /** Characters the harness adds around name and description. */
   overhead: number
   /** A plugin entry is shown as `<plugin>:<name>`. */
@@ -29,7 +41,7 @@ export const LISTING_DATA: Readonly<Record<PluginHarnessId, Readonly<Record<List
   [PLUGIN_HARNESSES.DROID]: {
     [LISTINGS.SKILLS]: {
       label: 'skills',
-      kinds: [K.SKILL],
+      kinds: {[K.SKILL]: {hide: true, name: true, bodyDescription: false, nested: false}},
       overhead: 3,
       qualified: false,
       whenToUse: false,
@@ -37,7 +49,7 @@ export const LISTING_DATA: Readonly<Record<PluginHarnessId, Readonly<Record<List
     },
     [LISTINGS.AGENTS]: {
       label: 'droids',
-      kinds: [K.AGENT],
+      kinds: {[K.AGENT]: {hide: false, name: true, bodyDescription: false, nested: false}},
       overhead: 25,
       qualified: false,
       whenToUse: false,
@@ -47,7 +59,10 @@ export const LISTING_DATA: Readonly<Record<PluginHarnessId, Readonly<Record<List
   [PLUGIN_HARNESSES.CLAUDE_CODE]: {
     [LISTINGS.SKILLS]: {
       label: 'skills and commands',
-      kinds: [K.SKILL, K.COMMAND],
+      kinds: {
+        [K.SKILL]: {hide: true, name: true, bodyDescription: true, nested: false},
+        [K.COMMAND]: {hide: true, name: false, bodyDescription: true, nested: true},
+      },
       overhead: 4,
       qualified: true,
       whenToUse: true,
@@ -55,7 +70,7 @@ export const LISTING_DATA: Readonly<Record<PluginHarnessId, Readonly<Record<List
     },
     [LISTINGS.AGENTS]: {
       label: 'subagents',
-      kinds: [K.AGENT],
+      kinds: {[K.AGENT]: {hide: false, name: true, bodyDescription: false, nested: true}},
       overhead: 4,
       qualified: true,
       whenToUse: false,
@@ -83,25 +98,30 @@ const chars = (value: string) => [...value].length
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 const listingFor = (harness: PluginHarnessId, kind: ComponentKind): ListingId | undefined =>
-  (Object.keys(LISTING_DATA[harness]) as ListingId[]).find((id) => LISTING_DATA[harness][id].kinds.includes(kind))
+  (Object.keys(LISTING_DATA[harness]) as ListingId[]).find((id) => LISTING_DATA[harness][id].kinds[kind])
+
+const firstLine = (body: string) =>
+  body
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean) ?? ''
 
 /**
  * The entry a harness lists for one component, costed as the harness renders it, or null when the harness does not
- * list it: the kind has no listing, or the frontmatter sets `disable-model-invocation: true`.
+ * list it: the kind has no listing, or the kind honors the hide flag and the frontmatter sets it.
  */
 export function listingEntry(harness: PluginHarnessId, source: ListingSource, plugin?: string): ListingEntry | null {
   const listing = listingFor(harness, source.kind)
   if (!listing) return null
-  const {data} = splitFrontmatter(source.content)
-  if (data['disable-model-invocation'] === true) return null
   const rendering = LISTING_DATA[harness][listing]
-  const name = text(data.name) || source.name
+  const kind = rendering.kinds[source.kind]!
+  const {data, body} = splitFrontmatter(source.content)
+  if (kind.hide && data['disable-model-invocation'] === true) return null
+  const name = (kind.name && text(data.name)) || source.name
   const shown = rendering.qualified && plugin ? `${plugin}:${name}` : name
+  const description = text(data.description) || (kind.bodyDescription ? firstLine(body) : '')
   const cost =
-    chars(shown) +
-    rendering.overhead +
-    chars(text(data.description)) +
-    (rendering.whenToUse ? chars(text(data.when_to_use)) : 0)
+    chars(shown) + rendering.overhead + chars(description) + (rendering.whenToUse ? chars(text(data.when_to_use)) : 0)
   return {listing, name, cost}
 }
 
@@ -133,6 +153,8 @@ export interface ListingDir {
   kind: ComponentKind
   /** Relative to the project root, or `~/`-prefixed for home. */
   path: string
+  /** Scan subdirectories too; a nested entry is named by its path, `/` replaced by `:`. */
+  nested: boolean
 }
 
 /**
@@ -143,10 +165,10 @@ export function foreignListingDirs(harness: HarnessDefinition, scope: PluginScop
   const data = LISTING_DATA[harness.id as PluginHarnessId]
   if (!data) return []
   return Object.values(data).flatMap((listing) =>
-    listing.kinds.flatMap((kind) => {
+    (Object.entries(listing.kinds) as Array<[ComponentKind, KindRules]>).flatMap(([kind, {nested}]) => {
       const target = harness.components[kind]
       const paths = scope === PLUGIN_SCOPES.PROJECT ? [target?.project, target?.global] : [target?.global]
-      return paths.filter((path): path is string => path !== undefined).map((path) => ({kind, path}))
+      return paths.filter((path): path is string => path !== undefined).map((path) => ({kind, path, nested}))
     }),
   )
 }

@@ -40,12 +40,16 @@ export const setLogLevelHook: CommandHook = {
   },
 }
 
+/** Commands that promise to write nothing (spec 0005 §10), so the command log file is not opened for them. */
+const NO_WRITE_COMMANDS = new Set(['compile'])
+
 export const debugCommandHook: CommandHook = {
   event: 'preAction',
   listener: (_thisCommand, actionCommand) => {
     if (actionCommand.opts().silent) renderer.setSilent(true)
-    const logger = createFileLogger()
     const name = resolveCommandName(actionCommand)
+    if (NO_WRITE_COMMANDS.has(name)) return
+    const logger = createFileLogger()
     logger.debug('command invoked', {cmd: name, options: actionCommand.opts()})
   },
 }

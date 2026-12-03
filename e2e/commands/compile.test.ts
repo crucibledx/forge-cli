@@ -29,17 +29,6 @@ const helloPlugin = (body = 'Hello') => ({
   skills: {hello: {'SKILL.md': `---\nname: hello\ndescription: Say hello.\n---\n\n${body}\n`}},
 })
 
-/**
- * Every byte under the test directory except the operational log: the CLI's global command hook opens today's log
- * file for every command, before any action runs, so it is not plan output. Tests create the log directory up front
- * so the hook adds only that file.
- */
-async function files(dir: string) {
-  return Object.fromEntries(
-    Object.entries(await snapshot(dir)).filter(([path]) => !path.startsWith('home/.crucible/forge/logs/')),
-  )
-}
-
 const pluginEntry = (source: string) => `plugins:\n  - name: hello\n    source: ${source}\n`
 
 /** A project with one local plugin for the given harnesses; HOME is a directory of the test's own. */
@@ -48,7 +37,7 @@ async function setup(harnesses = ['droid'], extraConfig = '') {
   const proj = join(dir, 'proj')
   const home = join(dir, 'home')
   const plugin = join(dir, 'plugin')
-  await mkdir(join(home, '.crucible', 'forge', 'logs'), {recursive: true})
+  await mkdir(home, {recursive: true})
   await writeSourceTree(plugin, helloPlugin())
   await writeConfig(
     proj,
@@ -70,36 +59,36 @@ async function seedSkills(base: string, entries: Record<string, string>) {
 describe('forge compile writes nothing (AC-7)', () => {
   it('plans an uncached local plugin, then a changed one, without touching the project or home', async () => {
     const {dir, plugin, run, compile} = await setup(['droid', 'claude-code'])
-    const before = await files(dir)
+    const before = await snapshot(dir)
     for (const args of [[], ['--check'], ['--json', '--harness', 'droid'], ['--explain', 'hello/skill/hello']])
       await compile(...args)
-    expect(await files(dir)).toEqual(before)
+    expect(await snapshot(dir)).toEqual(before)
 
     expect((await run('sync')).exitCode).toBe(0)
     await writeFile(join(plugin, 'skills', 'hello', 'SKILL.md'), '---\nname: hello\ndescription: Changed.\n---\n')
-    const synced = await files(dir)
+    const synced = await snapshot(dir)
     const changed = await compile('--check')
     expect(changed.exitCode).toBe(1)
     expect(changed.output).toContain('hello: would relock (local content changed)')
-    expect(await files(dir)).toEqual(synced)
+    expect(await snapshot(dir)).toEqual(synced)
   })
 
   it('resolves an uncached git source into temporary storage only', async () => {
     const dir = getDir()
     const proj = join(dir, 'proj')
     const home = join(dir, 'home')
-    await mkdir(join(home, '.crucible', 'forge', 'logs'), {recursive: true})
+    await mkdir(home, {recursive: true})
     const repo = await createBareRepo(dir, HELLO_PLUGIN_V1)
     await writeConfig(
       proj,
       buildConfigYaml({assistants: ['droid']}) +
         pluginEntry(`{type: git, url: ${JSON.stringify(repo)}, path: plugins/hello, ref: main}`),
     )
-    const before = await files(dir)
+    const before = await snapshot(dir)
     const result = await runCommand(proj, 'compile', [], {HOME: home})
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain('components: 1 listed, 0 deferred, 0 pruned, 0 invalid')
-    expect(await files(dir)).toEqual(before)
+    expect(await snapshot(dir)).toEqual(before)
   })
 })
 
@@ -288,6 +277,18 @@ async function pathFixture(dir: string, forge: boolean): Promise<string> {
 }
 
 describe('forge health compile warnings (AC-7)', () => {
+  it('warns about a listing over its cap with compile disabled, without the PATH warning', async () => {
+    const {home, run} = await setup(['droid'], 'compile:\n  enabled: false\n')
+    await seedSkills(
+      join(home, '.factory', 'skills'),
+      Object.fromEntries(Array.from({length: 16}, (_, index) => [`loose-${index}`, 'x'.repeat(1_000)])),
+    )
+    expect((await run('sync')).exitCode).toBe(0)
+    const result = await run('health', [], {PATH: await pathFixture(join(home, '..', 'no-forge'), false)})
+    expect(result.output).toContain('droid skills listing is 16,')
+    expect(result.output).not.toContain('is not on PATH')
+  })
+
   it('warns when forge is not on PATH once a compiled plugin is installed', async () => {
     const {dir, run} = await setup()
     const missing = await pathFixture(join(dir, 'no-forge'), false)

@@ -20,12 +20,13 @@ export async function readListingSources(
     const absolute = resolve(path)
     if (seen.has(absolute)) continue
     seen.add(absolute)
-    const names = ((await readdir(absolute).catch(absent)) ?? []).sort()
+    const skill = dir.kind === COMPONENT_KINDS.SKILL
+    const names = ((await readdir(absolute, {recursive: dir.nested && !skill}).catch(absent)) ?? []).sort()
     for (const name of names) {
-      const skill = dir.kind === COMPONENT_KINDS.SKILL
       if (!skill && !name.endsWith('.md')) continue
       const content = await readFile(skill ? join(absolute, name, 'SKILL.md') : join(absolute, name)).catch(absent)
-      if (content) sources.push({kind: dir.kind, name: skill ? name : name.slice(0, -'.md'.length), content})
+      const id = skill ? name : name.slice(0, -'.md'.length).split(/[\\/]/).join(':')
+      if (content) sources.push({kind: dir.kind, name: id, content})
     }
   }
   return sources

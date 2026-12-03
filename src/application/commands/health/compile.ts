@@ -19,9 +19,10 @@ import {HEALTH_MESSAGES as M} from './messages'
 
 /**
  * Compile warnings for one scope (spec 0005 §10): `forge` missing from PATH, or present only as a Windows shim a
- * hook cannot wrap, and installed listings over their measured cap. Only a scope whose lock records an enabled
- * compile is checked, since the compile guardian is what runs `forge` from the harness. The listing is the installed
- * plugin trees plus the harness's own directories, read-only.
+ * hook cannot wrap, and installed listings over their measured cap. The PATH check needs a lock that records an
+ * enabled compile, since the compile guardian is what runs `forge` from the harness; the cap check covers every
+ * harness with installed plugin output. The listing is the installed plugin trees plus the harness's own
+ * directories, read-only.
  */
 export async function compileHealth(input: {
   root: string
@@ -36,14 +37,17 @@ export async function compileHealth(input: {
   } catch (error) {
     return [M.lockUnreadable(lockPath, redact(error instanceof Error ? error.message : String(error)))]
   }
-  const compiled = PLUGIN_HARNESS_IDS.filter((harness) => lock.compile?.[harness]?.enabled)
-  if (!compiled.length) return []
   const warnings: string[] = []
-  const forge = (input.which ?? resolveExecutable)('forge')
-  if (forge === null) warnings.push(M.forgeNotOnPath)
-  else if (/\.(cmd|bat)$/i.test(forge)) warnings.push(M.forgeShimOnly(forge))
+  if (PLUGIN_HARNESS_IDS.some((harness) => lock.compile?.[harness]?.enabled)) {
+    const forge = (input.which ?? resolveExecutable)('forge')
+    if (forge === null) warnings.push(M.forgeNotOnPath)
+    else if (/\.(cmd|bat)$/i.test(forge)) warnings.push(M.forgeShimOnly(forge))
+  }
   const cacheRoot = join(input.root, PLUGIN_CACHE_DIRS[input.scope])
-  for (const harness of compiled) {
+  const installed = PLUGIN_HARNESS_IDS.filter((harness) =>
+    lock.plugins.some((plugin) => plugin.outputs[harness] !== undefined),
+  )
+  for (const harness of installed) {
     const own: ListingEntry[] = []
     for (const entry of lock.plugins.filter((plugin) => plugin.outputs[harness] !== undefined)) {
       const files = await readCachedOutput(cacheRoot, entry, harness)

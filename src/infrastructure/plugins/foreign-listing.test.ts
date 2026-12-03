@@ -23,9 +23,9 @@ describe('readListingSources (spec 0005 §4 foreign listing)', () => {
 
     const sources = await readListingSources(
       [
-        {kind: 'skill', path: '.factory/skills/'},
-        {kind: 'skill', path: '~/.factory/skills/'},
-        {kind: 'agent', path: '.factory/droids/'},
+        {kind: 'skill', path: '.factory/skills/', nested: false},
+        {kind: 'skill', path: '~/.factory/skills/', nested: false},
+        {kind: 'agent', path: '.factory/droids/', nested: false},
       ],
       {root: join(dir, 'proj'), home},
     )
@@ -36,14 +36,25 @@ describe('readListingSources (spec 0005 §4 foreign listing)', () => {
     expect(await snapshot(dir)).toEqual(before)
   })
 
+  it('reads nested agent and command files when the directory is nested, as Claude Code does', async () => {
+    const dir = getDir()
+    await mkdir(join(dir, '.claude', 'agents', 'review'), {recursive: true})
+    await writeFile(join(dir, '.claude', 'agents', 'top.md'), 'top')
+    await writeFile(join(dir, '.claude', 'agents', 'review', 'security.md'), 'nested')
+    const read = (nested: boolean) =>
+      readListingSources([{kind: 'agent', path: '.claude/agents/', nested}], {root: dir, home: join(dir, 'home')})
+    expect((await read(true)).map((source) => source.name)).toEqual(['review:security', 'top'])
+    expect((await read(false)).map((source) => source.name)).toEqual(['top'])
+  })
+
   it('reads a directory reached from both the project and home once', async () => {
     const dir = getDir()
     await mkdir(join(dir, '.claude', 'skills', 'a'), {recursive: true})
     await writeFile(join(dir, '.claude', 'skills', 'a', 'SKILL.md'), 'a')
     const sources = await readListingSources(
       [
-        {kind: 'skill', path: '.claude/skills/'},
-        {kind: 'skill', path: '~/.claude/skills/'},
+        {kind: 'skill', path: '.claude/skills/', nested: false},
+        {kind: 'skill', path: '~/.claude/skills/', nested: false},
       ],
       {root: dir, home: dir},
     )
