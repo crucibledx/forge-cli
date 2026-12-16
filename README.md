@@ -74,7 +74,7 @@ That's it. Commit `.crucible/forge.config.yaml` so the whole team stays in sync.
   <img alt="Platform Flow" src="https://github.com/crucibledx/assets/raw/main/platform/diagrams/light/platform-flow.svg">
 </picture>
 
-Define shared skills, rules and workflows in a source repo:
+Define shared skills, rules, workflows and agents in a source repo:
 
 ```
 my-source/
@@ -85,18 +85,20 @@ my-source/
     code-style.md
   workflows/
     review.md
+  agents/
+    reviewer.md
 ```
 
 Forge auto-detects the layout and maps each file to every harness's native format:
 
-| Harness                | Target paths                                             | Auto-transform               |
-| ---------------------- | -------------------------------------------------------- | ---------------------------- |
-| **Claude Code**        | `.claude/skills/`, `.claude/rules/`, `.claude/commands/` | —                            |
-| **Cursor**             | `.cursor/rules/`                                         | `.md` → `.mdc` + frontmatter |
-| **Windsurf**           | `.windsurf/rules/`, `.windsurf/workflows/`               | frontmatter injection        |
-| **GitHub Copilot**     | `.github/skills/`, `.github/instructions/`               | `.md` → `.instructions.md`   |
-| **Cline**              | `.cline/skills/`, `.clinerules/`                         | —                            |
-| **Droid** (unreleased) | `.factory/skills/`, `.factory/commands/` (no rules)      | —                            |
+| Harness                | Target paths                                                                | Auto-transform               |
+| ---------------------- | --------------------------------------------------------------------------- | ---------------------------- |
+| **Claude Code**        | `.claude/skills/`, `.claude/rules/`, `.claude/commands/`, `.claude/agents/` | —                            |
+| **Cursor**             | `.cursor/rules/`                                                            | `.md` → `.mdc` + frontmatter |
+| **Windsurf**           | `.windsurf/rules/`, `.windsurf/workflows/`                                  | frontmatter injection        |
+| **GitHub Copilot**     | `.github/skills/`, `.github/instructions/`                                  | `.md` → `.instructions.md`   |
+| **Cline**              | `.cline/skills/`, `.clinerules/`                                            | —                            |
+| **Droid** (unreleased) | `.factory/skills/`, `.factory/commands/`, `.factory/droids/` (no rules)     | —                            |
 
 The released version (v0.7.0) supports the first five. Droid support is on `main` and ships in the next release.
 
@@ -177,9 +179,11 @@ sources:
 
 Forge auto-detects how your source is organized — no configuration needed:
 
-- **Canonical** — `skills/`, `rules/`, `workflows/` folders, distributed and transformed per harness
-- **Pre-structured** — contains `.claude/`, `.cursor/` dirs, copied as-is
+- **Canonical** — `skills/`, `rules/`, `workflows/`, `agents/` folders, distributed and transformed per harness
+- **Pre-structured** — contains `.claude/`, `.cursor/`, `.factory/` dirs, copied as-is
 - **Hybrid** — mix of both, auto-detected by default
+
+`forge sync` names any source file in a folder that no enabled harness has a location for, so nothing is dropped silently.
 
 ## Sync Engine
 

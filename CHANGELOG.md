@@ -9,7 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Droid** — built-in `droid` harness: detected from `.factory/` (project) and `~/.factory/` (global); skills sync to `.factory/skills/` and workflows to `.factory/commands/`. Droid has no rules directory, so `forge sync` reports source rules as not delivered to Droid.
+- **Droid** — built-in `droid` harness: detected from `.factory/` (project) and `~/.factory/` (global); skills sync to `.factory/skills/`, workflows to `.factory/commands/` and agents to `.factory/droids/`. Droid has no rules directory, so `forge sync` reports source rules as not delivered to Droid.
+- **Agents** — a canonical `agents/` source folder syncs subagents to `.claude/agents/` (Claude Code) and custom droids to `.factory/droids/` (Droid), or to the same folders under `~` with `--global`. A pre-structured `.factory/droids/` folder is delivered as-is.
 - **Harness components** — each harness definition lists the component kinds it can load (skills, rules, commands, subagents, hooks, MCP servers, output styles) and where, with a closed format registry. See `docs/how-to-add-harness.md`.
 
 ### Changed
@@ -20,6 +21,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Silently dropped source files** — `forge sync` names the source files in a folder that no enabled harness has a location for (for example `droids/` or `.factory/agents/`) instead of skipping them without a word. Files at the source root and folders of harnesses you have not enabled are left out.
 - **Duplicate plugin copies** — `forge sync` and its dry run warn when the harness settings file already enables a plugin forge is about to enable from another marketplace (for example `crucible-loop@factory-loop` next to `crucible-loop@crucible-forge-user`), and name the `enabledPlugins` key to set to `false` so the harness loads only forge's copy.
 - **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
 

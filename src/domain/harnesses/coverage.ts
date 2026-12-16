@@ -1,11 +1,12 @@
 import type {ComponentKind, HarnessDefinition} from './types'
 import {COMPONENT_KINDS as K} from './types'
 
-/** The v0.7 canonical source folders and the component kind each one delivers. */
+/** The canonical source folders and the component kind each one delivers. */
 export const SOURCE_GLOB_KINDS: Readonly<Record<string, ComponentKind>> = {
   'skills/**': K.SKILL,
   'rules/**': K.RULE,
   'workflows/**': K.COMMAND,
+  'agents/**': K.AGENT,
 }
 
 export interface UndeliveredSource {

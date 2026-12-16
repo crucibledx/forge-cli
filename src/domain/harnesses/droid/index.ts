@@ -16,6 +16,7 @@ export const droid: HarnessDefinition = {
   targetMappings: [
     {sourceGlob: 'skills/**', destination: {project: '.factory/skills/'}},
     {sourceGlob: 'workflows/**', destination: {project: '.factory/commands/'}},
+    {sourceGlob: 'agents/**', destination: {project: '.factory/droids/'}},
   ],
   components: {
     skill: {project: '.factory/skills/', global: '~/.factory/skills/', format: F.SKILL_DIR},
