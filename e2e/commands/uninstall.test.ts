@@ -14,6 +14,7 @@ import {buildConfigYaml, writeConfig} from '@e2e/fixtures'
 import {
   crucibleDirPath,
   N,
+  runCommand,
   runUninstallSession,
   TIMEOUT_MS,
   UNINSTALL_MESSAGES as M,
@@ -26,6 +27,20 @@ import {nativePairBytes, readNativePair, writeAmbiguousPair} from './sync/safety
 const getDir = useTmpDir('forge-uninstall')
 
 describe('forge uninstall', () => {
+  it(
+    'fails fast without prompting when stdin is not a terminal and removes nothing',
+    async () => {
+      const dir = getDir()
+      await writeConfig(dir, buildConfigYaml({assistants: ['cursor']}))
+
+      const {exitCode, output} = await runCommand(dir, 'uninstall')
+
+      expect(exitCode).toBe(1)
+      expect(output).toContain(`Cannot ask "${M.confirm}": stdin is not a terminal`)
+      expect(existsSync(crucibleDirPath(dir))).toBe(true)
+    },
+    TIMEOUT_MS,
+  )
   it(
     'removes .crucible directory when confirmed',
     async () => {

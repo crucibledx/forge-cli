@@ -35,6 +35,7 @@ import {
   N,
   readConfig,
   readConfigRaw,
+  runInit,
   runInitSession,
   SOURCE_PROMPT_MESSAGES as SM,
   SPACE,
@@ -122,6 +123,16 @@ function addSource(cli: CLISession, runSync = N): CliStep {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('forge init — e2e', () => {
+  it(
+    'fails fast without prompting when stdin is not a terminal — no config written',
+    async () => {
+      const {exitCode, output} = await runInit(getDir())
+      expect(exitCode).toBe(1)
+      expect(output).toContain(`Cannot ask "${M.harnesses.select}": stdin is not a terminal`)
+      expect(existsSync(configFilePath(getDir()))).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
   describe('cancellation', () => {
     it(
       'cancels gracefully on Ctrl+C — no config written',
