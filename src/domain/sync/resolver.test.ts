@@ -8,6 +8,8 @@ import '../transforms/rename'
 
 import {afterEach, describe, expect, it} from 'bun:test'
 
+import {claudeCode} from '../harnesses/claude-code'
+import {droid} from '../harnesses/droid'
 import type {HarnessDefinition} from '../harnesses/types'
 import {setGlobalMode} from '../scope'
 import {SOURCE_LAYOUT_OPTIONS} from './layout'
@@ -469,5 +471,36 @@ describe('resolveTargets — layout override', () => {
     const result = resolveTargets(files, claudeOnlyDefs, 'src', SOURCE_LAYOUT_OPTIONS.PRE_STRUCTURED)
     expect(result).toHaveLength(1)
     expect(result[0].targetPath).toBe('.claude/rules/api.md')
+  })
+})
+
+describe('agents (subagents)', () => {
+  const agent = (relativePath: string): SourceFile => ({relativePath, content: '# Reviewer'})
+  const targets = (files: SourceFile[]) =>
+    resolveTargets(files, [claudeCode, droid]).map(({harnessId, sourcePath, targetPath}) => ({
+      harnessId,
+      sourcePath,
+      targetPath,
+    }))
+
+  it('delivers canonical agents/ to .claude/agents/ and to .factory/droids/', () => {
+    expect(targets([agent('agents/reviewer.md')])).toEqual([
+      {harnessId: 'claude-code', sourcePath: 'agents/reviewer.md', targetPath: '.claude/agents/reviewer.md'},
+      {harnessId: 'droid', sourcePath: 'agents/reviewer.md', targetPath: '.factory/droids/reviewer.md'},
+    ])
+  })
+
+  it('keeps the same home-relative folders with --global', () => {
+    setGlobalMode(true)
+    expect(targets([agent('agents/reviewer.md')]).map((target) => target.targetPath)).toEqual([
+      '.claude/agents/reviewer.md',
+      '.factory/droids/reviewer.md',
+    ])
+  })
+
+  it('accepts pre-structured .factory/droids/', () => {
+    expect(targets([agent('.factory/droids/reviewer.md')])).toEqual([
+      {harnessId: 'droid', sourcePath: '.factory/droids/reviewer.md', targetPath: '.factory/droids/reviewer.md'},
+    ])
   })
 })
