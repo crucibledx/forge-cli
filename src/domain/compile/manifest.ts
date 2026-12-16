@@ -1,7 +1,8 @@
 import type {PluginHarnessId, PluginScope} from '../plugins/types'
 import {canonicalDocument} from './canonical'
 import type {CompileInputs} from './inputs'
-import type {CompileManifest, ManifestComponent} from './types'
+import type {ListingId} from './listing'
+import type {CompileDiagnostic, CompileManifest, ListingBudget, ManifestComponent} from './types'
 
 /** The compile manifest document (spec 0005 §5): canonical JSON, no timestamps, no per-machine value. */
 export function compileManifestDocument(input: {
@@ -11,6 +12,8 @@ export function compileManifestDocument(input: {
   compiler: number
   inputs: CompileInputs
   components: ManifestComponent[]
+  diagnostics: CompileDiagnostic[]
+  budget: Record<ListingId, ListingBudget>
   variant: string
 }): CompileManifest {
   return {
@@ -22,7 +25,8 @@ export function compileManifestDocument(input: {
     inputs: input.inputs.hash,
     inputParts: input.inputs.parts,
     components: input.components,
-    budget: null,
+    diagnostics: input.diagnostics,
+    budget: input.budget,
     profile: null,
     variant: input.variant,
   }

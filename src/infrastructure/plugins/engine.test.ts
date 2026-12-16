@@ -6,9 +6,16 @@ import {basename, dirname, isAbsolute, join, relative} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {afterAll, beforeAll, describe, expect, it} from 'bun:test'
 
-import {COMPILE_SUPPORT, COMPILER_VERSION, emittedVersion, versionSuffix} from '@domain/compile'
+import {COMPILE_SUPPORT, COMPILER_VERSION, emittedVersion, UNPRICED_BUDGET, versionSuffix} from '@domain/compile'
 import {effectiveCompileConfig} from '@domain/config/types'
-import type {PluginConfig, PluginFile, PluginHarnessId, PluginLock, PluginPackage} from '@domain/plugins'
+import type {
+  DeliveredFiles,
+  PluginConfig,
+  PluginFile,
+  PluginHarnessId,
+  PluginLock,
+  PluginPackage,
+} from '@domain/plugins'
 import {emptyPluginLock, hashDelivered, hashPluginFiles, PLUGIN_EMITTERS} from '@domain/plugins'
 import {hashContent} from '@domain/sync/state'
 import {runGit} from '@infrastructure/source/git/load'
@@ -411,6 +418,9 @@ describe('compile units (spec 0005 §1, §5)', () => {
           packages: input.packages.map((pkg) => ({pkg, changed: true})),
           links: {},
           components: [],
+          diagnostics: [],
+          budget: UNPRICED_BUDGET,
+          stored: [],
         }),
       },
     })
@@ -581,6 +591,58 @@ describe('compile units (spec 0005 §1, §5)', () => {
     const cold = await sync(locked, {manifests})
     expect([cold.reused, rules(cold)]).toEqual([[], rules(first)])
     expect(cold.lock).toEqual(first.lock)
+  })
+
+  it('re-emits a cached bare hooks map wrapped when the lock comes from compiler 3, which did not wrap it', async () => {
+    const bare = '{"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hi"}]}]}\n'
+    await write(dir(), {...hello, 'dev.crucibledx.forge/hooks/hooks.json': bare})
+    const cacheRoot = join(dir(), '.crucible', 'plugins')
+    const sync = (previous: PluginLock, compile: object = {}) =>
+      lockPlugins({
+        plugins: [plugin],
+        lock: previous,
+        context: {root: dir(), home: dir()},
+        cacheRoot,
+        defaultHarnesses: ['claude-code'],
+        deliver: {'claude-code': PLUGIN_EMITTERS.claude},
+        compile: {...compileInput, ...compile},
+      })
+    const hooksOf = (delivered: DeliveredFiles) =>
+      JSON.parse(new TextDecoder().decode(delivered.plugin.find((file) => file.path === 'hooks/hooks.json')!.content))
+    const first = await sync(emptyPluginLock())
+    expect(Object.keys(hooksOf(first.plugins[0].outputs['claude-code']))).toEqual(['hooks'])
+
+    // What compiler 3 installed: the cached tree and its locked output hash carry the bare map.
+    const fresh = first.plugins[0].outputs['claude-code']
+    const stale: DeliveredFiles = {
+      ...fresh,
+      plugin: fresh.plugin.map((file) =>
+        file.path === 'hooks/hooks.json' ? {...file, content: new TextEncoder().encode(bare)} : file,
+      ),
+    }
+    const entry = {...first.lock.plugins[0], outputs: {'claude-code': hashDelivered(stale)}}
+    for (const file of pluginCacheFiles(entry, first.plugins[0].pkg.files, {'claude-code': stale})) {
+      await mkdir(join(cacheRoot, file.path, '..'), {recursive: true})
+      await writeFile(join(cacheRoot, file.path), file.content)
+    }
+    const lockedBy = (compiler: number): PluginLock => ({
+      ...first.lock,
+      plugins: [entry],
+      compile: {'claude-code': {...first.compileLock['claude-code'], compiler}},
+    })
+    const manifests = {'claude-code': {inputs: first.compileLock['claude-code'].inputs}}
+
+    // The stale tree verifies against its lock, so only the compiler version keeps it from being reused.
+    const reusable = await sync(lockedBy(COMPILER_VERSION), {manifests})
+    expect([reusable.reused, hooksOf(reusable.plugins[0].outputs['claude-code'])]).toEqual([
+      ['claude-code'],
+      JSON.parse(bare),
+    ])
+    const upgraded = await sync(lockedBy(3), {manifests})
+    expect(upgraded.reused).toEqual([])
+    expect(Object.keys(hooksOf(upgraded.plugins[0].outputs['claude-code']))).toEqual(['hooks'])
+    expect(upgraded.lock.plugins[0]).toEqual(first.lock.plugins[0])
+    expect(upgraded.compileLock['claude-code']).toMatchObject({compiler: COMPILER_VERSION})
   })
 
   it('compile.enabled: false is the v0.8 identity with no compile records', async () => {

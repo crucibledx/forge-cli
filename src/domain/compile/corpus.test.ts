@@ -14,11 +14,12 @@ const HARNESSES: PluginHarnessId[] = ['droid', 'claude-code']
 const decoder = new TextDecoder()
 
 /** The diagnostic (or status) that must accompany a change to each frontmatter key. */
-const EDIT_EVIDENCE: Record<string, DiagnosticCode | 'deferred'> = {
-  name: D.NAME_ADDED,
-  description: D.DESCRIPTION_ADDED,
-  model: D.MODEL_MAPPED,
-  tools: D.TOOLS_MAPPED,
+const EDIT_EVIDENCE: Record<string, DiagnosticCode[] | 'deferred'> = {
+  name: [D.NAME_ADDED],
+  description: [D.DESCRIPTION_ADDED, D.DESCRIPTION_MINIFIED],
+  when_to_use: [D.DESCRIPTION_MINIFIED],
+  model: [D.MODEL_MAPPED],
+  tools: [D.TOOLS_MAPPED],
   'disable-model-invocation': 'deferred',
 }
 
@@ -89,7 +90,7 @@ describe('AC-9 normalize per harness on compile-corpus', () => {
           for (const key of changed) {
             const evidence = EDIT_EVIDENCE[key]
             if (evidence === 'deferred') expect(row.status).toBe('deferred')
-            else expect(row.diagnostics.map((entry) => entry.code)).toContain(evidence)
+            else expect(row.diagnostics.some((entry) => evidence.includes(entry.code))).toBe(true)
             edits++
           }
           expect(withoutKeys(decoder.decode(target.content), changed)).toBe(
@@ -101,7 +102,7 @@ describe('AC-9 normalize per harness on compile-corpus', () => {
     expect(edits).toBeGreaterThan(5)
   })
 
-  it('Claude Code normalize only warns: claude-port is untouched and a missing description is a warning', async () => {
+  it('Claude Code normalize only warns: claude-port changes only by minify and a missing description is a warning', async () => {
     const packages = await compileCorpusPackages()
     const result = compile({packages, harness: 'claude-code', scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
     const normalizeCodes = new Set<string>([D.NAME_ADDED, D.DESCRIPTION_ADDED, D.MODEL_MAPPED, D.TOOLS_MAPPED])
@@ -112,6 +113,15 @@ describe('AC-9 normalize per harness on compile-corpus', () => {
     expect(result.components.find((row) => row.id === 'claude-port/skill/ci-logs')?.diagnostics).toEqual([
       {code: D.DESCRIPTION_MISSING, severity: 'warning', message: 'no description'},
     ])
-    expect(result.packages.find((entry) => entry.pkg.manifest.name === 'claude-port')?.changed).toBe(false)
+    // Its one edit is minify's: release-notes' description is over Claude Code's 1,536-character cap.
+    const port = result.packages.find((entry) => entry.pkg.manifest.name === 'claude-port')!
+    const source = packages.find((entry) => entry.manifest.name === 'claude-port')!
+    const edited = port.pkg.components['claude-code'].filter(
+      (entry, index) => entry !== source.components['claude-code'][index],
+    )
+    expect(edited.map((entry) => entry.name)).toEqual(['release-notes'])
+    expect(
+      result.components.find((row) => row.id === 'claude-port/skill/release-notes')?.diagnostics.map((d) => d.code),
+    ).toEqual([D.DESCRIPTION_MINIFIED])
   })
 })

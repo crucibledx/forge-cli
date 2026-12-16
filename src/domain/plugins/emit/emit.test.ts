@@ -5,8 +5,10 @@ import {describe, expect, it} from 'bun:test'
 import {COVER_ALL_DIR} from '@e2e/fixtures/plugin-packages'
 
 import {buildPluginPackage} from '../package'
+import {portabilityReport} from '../portability'
 import type {PluginFile, PluginManifest, PluginPackage} from '../types'
 import {emitCanonical, emitClaude, mapPluginVariables} from '.'
+import {emitFactory} from './factory'
 
 /** Golden output of each emitter for `cover-all`: file path to text, per delivered location. */
 const COVER_ALL_CLAUDE = join(dirname(COVER_ALL_DIR), 'cover-all.claude.json')
@@ -112,5 +114,46 @@ describe('canonical layout', () => {
     const delivered = emitClaude(pkg)
     expect(texts(delivered.claudeRules)).toEqual({'demo--style.md': 'rule'})
     expect(delivered.plugin.some((f) => f.path.includes('style') || f.path.includes('settings'))).toBe(false)
+  })
+})
+
+describe('claude hooks wrapper', () => {
+  const bare = `{"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "${braced('PLUGIN_ROOT')}/check.sh"}]}]}`
+  const hooksPackage = (hooks: string) =>
+    buildPluginPackage(manifest, [file('plugin.json', '{}'), file('dev.crucibledx.forge/hooks/hooks.json', hooks)])
+  const claudeHooks = (hooks: string) => texts(emitClaude(hooksPackage(hooks)).plugin)['hooks/hooks.json']
+
+  it('wraps a bare event map in {"hooks": …} for Claude Code', () => {
+    expect(JSON.parse(claudeHooks(bare))).toEqual({
+      hooks: {
+        PreToolUse: [
+          {matcher: 'Bash', hooks: [{type: 'command', command: `${braced('CLAUDE_PLUGIN_ROOT')}/check.sh`}]},
+        ],
+      },
+    })
+  })
+
+  it('keeps the Droid copy of a bare event map as it is', () => {
+    expect(texts(emitFactory(hooksPackage(bare)).plugin)['hooks/hooks.json']).toBe(mapPluginVariables(bare))
+  })
+
+  it('keeps the bytes of a hooks file that already has the wrapper', () => {
+    const wrapped = `{"hooks": ${bare}}`
+    expect(claudeHooks(wrapped)).toBe(mapPluginVariables(wrapped))
+  })
+
+  it('reports the wrapping as an adaptation for Claude Code only', () => {
+    expect(portabilityReport(hooksPackage(bare))).toEqual({
+      'claude-code': [
+        {
+          kind: 'hook',
+          name: 'hooks',
+          status: 'adapted',
+          detail: 'hooks.json event map wrapped in {"hooks": …}, the only shape Claude Code loads',
+        },
+      ],
+      droid: [],
+    })
+    expect(portabilityReport(hooksPackage(`{"hooks": ${bare}}`))).toEqual({'claude-code': [], droid: []})
   })
 })

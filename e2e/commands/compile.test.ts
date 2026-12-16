@@ -1,7 +1,7 @@
 /**
  * E2E tests for `forge compile`, the per-harness sync line and the compile health warnings (spec 0005 §10, §4).
  *
- * Covers AC-7 and AC-8.
+ * Covers AC-7 and AC-8, and the budget report lines of AC-12, AC-13 and AC-15.
  */
 
 import {chmod, mkdir, readFile, symlink, writeFile} from 'node:fs/promises'
@@ -102,10 +102,10 @@ describe('forge compile report (AC-7)', () => {
     expect(lines.slice(1, 8).map((line) => line.trim())).toEqual([
       'droid (project scope):',
       'components: 1 listed, 0 deferred, 0 pruned, 0 invalid',
-      'skills listing: forge 18 chars (1 entry), budget off',
+      'skills listing: forge 18 chars (1 entry), budget 9,500',
       "outside forge's plugins: 0 chars (0 entries, read-only scan of the harness's own directories)",
       'total 18 of the measured cap of about 15,000 chars',
-      'droids listing: forge 0 chars (0 entries), budget off',
+      'droids listing: forge 0 chars (0 entries), budget 9,000',
       "outside forge's plugins: 0 chars (0 entries, read-only scan of the harness's own directories)",
     ])
     expect(result.stdout).toContain('claude-code (project scope):')
@@ -253,11 +253,46 @@ describe('forge sync per-harness line (AC-7)', () => {
     const {run} = await setup(['droid', 'claude-code'])
     const result = await run('sync')
     expect(result.exitCode).toBe(0)
-    expect(result.output).toContain('droid: 1 listed, 0 deferred (18 chars), guardian off')
+    expect(result.output).toContain('droid: 1 listed, 0 deferred (18/9,500 chars), guardian off')
     expect(result.output).toContain('claude-code: 1 listed, 0 deferred (25 chars), guardian off')
   })
 })
 
+describe('budget and defer through the CLI (AC-12, AC-13, AC-15)', () => {
+  const tight = 'compile:\n  harnesses:\n    droid: {skills: 10}\n  defer: [missing/**]\n'
+
+  it('forge compile reports the deferral, the priority hint and unmatched config entries', async () => {
+    const {compile} = await setup(['droid'], tight)
+    const result = await compile()
+    expect(result.exitCode).toBe(0)
+    const lines = result.stdout.split('\n').map((line) => line.trim())
+    expect(lines).toContain('components: 0 listed, 1 deferred, 0 pruned, 0 invalid')
+    expect(lines).toContain('skills listing: forge 0 chars (0 entries), budget 10')
+    expect(lines).toContain(
+      'droid: most deferred skills come from hello (1). To list a plugin first, add it to compile.priority, for example:',
+    )
+    expect(lines).toContain('priority: [hello]   # under compile:')
+    expect(lines).toContain('warning config-unmatched: compile.defer entry `missing/**` matches nothing in this unit')
+
+    const explained = await compile('--explain', 'hello/skill/hello')
+    expect(explained.output).toContain('1. over budget: costs 18 characters, 10 of the 10-character skills budget left')
+  })
+
+  it('forge sync installs the deferred skill with disable-model-invocation and prints the hint', async () => {
+    const {proj, run} = await setup(['droid'], tight)
+    const result = await run('sync')
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain('droid: 0 listed, 1 deferred (0/10 chars), guardian off')
+    expect(result.output).toContain('droid: most deferred skills come from hello (1).')
+    const [installed] = await Array.fromAsync(
+      new Bun.Glob('.crucible/plugins/hello/*/droid/skills/hello/SKILL.md').scan({cwd: proj, dot: true}),
+    )
+    expect(installed).toBeDefined()
+    const content = await readFile(join(proj, installed), 'utf8')
+    expect(content).toContain('disable-model-invocation: true')
+    expect(content).toContain('Hello')
+  })
+})
 /** A PATH holding only what the test plants, plus the ps the framework's cleanup probe spawns on POSIX. */
 async function pathFixture(dir: string, forge: boolean): Promise<string> {
   await mkdir(dir, {recursive: true})

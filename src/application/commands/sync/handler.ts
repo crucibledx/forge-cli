@@ -1,4 +1,4 @@
-import {stat} from 'node:fs/promises'
+import {readFile, stat} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {join, relative} from 'node:path'
 
@@ -24,8 +24,9 @@ import type {SyncState, SyncStateEntry} from '@domain/sync/state'
 import {hashContent, isKeyedEntry, keyedStateEntry, withKeyedEntries} from '@domain/sync/state'
 import type {Mutation, ResolvedTarget, SyncFileSummary} from '@domain/sync/types'
 import {MUTATION_TYPES as MT, SYNC_FILE_STATUSES as S} from '@domain/sync/types'
+import {findUnmatched} from '@domain/sync/unmatched'
 import * as renderer from '@infrastructure/cli/renderer'
-import {convertAssistantsAlias, loadSyncState, serializeProjectConfig} from '@infrastructure/config'
+import {configWithLastSync, convertAssistantsAlias, loadSyncState} from '@infrastructure/config'
 import type {KeyedValue} from '@infrastructure/config/keyed-merge'
 import {DRIFT_POLICIES, mergeKeyed} from '@infrastructure/config/keyed-merge'
 import {createConfinement} from '@infrastructure/fs/confinement'
@@ -206,6 +207,8 @@ export function validateConfig(config: ProjectConfig, configExists = false, hasI
     throw new CommandError(M.errors.noHarnesses, M.errors.noHarnessesHint)
 }
 
+const UNMATCHED_LISTED = 10
+
 export async function fetchAndResolve(
   sources: Source[],
   definitions: HarnessDefinition[],
@@ -214,14 +217,19 @@ export async function fetchAndResolve(
   const outcomes = await Promise.allSettled(
     sources.map(async (source) => {
       const files = await load(source)
+      const targets = resolveTargets(files, definitions, source.name, source.layout)
+      const canonical = source.layout !== 'pre-structured'
+      const paths = files.map((file) => file.relativePath)
       return {
-        targets: resolveTargets(files, definitions, source.name, source.layout),
-        paths: source.layout === 'pre-structured' ? [] : files.map((file) => file.relativePath),
+        targets,
+        paths: canonical ? paths : [],
+        unmatched: findUnmatched(paths, new Set(targets.map((target) => target.sourcePath)), definitions, canonical),
       }
     }),
   )
   const resolved: ResolvedTarget[] = []
   const sourcePaths: string[] = []
+  const unmatched: Array<{source: string; paths: string[]}> = []
   const errors: string[] = []
   for (let i = 0; i < sources.length; i++) {
     const outcome = outcomes[i]
@@ -238,12 +246,20 @@ export async function fetchAndResolve(
       renderer.renderDim(`Acquired "${name}": ${outcome.value.targets.length} resolved targets (not yet installed).`)
       resolved.push(...outcome.value.targets)
       sourcePaths.push(...outcome.value.paths)
+      if (outcome.value.unmatched.length) unmatched.push({source: name, paths: outcome.value.unmatched})
     }
   }
   if (errors.length)
     throw new SafetyError(`Source acquisition failed; no protected data changed:\n${errors.join('\n')}`, errors.length)
   for (const {harnessId, sourceGlob} of findUndelivered(sourcePaths, definitions))
     renderer.renderWarning(M.output.notDelivered(getHarness(harnessId).name, sourceGlob))
+  for (const {source, paths} of unmatched) {
+    renderer.renderWarning(M.output.unmatched(source, paths.length))
+    for (const path of paths.slice(0, UNMATCHED_LISTED)) renderer.renderDim(`  ${path}`)
+    if (paths.length > UNMATCHED_LISTED)
+      renderer.renderDim(`  ${M.output.unmatchedMore(paths.length - UNMATCHED_LISTED)}`)
+    renderer.renderDim(`  ${M.output.unmatchedHint}`)
+  }
   return resolved
 }
 
@@ -347,7 +363,11 @@ export async function buildPlan(
       let status: SyncFileSummary['status'] = existing === null ? S.NEW : equal ? S.NO_CHANGE : S.UPDATE
       if (existing !== null && !equal) {
         if (detectLocalConflict(target.targetPath, existing, target.content, state)) status = policy(target.targetPath)
-        if (status === S.UPDATE && config.backup) await backup(target.targetPath, existing)
+        // A backup protects bytes forge did not write. Its own unchanged install needs none, so a later upstream
+        // change never collides with a backup taken on an earlier one.
+        const entry = state.files[target.targetPath]
+        const pristine = entry?.baseline === 'installed' && hashContent(existing) === entry.hash
+        if (status === S.UPDATE && config.backup && !pristine) await backup(target.targetPath, existing)
       }
       summaries.push({
         targetPath: target.targetPath,
@@ -434,7 +454,12 @@ export async function buildPlan(
   return {summaries, mutations, warnings, overridden, keyed}
 }
 
-function operationsFor(mutations: Mutation[], next: SyncState, context: IOContext): FileOperation[] {
+function operationsFor(
+  mutations: Mutation[],
+  next: SyncState,
+  context: IOContext,
+  configBytes: Uint8Array | null,
+): FileOperation[] {
   const operations: FileOperation[] = mutations.map((mutation) => {
     if (mutation.type === MT.FILE_WRITE)
       return {
@@ -453,7 +478,7 @@ function operationsFor(mutations: Mutation[], next: SyncState, context: IOContex
   if (context.projectConfig)
     operations.push({
       path: CONFIG_PATH,
-      content: serializeProjectConfig({...context.projectConfig, lastSync: next.lastSync}),
+      content: configWithLastSync(configBytes, context.projectConfig, next.lastSync),
       private: true,
     })
   return operations
@@ -468,14 +493,20 @@ export async function commitPrepared(prepared: Awaited<ReturnType<typeof prepare
   }
 }
 
-export function prepareSync(
+export async function prepareSync(
   root: string,
   mutations: Mutation[],
   next: SyncState,
   context: IOContext,
   fs = transactionIO,
 ) {
-  return prepareTransaction(root, operationsFor(mutations, next, context), fs)
+  const configBytes = context.projectConfig ? await readFile(join(root, CONFIG_PATH)).catch(missingAsNull) : null
+  return prepareTransaction(root, operationsFor(mutations, next, context, configBytes), fs)
+}
+
+function missingAsNull(error: NodeJS.ErrnoException): null {
+  if (error.code === 'ENOENT') return null
+  throw error
 }
 
 export function displayPlan(

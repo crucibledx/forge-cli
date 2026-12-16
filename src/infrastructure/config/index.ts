@@ -3,6 +3,7 @@ import type {ConfigService} from './types'
 import {writeProjectConfig} from './writer'
 
 export * from './alias'
+export * from './last-sync'
 export * from './loader'
 export * from './state'
 export * from './types'

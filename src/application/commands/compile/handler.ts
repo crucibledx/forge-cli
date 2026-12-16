@@ -3,7 +3,7 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 
 import type {compile as compileUnit, ListingEntry, ManifestComponent} from '@domain/compile'
-import {foreignListingDirs, listingEntry, serializeCompileManifest} from '@domain/compile'
+import {foreignListingDirs, listingEntry, serializeCompileManifest, STORE_REASON} from '@domain/compile'
 import {effectiveCompileConfig} from '@domain/config/types'
 import {getHarness} from '@domain/harnesses'
 import type {PluginHarnessId, PluginScope} from '@domain/plugins'
@@ -19,6 +19,7 @@ import {PLUGIN_LOCK_PATHS, readListingSources} from '@infrastructure/plugins'
 import type {HarnessSummary} from '../sync/compile-summary'
 import {harnessSummaries} from '../sync/compile-summary'
 import {validateConfig} from '../sync/handler'
+import {priorityHintLines} from '../sync/messages'
 import type {PluginPlan, PluginReport} from '../sync/plugins'
 import {planPlugins, pluginInstallExists, validatePluginScopes} from '../sync/plugins'
 import {CommandError} from '../types'
@@ -125,17 +126,21 @@ async function compile(options: CompileOptions, dependencies: CompileDependencie
     for (const note of report.compile)
       if (note.unsupported && (only === undefined || note.harness === only))
         renderer.render(M.notSupported(note.harness))
-    summaries.forEach((summary) => renderSummary(summary, scope))
+    summaries.forEach((summary) => renderSummary(summary, scope, report.priorityHints[summary.harness]))
   }
   if (options.check) await check({plan, report, summaries, root, scope, strictCap: Boolean(options.strictCap), say})
 }
 
-function renderSummary({harness, counts, listings, manifest}: HarnessSummary, scope: PluginScope): void {
+function renderSummary(
+  {harness, counts, listings, manifest}: HarnessSummary,
+  scope: PluginScope,
+  hint: PluginReport['priorityHints'][PluginHarnessId],
+): void {
   renderer.render(M.harnessHeader(harness, scope))
   renderer.render(`  ${M.counts(counts)}`)
   for (const listing of listings) {
     renderer.render(
-      `  ${M.listing(listing.label, listing.forge.chars, listing.forge.entries, manifest.budget?.limit ?? null)}`,
+      `  ${M.listing(listing.label, listing.forge.chars, listing.forge.entries, manifest.budget[listing.listing].limit)}`,
     )
     const outside = listing.foreign?.chars ?? 0
     if (listing.foreign) renderer.renderDim(`    ${M.foreign(listing.foreign.chars, listing.foreign.entries)}`)
@@ -145,12 +150,15 @@ function renderSummary({harness, counts, listings, manifest}: HarnessSummary, sc
       renderer.renderWarning(M.overCap(listing.label, listing.forge.chars + outside, listing.measuredCap))
     else renderer.renderDim(`    ${M.measuredCap(listing.forge.chars + outside, listing.measuredCap)}`)
   }
+  if (hint) priorityHintLines(harness, hint).forEach((line) => renderer.renderDim(`  ${line}`))
   const diagnosed = manifest.components.filter((component) => component.diagnostics.length)
-  if (!diagnosed.length) {
+  if (!diagnosed.length && !manifest.diagnostics.length) {
     renderer.render(`  ${M.diagnosticsNone}`)
     return
   }
   renderer.render(`  ${M.diagnosticsHeader}`)
+  for (const diagnostic of manifest.diagnostics)
+    renderer.render(`    ${M.unitDiagnostic(diagnostic.severity, diagnostic.code, diagnostic.message)}`)
   for (const component of diagnosed)
     for (const diagnostic of component.diagnostics)
       renderer.render(`    ${M.diagnostic(diagnostic.severity, diagnostic.code, component.id, diagnostic.message)}`)
@@ -244,6 +252,9 @@ function explain(id: string, summaries: readonly HarnessSummary[], scope: Plugin
       for (const diagnostic of component.diagnostics)
         renderer.render(`    ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`)
     }
-    renderer.render(`  ${M.explain.remedy(M.explain.remedies[component.status])}`)
+    const stored = component.reasons.includes(STORE_REASON)
+    renderer.render(
+      `  ${M.explain.remedy(stored ? M.explain.storedRemedy(harness) : M.explain.remedies[component.status])}`,
+    )
   }
 }

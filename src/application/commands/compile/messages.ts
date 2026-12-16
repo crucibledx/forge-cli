@@ -63,6 +63,7 @@ export const COMPILE_MESSAGES = {
   diagnosticsNone: 'diagnostics: none',
   diagnosticsHeader: 'diagnostics:',
   diagnostic: (severity: string, code: string, id: string, message: string) => `${severity} ${code} ${id}: ${message}`,
+  unitDiagnostic: (severity: string, code: string, message: string) => `${severity} ${code}: ${message}`,
   checkPassed: 'Check passed: the plan matches the lock and has no error diagnostic.',
   checkFailed: 'Check failed:',
   drift: (lockPath: string) => `the plan differs from the lock (${lockPath}); run \`forge sync\` and commit the lock`,
@@ -81,6 +82,8 @@ export const COMPILE_MESSAGES = {
     reasonsNone: 'reasons: none; no compile pass changed this component',
     reasonsHeader: 'reasons:',
     remedy: (text: string) => `remedy: ${text}`,
+    storedRemedy: (harness: string) =>
+      `not user-invocable on ${harness}: the store strategy left it out of its plugin; add the id to \`compile.keep\` to restore it`,
     remedies: {
       [COMPILE_STATUSES.LISTED]: 'nothing to do; the harness lists it',
       [COMPILE_STATUSES.DEFERRED]:

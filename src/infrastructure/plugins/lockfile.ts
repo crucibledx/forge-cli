@@ -6,6 +6,7 @@ import {z} from 'zod'
 import type {PluginLock, PluginScope} from '@domain/plugins'
 import {buildPluginLock, emptyPluginLock, PLUGIN_LOCK_VERSION, PLUGIN_SCOPES} from '@domain/plugins'
 
+import {isOptionLike} from '../source/git/schema.types'
 import {PluginLockError} from './errors'
 import {PLUGIN_NAME, PLUGIN_NAME_MAX, SEMVER} from './manifest'
 
@@ -16,13 +17,18 @@ export const PLUGIN_LOCK_PATHS: Record<PluginScope, string> = {
 }
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
+// A lock is read before the config is compared with it, so its git values must be as safe to pass to git.
+const gitValue = z
+  .string()
+  .min(1)
+  .refine((value) => !isOptionLike(value), 'must not start with a dash')
 const entrySchema = z
   .object({
     name: z.string().max(PLUGIN_NAME_MAX).regex(PLUGIN_NAME),
     version: z.string().regex(SEMVER),
     source: z.discriminatedUnion('type', [
       z.object({type: z.literal('local'), path: z.string()}).strict(),
-      z.object({type: z.literal('git'), url: z.string(), path: z.string().optional(), ref: z.string()}).strict(),
+      z.object({type: z.literal('git'), url: gitValue, path: z.string().optional(), ref: gitValue}).strict(),
       z.object({type: z.literal('generated')}).strict(),
     ]),
     resolved: z

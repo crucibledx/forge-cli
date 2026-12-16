@@ -22,7 +22,7 @@ Paths follow the vendor's own documentation. Forge doesn't invent folder convent
   Prefix `~/` for folders under the home directory.
 - **`detection.files`**: files whose presence signals the harness is in use (`~/` prefix for home).
 - **`targetMappings`**: the loose-resource sync, an array of `{sourceGlob, destination, transforms?}`.
-  - `sourceGlob`: `skills/**`, `rules/**` or `workflows/**` in a canonical source.
+  - `sourceGlob`: `skills/**`, `rules/**`, `workflows/**` or `agents/**` in a canonical source.
   - `destination`: `{project, global?}` folders, relative to the project root and to the home directory. Without
     `global`, `--global` uses the `project` path under the home directory.
   - `transforms`: optional `{transformer, params}` steps (see `docs/how-to-add-transformer.md`).
@@ -39,7 +39,7 @@ Paths follow the vendor's own documentation. Forge doesn't invent folder convent
 | `skill` | Skill folders (`SKILL.md` plus files) |
 | `rule` | Always-on instructions |
 | `command` | Slash commands (source `workflows/`) |
-| `agent` | Subagents |
+| `agent` | Subagents (source `agents/`) |
 | `hook` | Lifecycle hooks |
 | `mcp` | MCP servers |
 | `lsp` | LSP servers |
@@ -75,9 +75,9 @@ Add a format there before a definition uses it.
 `src/domain/harnesses/registry.test.ts` runs for every registered harness and checks that:
 
 - every `targetMappings` entry has a `components` entry of the matching kind (`skills/**` → `skill`,
-  `rules/**` → `rule`, `workflows/**` → `command`) with the same `project` path, the same effective global path
-  (`~/` + `destination.global ?? destination.project`) and the same transforms;
-- every `skill`, `rule` or `command` component has a mapping;
+  `rules/**` → `rule`, `workflows/**` → `command`, `agents/**` → `agent`) with the same `project` path, the same
+  effective global path (`~/` + `destination.global ?? destination.project`) and the same transforms;
+- every `skill`, `rule`, `command` or `agent` component has a mapping;
 - every component uses a registered format, and every `global` path starts with `~/`;
 - `plugin` is unset on every built-in.
 

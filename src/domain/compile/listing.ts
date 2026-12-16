@@ -97,7 +97,8 @@ export interface ListingSource {
 const chars = (value: string) => [...value].length
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
-const listingFor = (harness: PluginHarnessId, kind: ComponentKind): ListingId | undefined =>
+/** The listing a harness shows a component kind in, if any. */
+export const listingFor = (harness: PluginHarnessId, kind: ComponentKind): ListingId | undefined =>
   (Object.keys(LISTING_DATA[harness]) as ListingId[]).find((id) => LISTING_DATA[harness][id].kinds[kind])
 
 const firstLine = (body: string) =>
@@ -111,18 +112,31 @@ const firstLine = (body: string) =>
  * list it: the kind has no listing, or the kind honors the hide flag and the frontmatter sets it.
  */
 export function listingEntry(harness: PluginHarnessId, source: ListingSource, plugin?: string): ListingEntry | null {
+  const entry = entryCost(harness, source, plugin)
+  return entry && !entry.hidden ? {listing: entry.listing, name: entry.name, cost: entry.cost} : null
+}
+
+/**
+ * What one component would cost in its listing, whether or not its frontmatter hides it (`hidden`), or null when the
+ * harness has no listing for its kind. `description` is the part of the cost a shorter description saves.
+ */
+export function entryCost(
+  harness: PluginHarnessId,
+  source: ListingSource,
+  plugin?: string,
+): (ListingEntry & {hidden: boolean; description: number}) | null {
   const listing = listingFor(harness, source.kind)
   if (!listing) return null
   const rendering = LISTING_DATA[harness][listing]
   const kind = rendering.kinds[source.kind]!
   const {data, body} = splitFrontmatter(source.content)
-  if (kind.hide && data['disable-model-invocation'] === true) return null
+  const hidden = kind.hide && data['disable-model-invocation'] === true
   const name = (kind.name && text(data.name)) || source.name
   const shown = rendering.qualified && plugin ? `${plugin}:${name}` : name
-  const description = text(data.description) || (kind.bodyDescription ? firstLine(body) : '')
-  const cost =
-    chars(shown) + rendering.overhead + chars(description) + (rendering.whenToUse ? chars(text(data.when_to_use)) : 0)
-  return {listing, name, cost}
+  const description =
+    chars(text(data.description) || (kind.bodyDescription ? firstLine(body) : '')) +
+    (rendering.whenToUse ? chars(text(data.when_to_use)) : 0)
+  return {listing, name, cost: chars(shown) + rendering.overhead + description, hidden, description}
 }
 
 const PLUGIN_TREE: ReadonlyArray<{kind: ComponentKind; pattern: RegExp}> = [

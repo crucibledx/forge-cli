@@ -9,7 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Droid** — built-in `droid` harness: detected from `.factory/` (project) and `~/.factory/` (global); skills sync to `.factory/skills/` and workflows to `.factory/commands/`. Droid has no rules directory, so `forge sync` reports source rules as not delivered to Droid.
+- **Droid** — built-in `droid` harness: detected from `.factory/` (project) and `~/.factory/` (global); skills sync to `.factory/skills/`, workflows to `.factory/commands/` and agents to `.factory/droids/`. Droid has no rules directory, so `forge sync` reports source rules as not delivered to Droid.
+- **Agents** — a canonical `agents/` source folder syncs subagents to `.claude/agents/` (Claude Code) and custom droids to `.factory/droids/` (Droid), or to the same folders under `~` with `--global`. A pre-structured `.factory/droids/` folder is delivered as-is.
 - **Harness components** — each harness definition lists the component kinds it can load (skills, rules, commands, subagents, hooks, MCP servers, output styles) and where, with a closed format registry. See `docs/how-to-add-harness.md`.
 
 ### Changed
@@ -17,6 +18,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Assistants are now harnesses** — "AI assistants" are called coding harnesses in the CLI, config, reports and docs. The config key is `harnesses:`; `assistants:` is still read through v0.x and removed at v1.0. A config with both keys fails to load and asks you to keep one. The first forge write converts a canonical top-level `assistants:` key line in place, as a rename-only edit that keeps your comments; quoted or otherwise non-standard spellings are left as they are and reported. Sync reports record `harnesses`; `forge health` still reads older reports with `assistants`.
 - **Downgrade note** — a converted config (only `harnesses:`) is rejected by forge 0.7 and earlier, whose schema requires `assistants:`. Rename the key back by hand before downgrading.
 - **Extensions** — forge's own unbuilt extension point is now named "extension" (`io/extension`, `ExtensionRequest`/`ExtensionResponse`), so "plugin" means a harness plugin from here on. The reserved `plugins: []` example key in `docs/forge.config.yaml` is now `extensions: []`.
+
+### Fixed
+
+- **Silently dropped source files** — `forge sync` names the source files in a folder that no enabled harness has a location for (for example `droids/` or `.factory/agents/`) instead of skipping them without a word. Files at the source root and folders of harnesses you have not enabled are left out.
+- **Claude Code plugin hooks** — a plugin whose `hooks.json` is a bare event map (`{"PreToolUse": [...]}`) now gets the `{"hooks": ...}` wrapper in its Claude Code copy, which Claude Code needs to load it; the portability report lists the change. The Droid copy keeps the original shape, and a file that already has the wrapper is unchanged. The compiler version moves to 4, so the next `forge sync` rewrites a plugin installed with the bare map.
+- **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
 
 ---
 

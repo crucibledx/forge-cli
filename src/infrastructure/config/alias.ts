@@ -27,7 +27,7 @@ const NEW_KEY = 'harnesses'
  * Maps an offset in the lossily decoded text back to a byte offset, decoding with the same algorithm so invalid
  * bytes elsewhere in the file do not shift the result. Undefined when the offset falls inside a multibyte character.
  */
-function byteOffsetOf(bytes: Uint8Array, charOffset: number): number | undefined {
+export function byteOffsetOf(bytes: Uint8Array, charOffset: number): number | undefined {
   const decoder = new TextDecoder('utf-8')
   let chars = 0
   let index = 0

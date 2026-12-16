@@ -68,7 +68,6 @@ export interface CompileConfigInput {
 export interface CompileHarnessOverride {
   skills?: number | 'off'
   agents?: number | 'off'
-  commands?: number | 'off'
   skill_description?: number
   agent_description?: number
 }

@@ -1,5 +1,6 @@
 import type {PluginComponent, PluginHarnessId, PluginPackage, PluginScope} from '../plugins/types'
 import type {CompileInputPart} from './inputs'
+import type {ListingId} from './listing'
 
 export const COMPILE_STATUSES = {LISTED: 'listed', DEFERRED: 'deferred', PRUNED: 'pruned', INVALID: 'invalid'} as const
 export type CompileStatus = (typeof COMPILE_STATUSES)[keyof typeof COMPILE_STATUSES]
@@ -19,6 +20,15 @@ export const DIAGNOSTIC_CODES = {
   TOOLS_UNMAPPED: 'tools-unmapped',
   DUPLICATE: 'duplicate',
   NEAR_DUPLICATE: 'near-duplicate',
+  DESCRIPTION_MINIFIED: 'description-minified',
+  DESCRIPTION_SHRUNK: 'description-shrunk',
+  BUDGET_OVERFLOW: 'budget-overflow',
+  KEEP_OVER_BUDGET: 'keep-over-budget',
+  KEEP_OVER_DEFER: 'keep-over-defer',
+  DEFER_IGNORED: 'defer-ignored',
+  CONFIG_UNMATCHED: 'config-unmatched',
+  TRIGGERS_INVALID: 'triggers-invalid',
+  REDUCED_FEATURES: 'reduced-features',
 } as const
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[keyof typeof DIAGNOSTIC_CODES]
 
@@ -34,7 +44,7 @@ export interface ManifestComponent {
   id: string
   status: CompileStatus
   reasons: string[]
-  /** Listing entry cost in characters; null until the budget pass (issue 4) prices the listing. */
+  /** What its listing entry costs in characters, hidden or not; null for a kind the harness does not list. */
   cost: number | null
   diagnostics: CompileDiagnostic[]
 }
@@ -52,8 +62,10 @@ export interface CompileManifest {
    * plugin entries moved on while this harness was disabled. */
   inputParts: Record<CompileInputPart, string>
   components: ManifestComponent[]
-  /** Budget outcome; null until issue 4. */
-  budget: {used: number; limit: number | null; measuredCap: number | null} | null
+  /** Diagnostics about the unit rather than one component, such as a `compile.keep` entry that matches nothing. */
+  diagnostics: CompileDiagnostic[]
+  /** Per listing: the characters forge's listed entries use, the budget (null: off) and the measured cap. */
+  budget: Record<ListingId, ListingBudget>
   /** Profile evidence; null until issue 7. */
   profile: unknown | null
   /** The lock's `variants[<harness>]` this compile produced. */
@@ -79,9 +91,22 @@ export interface CompiledPackage {
   changed: boolean
 }
 
+export interface ListingBudget {
+  used: number
+  limit: number | null
+  measuredCap: number | null
+}
+
 export interface CompileResult {
   packages: CompiledPackage[]
   /** Dependency edges from the link pass: component id → the ids it depends on, sorted. */
   links: Record<string, string[]>
   components: ManifestComponent[]
+  diagnostics: CompileDiagnostic[]
+  budget: Record<ListingId, ListingBudget>
+  /**
+   * Skills deferred under the `store` strategy: left out of their plugin, so the guardian store is their only
+   * destination (spec 0005 §5).
+   */
+  stored: Array<{id: string; plugin: string; component: PluginComponent}>
 }

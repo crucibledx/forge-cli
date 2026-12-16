@@ -4,21 +4,21 @@
       "id": "claude-port/agent/fetcher",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 56,
       "diagnostics": []
     },
     {
       "id": "claude-port/agent/haiku",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 35,
       "diagnostics": []
     },
     {
       "id": "claude-port/agent/helper",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 22,
       "diagnostics": [
         {
           "code": "description-missing",
@@ -31,28 +31,28 @@
       "id": "claude-port/agent/notebook",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 48,
       "diagnostics": []
     },
     {
       "id": "claude-port/agent/planner",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 60,
       "diagnostics": []
     },
     {
       "id": "claude-port/agent/scout",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 60,
       "diagnostics": []
     },
     {
       "id": "claude-port/skill/ci-logs",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 59,
       "diagnostics": [
         {
           "code": "description-missing",
@@ -65,7 +65,7 @@
       "id": "claude-port/skill/placeholder",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 27,
       "diagnostics": [
         {
           "code": "description-missing",
@@ -78,14 +78,20 @@
       "id": "claude-port/skill/release-notes",
       "status": "listed",
       "reasons": [],
-      "cost": null,
-      "diagnostics": []
+      "cost": 163,
+      "diagnostics": [
+        {
+          "code": "description-minified",
+          "severity": "warning",
+          "message": "description shortened from 1889 to 134 characters (cap 1536)"
+        }
+      ]
     },
     {
       "id": "claude-port/skill/sql-format",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 63,
       "diagnostics": [
         {
           "code": "description-missing",
@@ -98,14 +104,14 @@
       "id": "cover-all/agent/reviewer",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 52,
       "diagnostics": []
     },
     {
       "id": "cover-all/command/review",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 45,
       "diagnostics": []
     },
     {
@@ -161,14 +167,14 @@
       "id": "cover-all/skill/review",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 63,
       "diagnostics": []
     },
     {
       "id": "mirror/agent/reviewer",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 49,
       "diagnostics": [
         {
           "code": "duplicate",
@@ -181,7 +187,7 @@
       "id": "mirror/command/review",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 42,
       "diagnostics": [
         {
           "code": "duplicate",
@@ -207,7 +213,7 @@
       "id": "mirror/skill/review",
       "status": "deferred",
       "reasons": ["duplicate of `cover-all/skill/review`"],
-      "cost": null,
+      "cost": 60,
       "diagnostics": [
         {
           "code": "duplicate",
@@ -220,7 +226,7 @@
       "id": "mirror/skill/review-strict",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 67,
       "diagnostics": [
         {
           "code": "near-duplicate",
@@ -233,7 +239,7 @@
       "id": "mirror/skill/review-tools",
       "status": "listed",
       "reasons": [],
-      "cost": null,
+      "cost": 66,
       "diagnostics": [
         {
           "code": "near-duplicate",
@@ -250,8 +256,10 @@
       "removed": []
     },
     "claude-port": {
-      "changed": false,
-      "edited": {},
+      "changed": true,
+      "edited": {
+        "skills/release-notes/SKILL.md": "---\nname: release-notes\ndescription: Write release notes from merged pull requests, grouping changes by area and calling out breaking changes, migrations and deprecations.\n---\n\nCollect the merged pull requests since the last tag and group them by area.\n"
+      },
       "removed": []
     },
     "mirror": {
