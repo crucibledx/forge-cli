@@ -103,8 +103,10 @@ export interface DuplicateNote {
   /** The other marketplace's `enabledPlugins` key, which the user disables to keep only forge's copy. */
   enabledKey: string
   forgeKey: string
-  /** The settings file, `~/`-prefixed in user scope. */
+  /** The settings file whose value for `enabledKey` wins, `~/`-prefixed under home. */
   file: string
+  /** The other harnesses forge delivers the plugin to, for a `harnesses:` entry that leaves this one out. */
+  otherHarnesses: string[]
 }
 
 export interface PluginPlan {
@@ -362,7 +364,7 @@ export async function planPlugins(input: {
 
   const keyed: PluginPlan['keyed'] = []
   const duplicates: DuplicateNote[] = []
-  const read = await createFileReader(root)
+  const readSettings = await settingsReader(root, input.home)
   for (const harness of capable) {
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
     if (!names.length) continue
@@ -370,9 +372,20 @@ export async function planPlugins(input: {
     if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
     const registration = register({scope, marketplace, cacheRoot, plugins: names})
     keyed.push({path: registration.path, sourceName: PLUGIN_SOURCE_NAME, values: registration.values})
-    const file = scope === PLUGIN_SCOPES.USER ? `~/${registration.path}` : registration.path
-    for (const {plugin, enabledKey} of findDuplicatePlugins(await read(registration.path), names, marketplace))
-      duplicates.push({harness: harness.name, plugin, enabledKey, forgeKey: `${plugin}@${marketplace}`, file})
+    const layers = []
+    for (const file of registration.enabledIn) layers.push({file, content: await readSettings(file)})
+    for (const {plugin, enabledKey, file} of findDuplicatePlugins(layers, names, marketplace)) {
+      const entry = entries.find((candidate) => candidate.name === plugin)!
+      const otherHarnesses = Object.keys(entry.outputs).filter((id) => id !== harness.id)
+      duplicates.push({
+        harness: harness.name,
+        plugin,
+        enabledKey,
+        forgeKey: `${plugin}@${marketplace}`,
+        file,
+        otherHarnesses,
+      })
+    }
   }
 
   return {
@@ -396,6 +409,21 @@ export async function planPlugins(input: {
       priorityHints,
       duplicates,
     },
+  }
+}
+
+/**
+ * Reads a harness settings file named the way `PluginRegistration.enabledIn` names it: a `~/` path through a reader
+ * confined to home, any other through one confined to the sync root, so a linked file or parent is an unsafe path.
+ */
+async function settingsReader(root: string, home: string) {
+  const readRoot = await createFileReader(root)
+  let readHome: Awaited<ReturnType<typeof createFileReader>> | undefined
+  return async (file: string) => {
+    if (!file.startsWith('~/')) return readRoot(file)
+    if (!existsSync(home)) return null
+    readHome ??= await createFileReader(home)
+    return readHome(file.slice(2))
   }
 }
 

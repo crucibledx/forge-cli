@@ -26,6 +26,7 @@ describe('AC-10 claude-settings registrar', () => {
     expect(registerClaudeSettings({scope: 'project', marketplace, cacheRoot, plugins: ['cover-all', 'hello']})).toEqual(
       {
         path: '.claude/settings.local.json',
+        enabledIn: ['~/.claude/settings.json', '.claude/settings.json', '.claude/settings.local.json'],
         values: [
           {
             key: {kind: 'member', path: ['extraKnownMarketplaces', marketplace]},
@@ -46,6 +47,7 @@ describe('AC-10 claude-settings registrar', () => {
       plugins: ['hello'],
     })
     expect(registration.path).toBe('.claude/settings.json')
+    expect(registration.enabledIn).toEqual(['~/.claude/settings.json'])
     expect(registration.values.map((v) => v.key.path.join('/'))).toEqual([
       'extraKnownMarketplaces/crucible-forge-user',
       'enabledPlugins/hello@crucible-forge-user',

@@ -1,11 +1,12 @@
 /**
  * E2E tests for plugin delivery in `forge sync` (spec 0003 §4–§5), Claude Code side.
  *
- * Covers AC-10 and the Claude Code halves of AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-13, AC-14, AC-16, AC-17 and AC-24.
+ * Covers AC-10 and the Claude Code halves of AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-13, AC-14, AC-16, AC-17 and AC-24,
+ * and the Claude Code duplicate-plugin warning (#131).
  */
 
 import {existsSync} from 'node:fs'
-import {chmod, mkdir, readdir, readFile, realpath, stat, writeFile} from 'node:fs/promises'
+import {chmod, lstat, mkdir, readdir, readFile, realpath, stat, symlink, writeFile} from 'node:fs/promises'
 import {delimiter, dirname, join, relative} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -291,6 +292,119 @@ describe('forge sync — Claude Code plugin delivery', () => {
     expect(await readFile(join(projA, '.claude/settings.local.json'), 'utf8')).not.toContain('crucible-forge')
     expect(await readFile(join(projB, '.claude/settings.local.json'), 'utf8')).toBe(settingsB)
     expect(await readFile(join(home, '.claude/settings.json'), 'utf8')).toBe(settingsHome)
+  })
+})
+
+describe('Claude Code plugin already enabled from another marketplace (#131)', () => {
+  const enabled = (plugins: Record<string, boolean>) => `${JSON.stringify({enabledPlugins: plugins})}\n`
+  const warning = (file: string, marketplace: string, others: string) =>
+    `Claude Code already enables plugin "hello" from another marketplace ("hello@factory-loop" in ${file}); ` +
+    `with forge's "hello@${marketplace}" as well, Claude Code loads two copies. To keep only forge's copy, set ` +
+    `enabledPlugins["hello@factory-loop"] to false in ${file}${others}`
+  const flat = (output: string) => output.replace(/\s+/g, ' ')
+  const HELLO = {
+    'plugin.json': pluginManifest('hello', '1.0.0'),
+    skills: {hello: {'SKILL.md': '---\nname: hello\ndescription: Say hello.\n---\n\nHello\n'}},
+  }
+
+  it('warns from user, project and local settings in the precedence Claude Code merges them, changing no harness', async () => {
+    const dir = getDir()
+    const home = join(dir, 'home')
+    const proj = join(dir, 'proj')
+    const plugin = join(dir, 'plugin')
+    await writeSourceTree(plugin, HELLO)
+    await writeConfig(
+      proj,
+      claudeConfig(pluginsBlock(localPlugin('hello', plugin)), undefined, ['claude-code', 'droid']),
+    )
+    await mkdir(join(home, '.claude'), {recursive: true})
+    await writeFile(join(home, '.claude/settings.json'), enabled({'hello@factory-loop': true}))
+    const env = {HOME: home}
+    const suggestion = '; to keep only the other copy, set harnesses: [droid] on plugin "hello" in the forge config.'
+
+    const preview = await runCommand(proj, 'sync', ['--dry-run'], env)
+    expect(preview.exitCode).toBe(0)
+    const marketplace = /marketplace (crucible-forge-[a-f0-9]{12})/.exec(preview.output)![1]
+    expect(flat(preview.output)).toContain(warning('~/.claude/settings.json', marketplace, suggestion))
+    expect(existsSync(join(proj, '.claude'))).toBe(false)
+
+    const {exitCode, output} = await runCommand(proj, 'sync', [], env)
+    expect(exitCode).toBe(0)
+    expect(flat(output)).toContain(warning('~/.claude/settings.json', marketplace, suggestion))
+    expect(output).not.toContain('Droid already enables')
+    // Warn only: both harnesses still get forge's copy, and the user's key is left as it was.
+    expect((await readJson(join(proj, '.claude/settings.local.json'))).enabledPlugins).toEqual({
+      [`hello@${marketplace}`]: true,
+    })
+    expect((await readJson(join(proj, '.factory/settings.local.json'))).enabledPlugins).toEqual({
+      [`hello@${marketplace}`]: true,
+    })
+    expect(await readFile(join(home, '.claude/settings.json'), 'utf8')).toBe(enabled({'hello@factory-loop': true}))
+
+    // Project settings override user settings: disabled there, Claude Code loads one copy.
+    await writeFile(join(proj, '.claude/settings.json'), enabled({'hello@factory-loop': false}))
+    const overridden = await runCommand(proj, 'sync', ['--dry-run'], env)
+    expect(overridden.exitCode).toBe(0)
+    expect(overridden.output).not.toContain('already enables plugin')
+
+    // Local settings override both, so the warning names the local file.
+    const local = await readJson(join(proj, '.claude/settings.local.json'))
+    local.enabledPlugins['hello@factory-loop'] = true
+    await writeFile(join(proj, '.claude/settings.local.json'), JSON.stringify(local, null, 2))
+    const again = await runCommand(proj, 'sync', ['--dry-run'], env)
+    expect(again.exitCode).toBe(0)
+    expect(flat(again.output)).toContain(warning('.claude/settings.local.json', marketplace, suggestion))
+    expect(flat(again.output)).not.toContain('in ~/.claude/settings.json')
+  })
+
+  it('warns in a user sync from the user settings file, with no harnesses suggestion when Claude Code is the only harness', async () => {
+    const home = getDir()
+    const plugin = join(home, 'plugin')
+    await writeSourceTree(plugin, HELLO)
+    await writeConfig(home, claudeConfig(pluginsBlock(localPlugin('hello', plugin))))
+    await mkdir(join(home, '.claude'), {recursive: true})
+    await writeFile(join(home, '.claude/settings.json'), enabled({'hello@factory-loop': true}))
+
+    for (const args of [['sync', '--dry-run'], ['sync']]) {
+      const {exitCode, output} = await runCommand(home, '--global', args, {HOME: home})
+      expect(exitCode).toBe(0)
+      expect(flat(output)).toContain(warning('~/.claude/settings.json', 'crucible-forge-user', '.'))
+      expect(output).not.toContain('harnesses: [')
+    }
+    expect((await readJson(join(home, '.claude/settings.json'))).enabledPlugins).toEqual({
+      'hello@factory-loop': true,
+      'hello@crucible-forge-user': true,
+    })
+  })
+
+  it.skipIf(process.platform === 'win32').each([
+    ['user settings file', '~/.claude/settings.json'],
+    ['project settings file', '.claude/settings.json'],
+    ['user .claude folder', '~/.claude'],
+  ])('refuses a linked %s as an unsafe path without opening the link target', async (_, linked) => {
+    const dir = getDir()
+    const home = join(dir, 'home')
+    const proj = join(dir, 'proj')
+    const plugin = join(dir, 'plugin')
+    const outside = join(dir, 'outside')
+    await writeSourceTree(plugin, HELLO)
+    await writeConfig(proj, claudeConfig(pluginsBlock(localPlugin('hello', plugin))))
+    await mkdir(home, {recursive: true})
+    await mkdir(outside, {recursive: true})
+    // Opening a FIFO with no writer blocks, so a read that follows the link hangs sync instead of refusing it.
+    expect(Bun.spawnSync(['mkfifo', join(outside, 'settings.json')]).exitCode).toBe(0)
+    const link = linked.startsWith('~/') ? join(home, linked.slice(2)) : join(proj, linked)
+    await mkdir(dirname(link), {recursive: true})
+    if (linked.endsWith('.json')) await symlink(join(outside, 'settings.json'), link)
+    else await symlink(outside, link, 'dir')
+
+    for (const args of [['--dry-run'], []]) {
+      const {exitCode, output} = await runCommand(proj, 'sync', args, {HOME: home})
+      expect(exitCode).toBe(1)
+      expect(output).toContain('Unsafe path')
+    }
+    expect((await lstat(join(outside, 'settings.json'))).isFIFO()).toBe(true)
+    expect(existsSync(join(proj, '.crucible/forge.lock'))).toBe(false)
   })
 })
 
