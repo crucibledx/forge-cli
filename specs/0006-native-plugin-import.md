@@ -186,12 +186,26 @@ credential-header warning, and the root-escape rule for a `command` path after s
 `args` and infer the type). Errors read `<p>/mcpServers/<name>/<field>: <message>`. Both emitters write the file as
 `.mcp.json` byte for byte, except the variable mapping below. The tests join the `security` suite.
 
-**Tool events.** Only `PreToolUse` and `PostToolUse` match a tool name (`tool_name`). `SessionStart`, `SessionEnd`,
-`Notification` and `PreCompact` match lifecycle values (`startup|resume`, `manual`, `idle_prompt`, …) that both
-harnesses spell the same where both define them, and `UserPromptSubmit`, `Stop` and `SubagentStop` ignore a matcher.
-Every tool-name rule in §4 and §5 (interim drops, `approximated` lines, mapping, `ApplyPatch`) applies to tool-event
-matchers only; the matched field per event comes from harness data. Other events' matchers are delivered byte for byte
-and get no line.
+**Tool events.** Harness data records, per harness, the field each hook event's matcher is tested against:
+
+| Event | Droid | Claude Code |
+|---|---|---|
+| `PreToolUse`, `PostToolUse` | `tool_name` | `tool_name` |
+| `SessionStart` | `source` | `source` |
+| `SessionEnd` | `reason` | `reason` |
+| `Notification` | `notification_type` | `notification_type` |
+| `PreCompact` | `trigger` | `trigger` |
+| `SubagentStop` | none (matcher ignored) | agent type |
+| `UserPromptSubmit`, `Stop` | none | none |
+
+Lifecycle values are spelled the same where both harnesses define them (`startup|resume`, `manual`, `idle_prompt`).
+Every tool-name rule in §4 and §5 (interim drops, `approximated` lines, mapping, `ApplyPatch`) applies to events whose
+matched field is `tool_name` in both harnesses. Where the matched field is the same non-tool field in both, the matcher
+is delivered byte for byte and gets no line. Where the two harnesses differ (today only `SubagentStop`), the matcher
+is delivered unchanged and a group with a non-empty matcher (not `*` or `""`) is reported `approximated`: for Droid,
+`hook SubagentStop/<matcher>: Droid ignores the matcher, so this hook runs after every subagent`; for Claude Code,
+`hook SubagentStop/<matcher>: Droid ignores this matcher, Claude Code tests it against the agent type, so this hook
+may run for fewer subagents`.
 
 **Droid-dialect files in the Claude Code tree.** The `claude` emitter, for `dialect: droid` files only (Agent
 Plugins and Claude-dialect files keep today's bytes):
@@ -308,6 +322,7 @@ restart, the #129 install check, `claude plugin validate` on the Claude Code tre
 | Hook input `tool_name` | Droid name (`Execute`) | Claude name (`Bash`) | Docs only: scripts should check both |
 | Agent `tools` `Task`, `LS`, `mcp` | Native | No equivalent | Dropped for Claude Code (part 2), named |
 | Agent `disallowedTools` | No deny list | Applied before `tools` | Removed from an explicit `tools` list before mapping; without `tools`, a warning line (Droid allows every tool) |
+| `SubagentStop` matcher | Ignored | Tested against the agent type | Delivered unchanged; a non-empty matcher is `approximated` both ways |
 | Schema-qualified `mcp.json` next to `.mcp.json` | Loads `.mcp.json` | Loads `.mcp.json` | `.mcp.json` delivered to both; `mcp.json` reported, not delivered |
 | Non-Claude agent `model` | Native | Unknown | `inherit` for Claude Code (part 2) |
 | `userConfig`, `channels`, inline `lspServers` | Not supported | Native | Passed to Claude Code, `dropped` for Droid |
@@ -362,8 +377,8 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-17 | 1 | A component whose dialect equals the target is native: `crucible-loop`'s `droids/verifier.md` (`tools: ["Read", "Grep", "Glob", "LS", "Execute"]`) and a droid with `tools: Read, Execute, Task` reach Droid byte-identical under default compile | test | normalize test; e2e file comparison |
 | AC-18 | 1, 2 | `COMPILER_VERSION` is 5 after part 1 and 6 after part 2; a lock entry from the previous version recompiles with the "compiler version changed" line | test | version golden; sync test with a downgraded lock |
 | AC-19 | 1 | For both layouts `userConfig`, `channels` and an inline `lspServers` object appear verbatim in the Claude Code tree's manifest and as `dropped` lines for Droid; Fallback per §2: `NativeUserConfig` with its text, and this row moves to part 2 | test | emitter golden; manifest tests |
-| AC-20 | 1 | Claude-dialect hooks reach Droid unchanged, with `approximated` lines for a regex matcher naming a Claude-only tool, an `Edit` list without `ApplyPatch` and a handler `if`, and `dropped` for `prompt`/`agent`/`http` handlers and unlisted events; `SessionStart` `startup\|resume` and `PreCompact` `manual` matchers get no line | test | portability tests on `native-claude` |
-| AC-21 | 1 | Until part 2: for Claude Code, a Droid-dialect hook group naming a Droid-only tool is not delivered and reported with §4's `dropped` text (`crucible-loop`'s `Execute` guard among them), a Droid-dialect `SessionStart` group with matcher `startup\|resume` and a `PreCompact` group with `manual` are delivered unchanged with no line, and a Droid-dialect agent with `tools` gets the `approximated` line naming its tools | test + cli snapshot | portability tests; sync snapshot |
+| AC-20 | 1 | Claude-dialect hooks reach Droid unchanged, with `approximated` lines for a regex matcher naming a Claude-only tool, an `Edit` list without `ApplyPatch` and a handler `if`, and `dropped` for `prompt`/`agent`/`http` handlers and unlisted events; `SessionStart` `startup\|resume` and `PreCompact` `manual` matchers get no line; a `SubagentStop` group with matcher `reviewer` is delivered unchanged with the §4 Droid `approximated` line (it runs after every subagent), and one with `*` gets no line | test | portability tests on `native-claude` |
+| AC-21 | 1 | Until part 2: for Claude Code, a Droid-dialect hook group naming a Droid-only tool is not delivered and reported with §4's `dropped` text (`crucible-loop`'s `Execute` guard among them), a Droid-dialect `SessionStart` group with matcher `startup\|resume` and a `PreCompact` group with `manual` are delivered unchanged with no line, a Droid-dialect `SubagentStop` group with a non-empty matcher is delivered unchanged with the §4 Claude Code `approximated` line, and a Droid-dialect agent with `tools` gets the `approximated` line naming its tools | test + cli snapshot | portability tests; sync snapshot |
 | AC-22 | 2 | A Claude-dialect exact-name matcher naming `Edit` without `ApplyPatch` on `PreToolUse` or `PostToolUse` reaches Droid with `\|ApplyPatch` appended by targeted edit; other Claude-dialect lists, all regexes and every non-tool-event matcher are unchanged | test | normalize tests |
 | AC-23 | 2 | `validate` prints the §7 per-harness summary lines; a `local` path under `~/.claude/plugins/` or `~/.factory/plugins/cache/` warns with the §7 text | test + cli snapshot | validate snapshot with a sandbox HOME |
 | AC-24 | 1 | Deny lists per §5 part 1, for agents reaching Droid through `mapAgent` (no dialect and `claude-code` dialect): `tools: Read, Bash` with `disallowedTools: Bash` becomes `tools: ["Read"]` (never `Execute`) with the `removed Bash (disallowedTools)` line; `disallowedTools: Bash(git push *)` removes `Bash` the same way; a `tools` list whose every entry is denied → `invalid` `TOOLS_UNMAPPED` with the §5 text and no emitted file; `disallowedTools` without `tools` → the warning-level line; the same agents reach Claude Code byte-identical | test | normalize tests, one agent per case, expected output as data |
