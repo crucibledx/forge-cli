@@ -31,11 +31,13 @@ import type {ResolvedTarget} from '@domain/sync/types'
 import * as renderer from '@infrastructure/cli/renderer'
 import type {KeyedValue} from '@infrastructure/config/keyed-merge'
 import {executableOnPath} from '@infrastructure/fs'
+import {createFileReader} from '@infrastructure/fs/reader'
 import type {LockedPlugin} from '@infrastructure/plugins'
 import {
   CACHE_GITIGNORE,
   COMPILE_MANIFEST_DIRS,
   COMPILE_MANIFEST_GITIGNORE,
+  findDuplicatePlugins,
   listCacheFiles,
   listCompileManifests,
   lockPlugins,
@@ -91,6 +93,18 @@ export interface PluginReport {
    * listing slots (spec 0005 §2).
    */
   priorityHints: Partial<Record<PluginHarnessId, Array<{plugin: string; deferred: number}>>>
+  /** Plugins this sync enables that the harness settings file already enables from another marketplace. */
+  duplicates: DuplicateNote[]
+}
+
+export interface DuplicateNote {
+  harness: string
+  plugin: string
+  /** The other marketplace's `enabledPlugins` key, which the user disables to keep only forge's copy. */
+  enabledKey: string
+  forgeKey: string
+  /** The settings file, `~/`-prefixed in user scope. */
+  file: string
 }
 
 export interface PluginPlan {
@@ -347,6 +361,8 @@ export async function planPlugins(input: {
   const staleGitignore = !manifestFiles.size && existsSync(join(manifestDir, '.gitignore'))
 
   const keyed: PluginPlan['keyed'] = []
+  const duplicates: DuplicateNote[] = []
+  const read = await createFileReader(root)
   for (const harness of capable) {
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
     if (!names.length) continue
@@ -354,6 +370,9 @@ export async function planPlugins(input: {
     if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
     const registration = register({scope, marketplace, cacheRoot, plugins: names})
     keyed.push({path: registration.path, sourceName: PLUGIN_SOURCE_NAME, values: registration.values})
+    const file = scope === PLUGIN_SCOPES.USER ? `~/${registration.path}` : registration.path
+    for (const {plugin, enabledKey} of findDuplicatePlugins(await read(registration.path), names, marketplace))
+      duplicates.push({harness: harness.name, plugin, enabledKey, forgeKey: `${plugin}@${marketplace}`, file})
   }
 
   return {
@@ -375,6 +394,7 @@ export async function planPlugins(input: {
       compile: compileNotes,
       manifests,
       priorityHints,
+      duplicates,
     },
   }
 }
@@ -461,6 +481,7 @@ const ACTIONS = {
 /** Spec 0003 §4: the sync report ends with the installed plugin set, per-harness status and the variants. */
 export function renderPluginReport(report: PluginReport, dryRun: boolean): void {
   report.plugins.forEach((plugin) => plugin.warnings.forEach(renderer.renderWarning))
+  for (const duplicate of report.duplicates) renderer.renderWarning(M.duplicateEnabled(duplicate))
   renderer.render(M.header(report.scope, report.marketplace, dryRun))
   for (const plugin of report.plugins) {
     const {name, version} = plugin.entry
