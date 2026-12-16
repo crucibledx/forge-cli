@@ -23,6 +23,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Silently dropped source files** — `forge sync` names the source files in a folder that no enabled harness has a location for (for example `droids/` or `.factory/agents/`) instead of skipping them without a word. Files at the source root and folders of harnesses you have not enabled are left out.
 - **Claude Code plugin hooks** — a plugin whose `hooks.json` is a bare event map (`{"PreToolUse": [...]}`) now gets the `{"hooks": ...}` wrapper in its Claude Code copy, which Claude Code needs to load it; the portability report lists the change. The Droid copy keeps the original shape, and a file that already has the wrapper is unchanged. The compiler version moves to 4, so the next `forge sync` rewrites a plugin installed with the bare map.
+- **Droid plugin installs are checked** — after `forge sync` and in the dry run, forge reads Droid's plugin registry and warns for each plugin it declared in Droid's settings that Droid has not installed, with the next step. The report no longer promises that Droid "installs on next start". The check only reads files; forge still runs no harness CLI.
 - **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
 
 ---

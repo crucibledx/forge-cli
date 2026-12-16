@@ -43,6 +43,7 @@ import {
   marketplaceCatalog,
   marketplaceName,
   PLUGIN_CACHE_DIRS,
+  PLUGIN_INSTALL_CHECKS,
   PLUGIN_LOCK_PATHS,
   PLUGIN_REGISTRARS,
   pluginCacheFiles,
@@ -91,6 +92,11 @@ export interface PluginReport {
    * listing slots (spec 0005 §2).
    */
   priorityHints: Partial<Record<PluginHarnessId, Array<{plugin: string; deferred: number}>>>
+  /**
+   * Per harness with an install check: the delivered plugins its own registry records as installed. A delivered plugin
+   * missing here is declared in the harness's settings but not installed.
+   */
+  harnessInstalled: Partial<Record<PluginHarnessId, string[]>>
 }
 
 export interface PluginPlan {
@@ -347,6 +353,7 @@ export async function planPlugins(input: {
   const staleGitignore = !manifestFiles.size && existsSync(join(manifestDir, '.gitignore'))
 
   const keyed: PluginPlan['keyed'] = []
+  const harnessInstalled: PluginReport['harnessInstalled'] = {}
   for (const harness of capable) {
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
     if (!names.length) continue
@@ -354,6 +361,11 @@ export async function planPlugins(input: {
     if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
     const registration = register({scope, marketplace, cacheRoot, plugins: names})
     keyed.push({path: registration.path, sourceName: PLUGIN_SOURCE_NAME, values: registration.values})
+    const check = PLUGIN_INSTALL_CHECKS[harness.id as PluginHarnessId]
+    if (check) {
+      const installed = await check(input.home)
+      harnessInstalled[harness.id as PluginHarnessId] = names.filter((name) => installed.has(`${name}@${marketplace}`))
+    }
   }
 
   return {
@@ -375,6 +387,7 @@ export async function planPlugins(input: {
       compile: compileNotes,
       manifests,
       priorityHints,
+      harnessInstalled,
     },
   }
 }
@@ -471,6 +484,12 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
       renderer.render(`    ${definition.name}: ${M.installed(`${name}@${report.marketplace}`)}`)
       if (definition.plugin?.installNote)
         renderer.renderDim(`      ${definition.name} ${definition.plugin.installNote}`)
+      const installed = report.harnessInstalled[harness as PluginHarnessId]
+      if (installed?.includes(name)) renderer.renderDim(`      ${M.harnessInstalled(definition.name)}`)
+      else if (installed) {
+        renderer.renderWarning(M.notInstalled(definition.name, `${name}@${report.marketplace}`))
+        renderer.renderDim(`      ${M.notInstalledHint(definition.name, report.scope)}`)
+      }
       for (const entry of portability[harness as PluginHarnessId] ?? [])
         renderer.renderDim(`      ${entry.status} ${entry.kind} ${entry.name}: ${entry.detail}`)
     }

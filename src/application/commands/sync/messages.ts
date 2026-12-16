@@ -67,6 +67,10 @@ export const SYNC_MESSAGES = {
     locked: 'installed from the lock',
     relocked: (reason: string) => `relocked (${reason})`,
     installed: (id: string) => `installed as ${id}`,
+    harnessInstalled: (harness: string) => `${harness} has installed it`,
+    notInstalled: (harness: string, id: string) => `${id} is declared in ${harness}'s settings but not installed yet`,
+    notInstalledHint: (harness: string, scope: string) =>
+      `Start ${harness}, then run \`forge sync${scope === 'user' ? ' --global' : ''} --dry-run\` to check again. If it is still not installed, see "After sync" in docs/plugins.md.`,
     notSupported: (harness: string) => `plugins are not supported for ${harness} yet`,
     notEnabled: (harness: string) => `not enabled in this config; not delivered to ${harness}`,
     notInManifest: (plugin: string, harness: string) =>
