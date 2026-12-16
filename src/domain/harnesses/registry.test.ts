@@ -119,10 +119,11 @@ describe('AC-11 plugin capability', () => {
 })
 
 describe('droid', () => {
-  it('syncs skills and workflows to .factory and has no rules mapping', () => {
+  it('syncs skills, workflows and agents to .factory and has no rules mapping', () => {
     expect(getHarness('droid').targetMappings).toEqual([
       {sourceGlob: 'skills/**', destination: {project: '.factory/skills/'}},
       {sourceGlob: 'workflows/**', destination: {project: '.factory/commands/'}},
+      {sourceGlob: 'agents/**', destination: {project: '.factory/droids/'}},
     ])
     expect(droid.components.rule).toBeUndefined()
     expect(droid.detection.directories).toEqual(['.factory', '~/.factory'])
@@ -131,5 +132,6 @@ describe('droid', () => {
   it('owns synced .factory paths', () => {
     expect(resolveHarnessByPath('.factory/skills/a/SKILL.md')?.id).toBe('droid')
     expect(resolveHarnessByPath('.factory/commands/review.md')?.id).toBe('droid')
+    expect(resolveHarnessByPath('.factory/droids/reviewer.md')?.id).toBe('droid')
   })
 })

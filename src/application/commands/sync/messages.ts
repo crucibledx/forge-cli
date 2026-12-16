@@ -43,6 +43,11 @@ export const SYNC_MESSAGES = {
     done: (count: number, names: string) => `Done. ${count} file(s) synced from ${names}.`,
     notDelivered: (harness: string, glob: string) =>
       `${harness} has no location for ${glob.replace('**', '')} files; they are not delivered to ${harness}.`,
+    unmatched: (source: string, count: number) =>
+      `${count} file(s) from source "${source}" match no location of an enabled harness and are not delivered:`,
+    unmatchedMore: (count: number) => `... and ${count} more`,
+    unmatchedHint:
+      'Forge reads the skills/, rules/, workflows/ and agents/ folders, and harness folders such as .claude/ and .factory/.',
     lastSync: (iso: string) => `Last sync: ${iso.replace('T', ' ').slice(0, 16)}`,
     forced: (item: string) => `--force overrides drift: ${item}`,
   },
