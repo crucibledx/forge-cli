@@ -1,5 +1,3 @@
-import {readFile} from 'node:fs/promises'
-
 import type {ParseError} from 'jsonc-parser'
 import {parse} from 'jsonc-parser'
 
@@ -10,22 +8,20 @@ export interface DuplicatePlugin {
 }
 
 /**
- * The `enabledPlugins` keys of a harness settings file that enable one of `plugins` from a marketplace other than
- * `marketplace`, so the harness would load two copies once forge enables its own. Read-only. A missing file has none,
- * and so does an unparsable one: the keyed merge reports that file itself.
+ * The `enabledPlugins` keys of a harness settings file's bytes that enable one of `plugins` from a marketplace other
+ * than `marketplace`, so the harness would load two copies once forge enables its own. A missing file (`null`) has
+ * none, and so does an unparsable one: the keyed merge reports that file itself. The caller reads the file through
+ * the confined reader, so a linked settings file or parent fails as an unsafe path before anything is read.
  */
-export async function findDuplicatePlugins(
-  path: string,
+export function findDuplicatePlugins(
+  content: Uint8Array | null,
   plugins: readonly string[],
   marketplace: string,
-): Promise<DuplicatePlugin[]> {
-  const text = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
-    throw error
-  })
-  if (text === null) return []
+): DuplicatePlugin[] {
+  if (content === null) return []
   const errors: ParseError[] = []
-  const settings: unknown = parse(text.replace(/^\uFEFF/, ''), errors, {allowTrailingComma: true})
+  const text = new TextDecoder().decode(content).replace(/^\uFEFF/, '')
+  const settings: unknown = parse(text, errors, {allowTrailingComma: true})
   if (errors.length || !isObject(settings) || !isObject(settings.enabledPlugins)) return []
   return Object.entries(settings.enabledPlugins).flatMap(([enabledKey, enabled]) => {
     const at = enabledKey.lastIndexOf('@')

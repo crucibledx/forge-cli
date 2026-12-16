@@ -31,6 +31,7 @@ import type {ResolvedTarget} from '@domain/sync/types'
 import * as renderer from '@infrastructure/cli/renderer'
 import type {KeyedValue} from '@infrastructure/config/keyed-merge'
 import {executableOnPath} from '@infrastructure/fs'
+import {createFileReader} from '@infrastructure/fs/reader'
 import type {LockedPlugin} from '@infrastructure/plugins'
 import {
   CACHE_GITIGNORE,
@@ -361,6 +362,7 @@ export async function planPlugins(input: {
 
   const keyed: PluginPlan['keyed'] = []
   const duplicates: DuplicateNote[] = []
+  const read = await createFileReader(root)
   for (const harness of capable) {
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
     if (!names.length) continue
@@ -369,7 +371,7 @@ export async function planPlugins(input: {
     const registration = register({scope, marketplace, cacheRoot, plugins: names})
     keyed.push({path: registration.path, sourceName: PLUGIN_SOURCE_NAME, values: registration.values})
     const file = scope === PLUGIN_SCOPES.USER ? `~/${registration.path}` : registration.path
-    for (const {plugin, enabledKey} of await findDuplicatePlugins(join(root, registration.path), names, marketplace))
+    for (const {plugin, enabledKey} of findDuplicatePlugins(await read(registration.path), names, marketplace))
       duplicates.push({harness: harness.name, plugin, enabledKey, forgeKey: `${plugin}@${marketplace}`, file})
   }
 

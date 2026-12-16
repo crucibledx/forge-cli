@@ -5,7 +5,7 @@
  */
 
 import {existsSync} from 'node:fs'
-import {chmod, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile} from 'node:fs/promises'
+import {chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile} from 'node:fs/promises'
 import {delimiter, join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -318,6 +318,30 @@ describe('forge sync — Droid plugin delivery', () => {
     expect(after.output).not.toContain('already enables plugin')
   })
 
+  it.skipIf(process.platform === 'win32').each(['settings file', '.factory folder'])(
+    'refuses a linked %s as an unsafe path without opening the link target (#109)',
+    async (linked) => {
+      const home = getDir()
+      const plugin = join(home, 'plugin')
+      const outside = join(home, 'outside')
+      await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
+      await writeConfig(home, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
+      await mkdir(outside, {recursive: true})
+      // Opening a FIFO with no writer blocks, so a read that follows the link hangs sync instead of refusing it.
+      expect(Bun.spawnSync(['mkfifo', join(outside, 'settings.json')]).exitCode).toBe(0)
+      if (linked === 'settings file') {
+        await mkdir(join(home, '.factory'), {recursive: true})
+        await symlink(join(outside, 'settings.json'), join(home, '.factory/settings.json'))
+      } else await symlink(outside, join(home, '.factory'), 'dir')
+
+      for (const args of [['sync', '--dry-run'], ['sync']]) {
+        const {exitCode, output} = await runCommand(home, '--global', args, {HOME: home})
+        expect(exitCode).toBe(1)
+        expect(output).toContain('Unsafe path')
+      }
+      expect((await lstat(join(outside, 'settings.json'))).isFIFO()).toBe(true)
+    },
+  )
   it('rejects a user-scope entry in the project config with a named error (spec 0003 §4)', async () => {
     const dir = getDir()
     const proj = join(dir, 'proj')
