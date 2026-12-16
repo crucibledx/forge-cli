@@ -20,6 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Duplicate plugin copies** — `forge sync` and its dry run warn when the harness settings file already enables a plugin forge is about to enable from another marketplace (for example `crucible-loop@factory-loop` next to `crucible-loop@crucible-forge-user`), and name the `enabledPlugins` key to set to `false` so the harness loads only forge's copy.
 - **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
 
 ---

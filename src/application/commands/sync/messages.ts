@@ -67,6 +67,10 @@ export const SYNC_MESSAGES = {
     notInManifest: (plugin: string, harness: string) =>
       `${plugin} does not list ${harness} in its forge.harnesses; not delivered`,
     removed: 'removed',
+    duplicateEnabled: (d: {harness: string; plugin: string; enabledKey: string; forgeKey: string; file: string}) =>
+      `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
+      `with forge's "${d.forgeKey}" as well, ${d.harness} loads two copies. To keep only forge's copy, set ` +
+      `enabledPlugins["${d.enabledKey}"] to false in ${d.file}.`,
     nodeRequired: (plugins: string) =>
       `the generated Droid rules hook of ${plugins} spawns "node", but node is not on PATH on this machine`,
     nodeRequiredHint:
