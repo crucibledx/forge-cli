@@ -21,5 +21,5 @@ Read by the Crucible loop agents (`implement-spec`, `verifier`). Keep it accurat
   commit, builds and smoke-tests the binary, then publishes npm first, then GitHub Releases, then the Homebrew tap and
   Scoop bucket. Re-runs skip an npm version that is already published. A `workflow_dispatch` with `dry_run: true` runs
   every check and build but publishes nothing. A prerelease tag (`v0.7.0-rc.1`) publishes to the npm `next` dist-tag and
-  a GitHub prerelease only, without Homebrew or Scoop. Loop PRs never bump versions, edit `CHANGELOG.md` release headers, or
-  push tags.
+  a GitHub prerelease only, without Homebrew or Scoop. Loop PRs never bump versions, edit `CHANGELOG.md`, or push
+  tags; the release PR writes the Unreleased section of `CHANGELOG.md` from the titles of the merged PRs.
