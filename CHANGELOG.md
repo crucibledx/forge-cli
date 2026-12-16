@@ -20,7 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **Claude Code plugin hooks** — a plugin whose `hooks.json` is a bare event map (`{"PreToolUse": [...]}`) now gets the `{"hooks": ...}` wrapper in its Claude Code copy, which Claude Code needs to load it; the portability report lists the change. The Droid copy keeps the original shape, and a file that already has the wrapper is unchanged.
+- **Claude Code plugin hooks** — a plugin whose `hooks.json` is a bare event map (`{"PreToolUse": [...]}`) now gets the `{"hooks": ...}` wrapper in its Claude Code copy, which Claude Code needs to load it; the portability report lists the change. The Droid copy keeps the original shape, and a file that already has the wrapper is unchanged. The compiler version moves to 4, so the next `forge sync` rewrites a plugin installed with the bare map.
 - **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
 
 ---
