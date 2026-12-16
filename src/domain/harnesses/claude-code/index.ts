@@ -13,6 +13,7 @@ export const claudeCode: HarnessDefinition = {
     {sourceGlob: 'skills/**', destination: {project: '.claude/skills/'}},
     {sourceGlob: 'rules/**', destination: {project: '.claude/rules/'}},
     {sourceGlob: 'workflows/**', destination: {project: '.claude/commands/'}},
+    {sourceGlob: 'agents/**', destination: {project: '.claude/agents/'}},
   ],
   components: {
     skill: {project: '.claude/skills/', global: '~/.claude/skills/', format: F.SKILL_DIR},
