@@ -1,5 +1,6 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
+import {hasBareHookMap} from './hooks'
 import type {PluginComponent, PluginHarnessId, PluginPackage} from './types'
 import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H} from './types'
 
@@ -13,7 +14,7 @@ export interface PortabilityEntry {
   detail: string
 }
 
-type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'>
+type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'> | null
 const S = PORTABILITY_STATUSES
 const settingsDropped: Adaptation = () => ({
   status: S.DROPPED,
@@ -28,6 +29,10 @@ const ADAPTATIONS: Record<PluginHarnessId, Partial<Record<ComponentKind, Adaptat
       detail: `rule file .claude/rules/${plugin}--${rule.name}.md${rule.pathScoped ? ' (paths frontmatter kept)' : ''}`,
     }),
     [K.SETTING]: settingsDropped,
+    [K.HOOK]: (hooks) =>
+      hasBareHookMap(hooks)
+        ? {status: S.ADAPTED, detail: 'hooks.json event map wrapped in {"hooks": …}, the only shape Claude Code loads'}
+        : null,
   },
   [H.DROID]: {
     [K.RULE]: (rule) =>
@@ -44,8 +49,8 @@ export function portabilityReport(pkg: PluginPackage): Record<PluginHarnessId, P
     PLUGIN_HARNESS_IDS.map((harness) => [
       harness,
       pkg.components[harness].flatMap((component) => {
-        const adapt = ADAPTATIONS[harness][component.kind]
-        return adapt ? [{kind: component.kind, name: component.name, ...adapt(component, pkg.manifest.name)}] : []
+        const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
+        return entry ? [{kind: component.kind, name: component.name, ...entry}] : []
       }),
     ]),
   ) as Record<PluginHarnessId, PortabilityEntry[]>
