@@ -155,7 +155,7 @@ harness loads goes to that harness's vendor layer, unless it is the package's ow
 | `output-styles/<n>.md` | forge-layer output style | forge-layer output style | layout's |
 | `hooks/hooks.json` and other `hooks/**` files; for `droid`, a root `hooks.json` when `hooks/hooks.json` is absent (emitted as `hooks/hooks.json`) | forge-layer hook | forge-layer hook | layout's |
 | `droids/<n>.md` | forge-layer agent | `ai.factory` agent (wins a name clash, as Droid's install does) | droid |
-| `mcp.json` | forge-layer MCP | `ai.factory` MCP (Droid prefers it over `.mcp.json`) | droid |
+| `mcp.json` | forge-layer MCP (schema-qualified: see below) | `ai.factory` MCP (Droid prefers it over `.mcp.json`; schema-qualified: see below) | droid |
 | `agents/<n>.md` | `com.anthropic` agent | forge-layer agent | claude-code |
 | `.mcp.json` | `com.anthropic` MCP | forge-layer MCP | claude-code |
 | `.lsp.json` | `com.anthropic` LSP | forge-layer LSP | claude-code |
@@ -166,7 +166,12 @@ harness loads goes to that harness's vendor layer, unless it is the package's ow
 - `layerComponents(files, layout)` and `buildPluginPackage(manifest, files, layout)` take the layout. For native
   layouts root `hooks/`, `mcp.json`, `.mcp.json` and `.lsp.json` are components, not dropped assets, and the
   `groupLayers` "outside a layer" warning is not raised for mapped paths.
-- An `mcp.json` declaring the Agent Plugins `$schema` is Agent Plugins MCP (vendored schema, no dialect), as in Droid.
+- An `mcp.json` declaring the Agent Plugins `$schema` is Agent Plugins MCP (vendored schema, no dialect), as in Droid,
+  and Droid's precedence flips for it: when the plugin also ships `.mcp.json`, Droid loads `.mcp.json`. So in either
+  layout, a schema-qualified `mcp.json` next to a `.mcp.json` is not delivered and is reported (`mcp.json: not
+  delivered; Droid loads .mcp.json when mcp.json declares the Agent Plugins $schema`), and `.mcp.json` is the
+  forge-layer MCP both trees receive (dialect `claude-code`). Without a `.mcp.json`, the schema-qualified `mcp.json`
+  is the forge-layer MCP.
 - `contentHash` (0003 §4) is computed over on-disk paths, so it equals the skills-lock v2 hash of the source
   directory. The cache keeps the native layout; a cache hit re-reads it through the same mapping.
 - Messages name on-disk paths (`droids/verifier.md`). The `forge/` reserved-directory check and every 0003 rule apply.
@@ -181,6 +186,13 @@ credential-header warning, and the root-escape rule for a `command` path after s
 `args` and infer the type). Errors read `<p>/mcpServers/<name>/<field>: <message>`. Both emitters write the file as
 `.mcp.json` byte for byte, except the variable mapping below. The tests join the `security` suite.
 
+**Tool events.** Only `PreToolUse` and `PostToolUse` match a tool name (`tool_name`). `SessionStart`, `SessionEnd`,
+`Notification` and `PreCompact` match lifecycle values (`startup|resume`, `manual`, `idle_prompt`, …) that both
+harnesses spell the same where both define them, and `UserPromptSubmit`, `Stop` and `SubagentStop` ignore a matcher.
+Every tool-name rule in §4 and §5 (interim drops, `approximated` lines, mapping, `ApplyPatch`) applies to tool-event
+matchers only; the matched field per event comes from harness data. Other events' matchers are delivered byte for byte
+and get no line.
+
 **Droid-dialect files in the Claude Code tree.** The `claude` emitter, for `dialect: droid` files only (Agent
 Plugins and Claude-dialect files keep today's bytes):
 
@@ -192,16 +204,16 @@ Plugins and Claude-dialect files keep today's bytes):
 - removes `commandRegex` from Claude's copy and reports a warning-level line: `hook <event>/<matcher>: runs on every
   Bash call; the script must filter or add Claude Code's if field`.
 
-**Part 1 interim, superseded by part 2's §5 tables.** For Claude Code, a Droid-dialect hook group whose matcher names
-a Droid-only tool (`Execute`, `Create`, `ApplyPatch`, `FetchUrl`, `Task`, `LS`) is not delivered and is reported
+**Part 1 interim, superseded by part 2's §5 tables.** For Claude Code, a Droid-dialect tool-event hook group whose
+matcher names a Droid-only tool (`Execute`, `Create`, `ApplyPatch`, `FetchUrl`, `Task`, `LS`) is not delivered and is reported
 `dropped: tool-name mapping arrives with forge-cli#115 part 2`; a Droid-dialect agent with `tools` gets
 `approximated: tool names not mapped: <names>`.
 
 **Claude-dialect hooks in the Droid tree.** Droid reads a matcher of only letters, digits, `_`, `-`, spaces, `|` and
 `,` as a list of exact names that accepts Claude Code names (`Bash`, `Write`, `WebFetch`, `Agent`, `mcp__…`), and
-any other matcher as a regex tested against Droid names only. Delivered unchanged; reported `approximated`: a regex
-matcher naming a Claude-only tool; an exact-name list naming `Edit` without `ApplyPatch` (Droid does not alias
-`ApplyPatch` to `Edit`); a handler with `if`. A handler of type `prompt`, `agent` or `http` is reported `dropped`
+any other matcher as a regex tested against Droid names only. Delivered unchanged; reported `approximated`: a
+tool-event regex matcher naming a Claude-only tool; a tool-event exact-name list naming `Edit` without `ApplyPatch`
+(Droid does not alias `ApplyPatch` to `Edit`); a handler with `if`. A handler of type `prompt`, `agent` or `http` is reported `dropped`
 (Droid ignores it), as is a hook event the target harness does not list in harness data.
 
 Every line above is a portability report line (0003 §2). Markdown bodies are never rewritten.
@@ -214,6 +226,18 @@ mapping, no `model:` added).
 **Part 1: dialect equals target means native.** `normalize.ts` treats a component as native when
 `component.dialect === harness` as well as when it comes from the harness's vendor folder, so Droid-written droids
 reach Droid with `tools` and `model` as written (a comma string stays a string, `Task` stays).
+
+**Part 1: deny lists before tool mapping.** Claude Code applies an agent's `disallowedTools` first and resolves
+`tools` against what remains: a tool in both is removed, and a denied entry with a specifier (`Bash(git push *)`)
+removes the whole tool. Droid has no deny field, so mapping `tools` alone would grant what Claude Code denies. Whenever
+an agent's `tools` are mapped for another harness (0005's `mapAgent` for agents without a dialect or with
+`dialect: claude-code` reaching Droid, and part 2's table below), and the agent sets both fields, the denied tool
+names (specifiers stripped) are removed from the `tools` list first, then the rest is mapped; the targeted edit
+writes only `tools`, and the line reads `tools mapped to <names>; removed <denied> (disallowedTools)`. An effective
+list left empty is `invalid` (`TOOLS_UNMAPPED`, `every listed tool is denied by disallowedTools; an empty tools list
+would allow every tool`) and not emitted, never written as an empty list. `disallowedTools` without `tools` on an
+agent reaching Droid gets a warning-level line: `disallowedTools <names> not enforced: Droid has no deny list`. An
+agent reaching Claude Code unmapped keeps both fields as written.
 
 **Part 2: Droid → Claude Code table** in `harness-data.ts`, applied to `dialect: droid` components only:
 
@@ -228,11 +252,11 @@ reach Droid with `tools` and `model` as written (a comma string stays a string, 
 - Claude Code names (`Bash`, `Write`, …) map to themselves, so a Claude plugin that went through Droid's install
   (which moves files, not frontmatter) comes back unchanged.
 - A Droid-dialect agent `model` that is not `inherit`, a Claude alias or a `claude-` id becomes `inherit`.
-- A matcher that is one name or a `|`-alternation of names is mapped name by name by a targeted edit of that JSON
+- A tool-event matcher that is one name or a `|`-alternation of names is mapped name by name by a targeted edit of that JSON
   string; names without a counterpart drop out; a group left with none is not delivered and reported `dropped`. Any
   other regex is kept and reported `approximated`. `disallowedTools` without `tools` is reported `approximated`.
 
-**Part 2: Claude → Droid, alternations only.** A Claude-dialect exact-name list naming `Edit` without `ApplyPatch`
+**Part 2: Claude → Droid, alternations only.** A Claude-dialect tool-event exact-name list naming `Edit` without `ApplyPatch`
 gains `|ApplyPatch` for Droid by targeted edit. Other exact-name lists need nothing (Droid accepts Claude names);
 regexes stay `approximated` (§4).
 
@@ -283,6 +307,8 @@ restart, the #129 install check, `claude plugin validate` on the Claude Code tre
 | `ApplyPatch` | Not aliased to `Edit` | — | Part 2 adds it to Claude `Edit` lists |
 | Hook input `tool_name` | Droid name (`Execute`) | Claude name (`Bash`) | Docs only: scripts should check both |
 | Agent `tools` `Task`, `LS`, `mcp` | Native | No equivalent | Dropped for Claude Code (part 2), named |
+| Agent `disallowedTools` | No deny list | Applied before `tools` | Removed from an explicit `tools` list before mapping; without `tools`, a warning line (Droid allows every tool) |
+| Schema-qualified `mcp.json` next to `.mcp.json` | Loads `.mcp.json` | Loads `.mcp.json` | `.mcp.json` delivered to both; `mcp.json` reported, not delivered |
 | Non-Claude agent `model` | Native | Unknown | `inherit` for Claude Code (part 2) |
 | `userConfig`, `channels`, inline `lspServers` | Not supported | Native | Passed to Claude Code, `dropped` for Droid |
 | `DROID_`/`FACTORY_` variables | Native | `CLAUDE_` names only | Rewritten in JSON configs; `approximated` in other files |
@@ -297,8 +323,8 @@ Neither changes the lock, state or config schema.
 1. **Part 1: read native layouts** (fixes #108). §1–§4, §5 dialect skip, part 1 bump, §7 layout lines, §9 docs.
    Fixtures: `e2e/fixtures/plugins/native-claude/` (every §3 path, a skill with a bundled file), `native-droid/` (the
    same content in Droid layout) and `crucible-loop/` (a copy of `crucibledx/factory-loop` `plugins/crucible-loop` at
-   a named commit, `8b13be2` when this was written, MIT). Rows AC-1–AC-7, AC-10, AC-15, AC-17–AC-21. Estimate
-   1,300–1,500 lines.
+   a named commit, `8b13be2` when this was written, MIT). Rows AC-1–AC-7, AC-10, AC-15, AC-17–AC-21, AC-24.
+   Estimate 1,350–1,500 lines.
 2. **Part 2: dialect tables and round trips.** §5 tables, part 2 bump, compile-disabled lines, §7 summary and
    installed-copy warning, the `crucible-loop` load-check case. Rows AC-8, AC-9, AC-11, AC-12, AC-14, AC-22, AC-23.
    Estimate 1,000–1,400 lines. If spec approval slips past about 2 Jan, part 2 moves to v0.8.1.
@@ -319,7 +345,7 @@ Written before implementation. The implementing agent may not edit this section.
 |------|---|----------------------------|--------------|-----------------------|
 | AC-1 | 1 | Detection per §1: each table row, both native manifests → `droid` (disagreeing `name` or `version` → `NativeManifestConflict`), only `.codex-plugin/` → `NativeLayoutUnsupported`, a directory with no manifest or a `.claude-plugin/` without `plugin.json` → `NoPluginManifest`, a root `plugin.json` next to a native manifest warns once per native manifest, `.codex-plugin/` and `.app.json` are not shipped and warn once each; messages match §2 | test | `native.ts` unit tests, one fixture per case |
 | AC-2 | 1 | Manifests map per §2: `name`, `version`, `description` carried; missing or non-SemVer `version` → `NativeManifestVersion` with the §2 text including the JSON line; bad name, `dependencies` and non-default component paths fail with their §2 texts; default-location keys pass; other behavior fields → `dropped` lines with `kind: 'manifest'`; metadata gives no message; a name mismatch names the manifest path | test | manifest unit tests, one manifest per case |
-| AC-3 | 1 | Every §3 row holds for both layouts (kind, name, layer, dialect per path), including `droids/` winning a name clash for Droid in a `claude-code` package, `agents/` reaching only Claude Code in a `droid` package, the root `hooks.json` fallback emitted as `hooks/hooks.json`, and a non-`.md` file in `commands/` reported, not delivered; messages name on-disk paths; a `forge/` directory fails as in 0003 | test | `buildPluginPackage` tests over `native-claude` and `native-droid`, expected component lists as data |
+| AC-3 | 1 | Every §3 row holds for both layouts (kind, name, layer, dialect per path), including `droids/` winning a name clash for Droid in a `claude-code` package, `agents/` reaching only Claude Code in a `droid` package, the root `hooks.json` fallback emitted as `hooks/hooks.json`, a non-`.md` file in `commands/` reported, not delivered, and, in each layout, a `mcp.json` declaring the Agent Plugins `$schema` next to a `.mcp.json` reported and not delivered while both trees receive `.mcp.json` (without `.mcp.json` the schema-qualified `mcp.json` is delivered); messages name on-disk paths; a `forge/` directory fails as in 0003 | test | `buildPluginPackage` tests over `native-claude` and `native-droid`, expected component lists as data |
 | AC-4 | 1 | Nothing is renamed: a native package's `contentHash` equals the skills-lock v2 hash of its directory, the cache keeps native paths, and a cache-hit sync reproduces the locked `outputs` | test + e2e | hash test against an independent hash; sync e2e twice with the cache kept |
 | AC-5 | 1 | Native MCP passes the §4 shape check and is emitted as `.mcp.json` byte-identical in the Droid tree and in the Claude Code tree (apart from §4's variable rewrite of a Droid-dialect file); each §4 `checkMcpServers` rule rejects its bad case with the on-disk path; a credential header warns; a Droid `mcp.json` with the Agent Plugins `$schema` uses the vendored schema; the tests are in the `security` suite | test | emitter goldens; validation tests listed in `scripts/registry/suites.ts` |
 | AC-6 | 1 | In the Claude Code tree of Droid-dialect files: the §4 variables (braced and bare, boundary rule) become `CLAUDE_` names in hooks, MCP and LSP JSON only; `commandRegex` is absent and the warning-level line is printed; other files referencing them get `approximated` and stay byte-identical; Agent Plugins and Claude-dialect files are unchanged | test | `claude` emitter goldens on `native-droid`; body-hash equality |
@@ -327,8 +353,8 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-8 | 2 | Round trip with `compile.enabled: false`: `native-claude` → `factory` emit → Droid's install renames (helper: `.claude-plugin/` → `.factory-plugin/`, `agents/` into `droids/`, `.mcp.json` → `mcp.json`) → import as `local` → `claude` emit gives skills, commands, agents, output styles, `hooks/hooks.json` and `.mcp.json` byte-identical to the source | test | round-trip test in `src/infrastructure/plugins/` |
 | AC-9 | 2 | Round trips under default compile settings, both directions (AC-8's chain, and `native-droid` → `claude` emit → import → `factory` emit → install renames): skill bodies and bundled files byte-identical, frontmatter differing only by compile-manifest edits; agent tool losses are exactly: Droid → Claude Code → Droid loses `Task`, `LS` and category `mcp`; Claude Code → Droid → Claude Code loses `Agent` and scoped `Bash(…)` entries, and `MultiEdit` comes back as `Edit` | test | round-trip test, both directions, losses as data |
 | AC-10 | 1 | Agent Plugins packages are unaffected: 0003 `cover-all` emitter goldens and 0005 compile goldens pass with only the compiler version changed | test | existing golden suites |
-| AC-11 | 2 | Droid-dialect agents reach Claude Code with `tools` mapped by §5 (names, categories), Claude names kept, unmapped dropped, no tool §5 does not map from the source; all-unmapped → `invalid` `TOOLS_UNMAPPED`; non-Claude `model` → `inherit`; `disallowedTools` without `tools` → `approximated`; agents without a dialect behave as in 0005 | test | normalize goldens on `native-droid` and `crucible-loop` |
-| AC-12 | 2 | Droid-dialect matchers reaching Claude Code are mapped per §5 by targeted edit (other bytes unchanged); a group left empty is not delivered and reported `dropped`; other regexes kept and `approximated`; with `compile.enabled: false` nothing is mapped and each Droid-dialect agent and hook gets the compile-disabled line; AC-21's interim lines are gone | test + cli snapshot | normalize tests; validate and sync snapshots |
+| AC-11 | 2 | Droid-dialect agents reach Claude Code with `tools` mapped by §5 (names, categories), Claude names kept, unmapped dropped, no tool §5 does not map from the source; all-unmapped → `invalid` `TOOLS_UNMAPPED`; non-Claude `model` → `inherit`; `disallowedTools` without `tools` → `approximated`; with both fields, denied names are removed before mapping (AC-24); agents without a dialect behave as in 0005 | test | normalize goldens on `native-droid` and `crucible-loop` |
+| AC-12 | 2 | Droid-dialect matchers reaching Claude Code are mapped per §5 by targeted edit (other bytes unchanged); a group left empty is not delivered and reported `dropped`; other regexes kept and `approximated`; with `compile.enabled: false` nothing is mapped and each Droid-dialect agent and hook gets the compile-disabled line; AC-21's interim lines are gone; matchers of non-tool events (`SessionStart` `startup\|resume`, `Notification` `idle_prompt`, `PreCompact` `manual`) reach Claude Code byte-identical with no line, even where a value is not a tool name | test + cli snapshot | normalize tests; validate and sync snapshots |
 | AC-13 | — | Removed: native input to `forge marketplace emit` is 0003 §8's row | N/A | — |
 | AC-14 | 2 | Load-check jobs with `LOAD_CHECK_FIXTURE=crucible-loop`: the Claude Code tree passes `claude plugin validate`, Claude Code lists the plugin enabled with its five agents, and its installed `hooks/hooks.json` has the `PreToolUse` matcher `Bash` and no `commandRegex`; the `native-claude` Claude Code tree, which declares `userConfig` and references `${user_config.key}`, passes `claude plugin validate`; the Droid job lists the plugin enabled when logged in, and without credentials records that it ran in fallback mode and checks the delivered tree | e2e | load-check matrix case; job log names the mode |
 | AC-15 | 1 | `docs/plugins.md` has "Native plugin sources" with §3's table, the promise sentence, the migration how-to and the "Known differences" table; `validate` and `sync` print the §7 layout lines | doc + cli snapshot | heading and table checks; report snapshots |
@@ -336,10 +362,11 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-17 | 1 | A component whose dialect equals the target is native: `crucible-loop`'s `droids/verifier.md` (`tools: ["Read", "Grep", "Glob", "LS", "Execute"]`) and a droid with `tools: Read, Execute, Task` reach Droid byte-identical under default compile | test | normalize test; e2e file comparison |
 | AC-18 | 1, 2 | `COMPILER_VERSION` is 5 after part 1 and 6 after part 2; a lock entry from the previous version recompiles with the "compiler version changed" line | test | version golden; sync test with a downgraded lock |
 | AC-19 | 1 | For both layouts `userConfig`, `channels` and an inline `lspServers` object appear verbatim in the Claude Code tree's manifest and as `dropped` lines for Droid; Fallback per §2: `NativeUserConfig` with its text, and this row moves to part 2 | test | emitter golden; manifest tests |
-| AC-20 | 1 | Claude-dialect hooks reach Droid unchanged, with `approximated` lines for a regex matcher naming a Claude-only tool, an `Edit` list without `ApplyPatch` and a handler `if`, and `dropped` for `prompt`/`agent`/`http` handlers and unlisted events | test | portability tests on `native-claude` |
-| AC-21 | 1 | Until part 2: for Claude Code, a Droid-dialect hook group naming a Droid-only tool is not delivered and reported with §4's `dropped` text (`crucible-loop`'s `Execute` guard among them), and a Droid-dialect agent with `tools` gets the `approximated` line naming its tools | test + cli snapshot | portability tests; sync snapshot |
-| AC-22 | 2 | A Claude-dialect exact-name matcher naming `Edit` without `ApplyPatch` reaches Droid with `\|ApplyPatch` appended by targeted edit; other Claude-dialect lists and all regexes are unchanged | test | normalize tests |
+| AC-20 | 1 | Claude-dialect hooks reach Droid unchanged, with `approximated` lines for a regex matcher naming a Claude-only tool, an `Edit` list without `ApplyPatch` and a handler `if`, and `dropped` for `prompt`/`agent`/`http` handlers and unlisted events; `SessionStart` `startup\|resume` and `PreCompact` `manual` matchers get no line | test | portability tests on `native-claude` |
+| AC-21 | 1 | Until part 2: for Claude Code, a Droid-dialect hook group naming a Droid-only tool is not delivered and reported with §4's `dropped` text (`crucible-loop`'s `Execute` guard among them), a Droid-dialect `SessionStart` group with matcher `startup\|resume` and a `PreCompact` group with `manual` are delivered unchanged with no line, and a Droid-dialect agent with `tools` gets the `approximated` line naming its tools | test + cli snapshot | portability tests; sync snapshot |
+| AC-22 | 2 | A Claude-dialect exact-name matcher naming `Edit` without `ApplyPatch` on `PreToolUse` or `PostToolUse` reaches Droid with `\|ApplyPatch` appended by targeted edit; other Claude-dialect lists, all regexes and every non-tool-event matcher are unchanged | test | normalize tests |
 | AC-23 | 2 | `validate` prints the §7 per-harness summary lines; a `local` path under `~/.claude/plugins/` or `~/.factory/plugins/cache/` warns with the §7 text | test + cli snapshot | validate snapshot with a sandbox HOME |
+| AC-24 | 1 | Deny lists per §5 part 1, for agents reaching Droid through `mapAgent` (no dialect and `claude-code` dialect): `tools: Read, Bash` with `disallowedTools: Bash` becomes `tools: ["Read"]` (never `Execute`) with the `removed Bash (disallowedTools)` line; `disallowedTools: Bash(git push *)` removes `Bash` the same way; a `tools` list whose every entry is denied → `invalid` `TOOLS_UNMAPPED` with the §5 text and no emitted file; `disallowedTools` without `tools` → the warning-level line; the same agents reach Claude Code byte-identical | test | normalize tests, one agent per case, expected output as data |
 
 ## Open questions
 
