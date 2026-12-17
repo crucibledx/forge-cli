@@ -154,7 +154,7 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 | `forge plugin validate`   | Validate a [plugin package](docs/plugins.md); per-harness portability             |
 | `forge compile`           | Show what sync would [compile](docs/compile.md), without writing                  |
 | `forge telemetry`         | Show telemetry status and collected data; `forge telemetry reset` clears events   |
-| `forge uninstall`         | Remove config, scheduler, and synced files (`--yes` skips asking)                 |
+| `forge uninstall`         | Remove config, scheduler, and the files forge created (`--yes` skips asking)      |
 
 Full reference → [crucibledx.dev/forge/commands](https://crucibledx.dev/forge/commands)
 

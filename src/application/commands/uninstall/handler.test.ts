@@ -25,6 +25,12 @@ let stateError: Error | undefined
 let schedulerInstalled = true
 let schedulerUninstalled = false
 let crucibleDirRemoved = false
+let removedPaths: string[] = []
+let leftEntries: string[] = []
+let unreadableEntries: string[] = []
+let deleteErrors = 0
+let confinementError: Error | undefined
+let confinedPaths: string[] = []
 let deletedFiles: string[] = []
 let keyRemovalPlanned: SyncState | undefined
 let keyRemovalCommitted = false
@@ -63,9 +69,22 @@ mock.module('@infrastructure/config', () => ({
     if (stateError) throw stateError
     return mockSyncState
   },
-  removeCrucibleDir: async () => {
+  removeForgeFiles: async (_root: string, paths: string[]) => {
     crucibleDirRemoved = true
+    removedPaths = paths
+    return {left: leftEntries, unreadable: unreadableEntries}
   },
+}))
+
+mock.module('@infrastructure/fs/confinement', () => ({
+  createConfinement: async (root: string) => ({
+    root,
+    resolve: async (path: string) => {
+      if (confinementError) throw confinementError
+      confinedPaths.push(path.replaceAll('\\', '/'))
+      return `${root}/${path}`
+    },
+  }),
 }))
 
 mock.module('@infrastructure/io', () => ({
@@ -89,7 +108,7 @@ mock.module('../shared/source.cleanup', () => ({
   ...cleanupQueries,
   deleteSourceFiles: async (_root: string, files: string[]) => {
     deletedFiles = files
-    return {cleaned: files.length, errors: 0}
+    return {cleaned: files.length - deleteErrors, errors: deleteErrors}
   },
 }))
 
@@ -120,12 +139,19 @@ beforeEach(() => {
   schedulerInstalled = true
   schedulerUninstalled = false
   crucibleDirRemoved = false
+  removedPaths = []
+  leftEntries = []
+  unreadableEntries = []
+  deleteErrors = 0
+  confinementError = undefined
+  confinedPaths = []
   deletedFiles = []
   keyRemovalPlanned = undefined
   keyRemovalCommitted = false
   keyRemovalPlans = 0
   filesDeletedBeforeKeys = false
   delete mockSyncState.files['.claude/settings.local.json']
+  delete mockSyncState.files['.factory/droids/mine.md']
   mockConfig = {
     version: '1',
     harnesses: [{id: 'cursor', enabled: true}],
@@ -186,11 +212,78 @@ describe('runUninstall', () => {
     expect(deletedFiles).toEqual(['.claude/rules/deploy.md'])
   })
 
+  it('keeps synced files that were there before forge and names them', async () => {
+    mockSyncState.files['.factory/droids/mine.md'] = {
+      hash: 'c'.repeat(64),
+      sourceName: 'default',
+      baseline: 'installed',
+      preexisting: true,
+    }
+    await runUninstall({yes: true})
+
+    expect(deletedFiles).toEqual(['.claude/rules/deploy.md'])
+    const dim = rendererCalls.filter((c) => c.method === 'renderDim').map((c) => String(c.args[0]))
+    expect(dim).toContain(
+      'Kept 1 synced file(s) that were there before forge first synced them: .factory/droids/mine.md',
+    )
+  })
+
+  it("removes only forge's own paths under .crucible and names what is left", async () => {
+    leftEntries = ['.crucible/forge/logs', '.crucible/forge/reports']
+    await runUninstall({yes: true})
+
+    expect(removedPaths.map((path) => path.replaceAll('\\', '/')).sort()).toEqual([
+      '.crucible/compile',
+      '.crucible/forge.config.yaml',
+      '.crucible/forge.lock',
+      '.crucible/forge/compile',
+      '.crucible/forge/forge.lock',
+      '.crucible/forge/plugins',
+      '.crucible/plugins',
+      '.crucible/sync-state.json',
+    ])
+    const dim = rendererCalls.filter((c) => c.method === 'renderDim').map((c) => String(c.args[0]))
+    expect(dim).toContain(
+      'Kept files forge does not remove on uninstall: .crucible/forge/logs, .crucible/forge/reports',
+    )
+  })
+
   it('skips scheduler when not installed', async () => {
     schedulerInstalled = false
     await runUninstall()
 
     expect(schedulerUninstalled).toBe(false)
     expect(crucibleDirRemoved).toBe(true)
+  })
+
+  it('refuses a path that leads through a symlink before prompting or changing anything', async () => {
+    confinementError = new Error('Unsafe path ".crucible/forge/plugins": symlink/reparse point below root')
+
+    await expect(runUninstall()).rejects.toThrow('symlink/reparse point below root')
+
+    expect(confirmCalls).toBe(0)
+    expect(schedulerUninstalled).toBe(false)
+    expect(keyRemovalCommitted).toBe(false)
+    expect(deletedFiles).toEqual([])
+    expect(crucibleDirRemoved).toBe(false)
+  })
+
+  it('checks every forge path and every created synced file before the prompt', async () => {
+    confirmResponse = false
+    await runUninstall()
+    expect(confinedPaths).toContain('.crucible/forge/plugins')
+    expect(confinedPaths).toContain('.claude/rules/deploy.md')
+  })
+
+  it('warns about synced files it could not remove and directories it could not list', async () => {
+    deleteErrors = 1
+    unreadableEntries = ['.crucible (EACCES)']
+    await runUninstall({yes: true})
+
+    const warnings = rendererCalls.filter((c) => c.method === 'renderWarning').map((c) => String(c.args[0]))
+    expect(warnings).toEqual([
+      'Could not remove 1 synced file(s); they are still on disk.',
+      'Could not list .crucible (EACCES) to check what is left; it may still hold files forge did not remove.',
+    ])
   })
 })

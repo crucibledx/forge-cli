@@ -1,5 +1,10 @@
 import type {Source} from '@domain/config/types'
-import {deleteSourceFiles, getFilesForSource, removeSourceFromState} from '@application/commands/shared/source.cleanup'
+import {
+  deleteSourceFiles,
+  getFilesForSource,
+  releasePreexistingFiles,
+  removeSourceFromState,
+} from '@application/commands/shared/source.cleanup'
 import {configureSource, promptNewSource, SOURCE_PROMPT_MESSAGES} from '@application/commands/shared/source.prompt'
 import * as prompts from '@infrastructure/cli/prompts'
 import * as renderer from '@infrastructure/cli/renderer'
@@ -116,24 +121,22 @@ const removeSource: ActionHandler = async (sources: Source[], projectRoot: strin
   return sources.filter((s) => s.name !== sourceName)
 }
 
+// Files that were there before forge are never deleted, but always stop being tracked.
 async function cleanupSourceFiles(projectRoot: string, sourceName: string): Promise<void> {
   const M = SOURCE_MESSAGES
   const syncState = await loadSyncState(projectRoot)
   const filePaths = getFilesForSource(syncState, sourceName)
+  let updatedState = releasePreexistingFiles(syncState, sourceName)
 
-  if (filePaths.length === 0) return
+  const shouldClean =
+    filePaths.length > 0 && (await prompts.confirm({message: M.cleanFiles(filePaths.length), initialValue: true}))
 
-  const shouldClean = await prompts.confirm({
-    message: M.cleanFiles(filePaths.length),
-    initialValue: true,
-  })
-
-  if (!shouldClean) return
-
-  const {cleaned} = await deleteSourceFiles(projectRoot, filePaths)
-  const updatedState = removeSourceFromState(syncState, sourceName)
-  await writeSyncState(projectRoot, updatedState)
-  renderer.renderSuccess(M.cleaned(cleaned))
+  if (shouldClean) {
+    const {cleaned} = await deleteSourceFiles(projectRoot, filePaths)
+    updatedState = removeSourceFromState(syncState, sourceName)
+    renderer.renderSuccess(M.cleaned(cleaned))
+  }
+  if (updatedState !== syncState) await writeSyncState(projectRoot, updatedState)
 }
 
 const actionHandlers: Record<string, ActionHandler> = {

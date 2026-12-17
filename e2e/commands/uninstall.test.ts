@@ -3,15 +3,17 @@
  */
 
 import {existsSync} from 'node:fs'
-import {mkdir, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises'
+import {dirname, join} from 'node:path'
 
 import {snapshot} from '@test-helpers/snapshot'
 import {describe, expect, it} from 'bun:test'
 
+import {STATE_PATH} from '@domain/config/paths'
 import {hashContent} from '@domain/sync/state'
-import {buildConfigYaml, writeConfig} from '@e2e/fixtures'
+import {buildConfigYaml, writeConfig, writeSourceTree} from '@e2e/fixtures'
 import {
+  configFilePath,
   crucibleDirPath,
   N,
   runCommand,
@@ -125,4 +127,86 @@ describe('forge uninstall', () => {
       },
       TIMEOUT_MS,
     )
+
+  it(
+    'refuses a symlink in the middle of a forge path before prompting or changing anything, leaving its target alone',
+    async () => {
+      const dir = join(getDir(), 'project')
+      const outside = join(getDir(), 'outside')
+      await writeConfig(dir, buildConfigYaml({assistants: ['cursor']}))
+      for (const file of ['plugins/p/1.0.0/a.md', 'forge.lock', 'compile/manifest.json', 'logs/keep.jsonl']) {
+        await mkdir(dirname(join(outside, file)), {recursive: true})
+        await writeFile(join(outside, file), 'sentinel')
+      }
+      await symlink(outside, join(dir, '.crucible', 'forge'), process.platform === 'win32' ? 'junction' : 'dir')
+      const synced = join(dir, '.claude', 'rules', 'deploy.md')
+      await mkdir(dirname(synced), {recursive: true})
+      await writeFile(synced, '# Deploy')
+      await writeFile(
+        join(dir, STATE_PATH),
+        JSON.stringify({
+          lastSync: '',
+          files: {'.claude/rules/deploy.md': {hash: hashContent('# Deploy'), sourceName: 'default'}},
+        }),
+      )
+      const before = await snapshot(outside)
+
+      const result = await runCommand(dir, 'uninstall', ['--yes'])
+
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain('symlink/reparse point below root')
+      expect(await snapshot(outside)).toEqual(before)
+      expect(existsSync(configFilePath(dir))).toBe(true)
+      expect(existsSync(synced)).toBe(true)
+    },
+    TIMEOUT_MS,
+  )
+})
+
+describe('forge uninstall keeps what was there before forge (#163)', () => {
+  it(
+    "keeps adopted droids and other tools' files after a global sync, and sync stops tracking an adopted droid its source drops",
+    async () => {
+      const home = getDir()
+      const sourceDir = join(home, 'setup')
+      const droids = join(home, '.factory', 'droids')
+      const other = join(home, '.crucible', 'other-tool', 'data.json')
+      await writeSourceTree(sourceDir, {agents: {'mine.md': '# Mine\n', 'old.md': '# Old\n', 'new.md': '# New\n'}})
+      await mkdir(droids, {recursive: true})
+      await writeFile(join(droids, 'mine.md'), '# Mine\n')
+      await writeFile(join(droids, 'old.md'), '# Old\n')
+      await mkdir(dirname(other), {recursive: true})
+      await writeFile(other, '{}\n')
+      await writeConfig(
+        home,
+        buildConfigYaml({assistants: ['droid'], localSource: {path: sourceDir}, sync: {keep_local: false}}),
+      )
+      const run = (...args: string[]) => runCommand(home, '--global', args, {HOME: home})
+
+      expect((await run('sync')).exitCode).toBe(0)
+      const state = JSON.parse(await readFile(join(home, STATE_PATH), 'utf8'))
+      expect(state.files['.factory/droids/mine.md'].preexisting).toBe(true)
+      expect(state.files['.factory/droids/old.md'].preexisting).toBe(true)
+      expect(state.files['.factory/droids/new.md'].preexisting).toBeUndefined()
+
+      await rm(join(sourceDir, 'agents', 'old.md'))
+      const dropped = await run('sync')
+      expect(dropped.exitCode).toBe(0)
+      expect(dropped.output).toContain('.factory/droids/old.md  (removed from source; kept, it existed before forge)')
+      expect(await readFile(join(droids, 'old.md'), 'utf8')).toBe('# Old\n')
+      expect(JSON.parse(await readFile(join(home, STATE_PATH), 'utf8')).files['.factory/droids/old.md']).toBeUndefined()
+
+      const uninstall = await run('uninstall', '--yes')
+      expect(uninstall.exitCode).toBe(0)
+      expect(uninstall.output).toContain(M.preexistingKept(['.factory/droids/mine.md']))
+      expect(await readFile(join(droids, 'mine.md'), 'utf8')).toBe('# Mine\n')
+      expect(await readFile(join(droids, 'old.md'), 'utf8')).toBe('# Old\n')
+      expect(existsSync(join(droids, 'new.md'))).toBe(false)
+      expect(existsSync(join(home, STATE_PATH))).toBe(false)
+      expect(existsSync(configFilePath(home))).toBe(false)
+      expect(await readFile(other, 'utf8')).toBe('{}\n')
+      expect(uninstall.output).toMatch(/Kept files forge does not remove on uninstall: .*\.crucible\/other-tool\n/)
+    },
+    TIMEOUT_MS,
+  )
 })

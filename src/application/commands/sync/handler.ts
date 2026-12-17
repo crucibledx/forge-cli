@@ -400,6 +400,10 @@ export async function buildPlan(
       continue
     }
     if (config.keep_local) continue
+    if (entry.preexisting) {
+      summaries.push({targetPath: path, sourcePath: '', harnessId: owner.id, status: S.RELEASED})
+      continue
+    }
     try {
       const existing = await read(path)
       const changed = existing !== null && (entry.baseline !== 'installed' || hashContent(existing) !== entry.hash)

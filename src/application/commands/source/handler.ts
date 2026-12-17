@@ -9,6 +9,7 @@ import {
   countFilesForSource,
   deleteSourceFiles,
   getFilesForSource,
+  releasePreexistingFiles,
   removeSourceFromState,
 } from '../shared/source.cleanup'
 import {configureSource, promptNewSource} from '../shared/source.prompt'
@@ -132,9 +133,10 @@ export async function runSourceRemove(): Promise<void> {
   })
   if (!confirmed) return
 
-  // Clean synced files
+  // Clean synced files. Files that were there before forge are never deleted, but always stop being tracked.
   const syncState = await loadSyncState(projectRoot)
   const filePaths = getFilesForSource(syncState, sourceName)
+  let updatedState = releasePreexistingFiles(syncState, sourceName)
 
   if (filePaths.length > 0) {
     const shouldClean = await prompts.confirm({
@@ -144,8 +146,7 @@ export async function runSourceRemove(): Promise<void> {
 
     if (shouldClean) {
       const result = await deleteSourceFiles(projectRoot, filePaths)
-      const updatedState = removeSourceFromState(syncState, sourceName)
-      await writeSyncState(projectRoot, updatedState)
+      updatedState = removeSourceFromState(syncState, sourceName)
 
       if (result.errors > 0) {
         renderer.renderWarning(M.remove.cleanFailed(result.cleaned, result.errors))
@@ -156,6 +157,7 @@ export async function runSourceRemove(): Promise<void> {
   } else {
     renderer.renderDim(M.remove.nothingToClean)
   }
+  if (updatedState !== syncState) await writeSyncState(projectRoot, updatedState)
 
   // Remove source from config
   const updated = {...config, sources: config.sources.filter((s) => s.name !== sourceName)}

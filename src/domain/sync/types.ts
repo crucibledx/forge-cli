@@ -30,6 +30,8 @@ export const SYNC_FILE_STATUSES = {
   NO_CHANGE: 'no_change',
   SKIPPED: 'skipped',
   DELETED: 'deleted',
+  /** Dropped by its source but kept on disk, untracked, because it existed before forge tracked it. */
+  RELEASED: 'released',
   ERROR: 'error',
 } as const
 
