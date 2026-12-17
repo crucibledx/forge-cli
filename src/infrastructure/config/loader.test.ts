@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import {getProjectConfigPath, loadProjectConfig, projectConfigExists} from './loader'
+import {getProjectConfigPath, loadProjectConfig, projectConfigExists, readProjectConfig} from './loader'
 
 const getDir = useTmpDir('config_loader')
 
@@ -69,6 +69,18 @@ describe('loadProjectConfig', () => {
       'utf-8',
     )
     expect(loadProjectConfig(dir)).rejects.toThrow()
+  })
+})
+
+describe('readProjectConfig', () => {
+  it('returns the parsed config with the keys its schema dropped', async () => {
+    const dir = getDir()
+    await mkdir(join(dir, '.crucible'), {recursive: true})
+    await writeFile(join(dir, '.crucible', 'forge.config.yaml'), VALID_PROJECT_YAML + '\ntargets: []\n', 'utf-8')
+    const result = await readProjectConfig(dir)
+    expect(result!.config).toEqual((await loadProjectConfig(dir))!)
+    expect(result!.config).not.toHaveProperty('targets')
+    expect(result!.ignoredKeys).toEqual(['targets'])
   })
 })
 

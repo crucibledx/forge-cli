@@ -5,7 +5,8 @@ import {describe, expect, it, mock, spyOn} from 'bun:test'
 const mockProjectConfig = {version: '1', harnesses: [], sources: []}
 
 mock.module('@infrastructure/config', () => ({
-  loadProjectConfig: async (root: string) => (root === '/has-project' ? mockProjectConfig : null),
+  readProjectConfig: async (root: string) =>
+    root === '/has-project' ? {config: mockProjectConfig, ignoredKeys: ['targets']} : null,
   loadSyncState: async () => ({lastSync: '', files: {}}),
   projectConfigExists: (root: string) => root === '/has-project',
 }))
@@ -72,12 +73,14 @@ describe('standaloneIO', () => {
       const {standaloneIO} = await import('./index')
       const ctx = await standaloneIO.buildContext('/has-project')
       expect(ctx.projectConfig).toEqual(mockProjectConfig)
+      expect(ctx.ignoredConfigKeys).toEqual(['targets'])
     })
 
     it('sets projectConfig to null when config does not exist', async () => {
       const {standaloneIO} = await import('./index')
       const ctx = await standaloneIO.buildContext('/no-project')
       expect(ctx.projectConfig).toBeNull()
+      expect(ctx.ignoredConfigKeys).toEqual([])
     })
   })
 })

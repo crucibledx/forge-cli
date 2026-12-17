@@ -42,6 +42,7 @@ import type {ReportService} from '@infrastructure/report'
 import {loadSourceFiles} from '@infrastructure/source'
 import {setTelemetryContext} from '@infrastructure/telemetry'
 
+import {SHARED_MESSAGES} from '../shared'
 import {CommandError} from '../types'
 import {SafetyError} from './errors'
 import {SYNC_MESSAGES as M} from './messages'
@@ -85,6 +86,8 @@ export async function runSyncWithDependencies(
     const context = await service.buildContext(boundary.root)
     config = context.projectConfig ?? undefined
     if (!config) throw new CommandError(M.errors.noConfig, M.errors.noConfigHint)
+    if (context.ignoredConfigKeys?.length)
+      renderer.renderWarning(SHARED_MESSAGES.ignoredConfigKeys(context.ignoredConfigKeys))
     const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
     // A previous plugin install makes an empty config valid: this run removes what the install left.
     validateConfig(config, true, await pluginInstallExists(boundary.root, scope))

@@ -10,6 +10,7 @@ import {HEALTH_MESSAGES as M} from './messages'
 let rendererCalls: Array<{method: string; args: unknown[]}> = []
 let mockHasConfig = true
 let mockLatestReport: unknown = null
+let mockIgnoredKeys: string[] = []
 
 const track =
   (method: string) =>
@@ -54,6 +55,7 @@ mock.module('@infrastructure/io', () => ({
         ? {harnesses: [{id: 'claude-code', enabled: true}], sources: [], sync: {schedule: '0 9 * * 1'}}
         : null,
       hasProjectConfig: mockHasConfig,
+      ignoredConfigKeys: mockIgnoredKeys,
     }),
   },
 }))
@@ -110,6 +112,7 @@ beforeEach(() => {
   rendererCalls = []
   mockHasConfig = true
   mockLatestReport = null
+  mockIgnoredKeys = []
 })
 
 afterEach(() => {
@@ -157,5 +160,16 @@ describe('runHealth', () => {
     const dimCalls = rendererCalls.filter((c) => c.method === 'renderDim')
     expect(dimCalls.some((c) => (c.args[0] as string).includes('0 configured'))).toBe(true)
     expect(dimCalls.some((c) => (c.args[0] as string).includes('claude-code'))).toBe(true)
+  })
+
+  it('warns about config keys forge does not read, only when there are some', async () => {
+    await runHealth({} as never)
+    expect(rendererCalls.filter((c) => c.method === 'renderWarning')).toEqual([])
+
+    mockIgnoredKeys = ['targets', 'sync.conflict_strategy']
+    await runHealth({} as never)
+    expect(rendererCalls.filter((c) => c.method === 'renderWarning').map((c) => c.args[0])).toEqual([
+      'forge.config.yaml has keys forge does not read; they have no effect: targets, sync.conflict_strategy',
+    ])
   })
 })
