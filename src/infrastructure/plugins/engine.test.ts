@@ -426,7 +426,7 @@ describe('compile units (spec 0005 §1, §5)', () => {
     })
     const entry = changed.lock.plugins[0]
     expect(entry.emitted?.droid).toMatch(/^1\.0\.0\+c\.[0-9a-f]{8}$/)
-    expect(entry.emitted?.['claude-code']).toMatch(/^1\.0\.0-c\.[0-9a-f]{8}$/)
+    expect(entry.emitted?.['claude-code']).toMatch(/^1\.0\.0-c-[0-9a-f]{8}$/)
     // The emitted version is the source version suffixed by the first 8 hex of the unstamped tree's hash,
     // recomputed here from the acquired package without the engine's own stamping code.
     const unstamped = {

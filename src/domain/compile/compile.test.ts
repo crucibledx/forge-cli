@@ -56,8 +56,24 @@ describe('emitted version (spec 0005 §5)', () => {
   })
 
   it('prerelease style appends to the prerelease and keeps source build metadata', () => {
-    expect(emittedVersion('1.2.3', 'deadbee5', 'prerelease')).toBe('1.2.3-c.deadbee5')
-    expect(emittedVersion('1.2.3-rc.1+vendor.1', 'deadbee5', 'prerelease')).toBe('1.2.3-rc.1.c.deadbee5+vendor.1')
+    expect(emittedVersion('1.2.3', 'deadbee5', 'prerelease')).toBe('1.2.3-c-deadbee5')
+    expect(emittedVersion('1.2.3-rc.1+vendor.1', 'deadbee5', 'prerelease')).toBe('1.2.3-rc.1.c-deadbee5+vendor.1')
+  })
+
+  it('stays SemVer for an all-digit suffix with a leading zero, in both styles', () => {
+    // The regular expression suggested at semver.org, independent of the plugin schema's SEMVER.
+    const semver =
+      /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
+    const cases: Array<[string, string, 'build' | 'prerelease', string]> = [
+      ['1.0.0', '01234567', 'prerelease', '1.0.0-c-01234567'],
+      ['1.0.0-rc.1+vendor.1', '00000000', 'prerelease', '1.0.0-rc.1.c-00000000+vendor.1'],
+      ['1.0.0', '01234567', 'build', '1.0.0+c.01234567'],
+    ]
+    for (const [source, suffix, style, expected] of cases) {
+      expect(emittedVersion(source, suffix, style)).toBe(expected)
+      expect(semver.test(expected)).toBe(true)
+    }
+    expect(semver.test('1.0.0-c.01234567')).toBe(false)
   })
 
   it('refuses a non-SemVer source version', () => {
@@ -383,10 +399,10 @@ describe('COMPILER_VERSION guard (spec 0005 §5)', () => {
       expect.stringMatching(/^1\.0\.0\+c\.[0-9a-f]{8}$/),
     ])
     expect(harnesses['claude-code'].stamped.map((entry) => entry.version)).toEqual([
-      expect.stringMatching(/^2\.1\.0-c\.[0-9a-f]{8}$/),
-      expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}\+vendor\.1$/),
-      expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}$/),
-      expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^2\.1\.0-c-[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}\+vendor\.1$/),
+      expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}$/),
     ])
     for (const entry of harnesses.droid.stamped)
       expect(entry.files.some((line) => line.startsWith('plugin/.claude-plugin/plugin.json '))).toBe(true)

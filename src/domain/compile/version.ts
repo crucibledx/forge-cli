@@ -3,7 +3,7 @@ import {compare} from '../plugins/package'
 import type {DeliveredFiles} from '../plugins/types'
 
 /** Covers every byte compile and emit produce for a compiled harness; bump when either changes (§5). */
-export const COMPILER_VERSION = 6
+export const COMPILER_VERSION = 7
 
 /** SemVer 2.0.0 with the optional prerelease and build groups captured (same shape as SEMVER in the plugin schema). */
 const SEMVER_PARSE =
@@ -16,15 +16,19 @@ export type VersionSuffixStyle = (typeof VERSION_SUFFIX_STYLES)[keyof typeof VER
  * The emitted version of a compiled plugin (spec 0005 §5): the source version rebuilt from parsed SemVer fields
  * with the compile suffix appended. Build style keeps precedence: `1.2.3` → `1.2.3+c.deadbee5`,
  * `1.2.3+vendor.1` → `1.2.3+vendor.1.c.deadbee5`. Prerelease style appends to the prerelease instead and keeps
- * source build metadata: `1.2.3` → `1.2.3-c.deadbee5`, `1.2.3-rc.1+vendor.1` → `1.2.3-rc.1.c.deadbee5+vendor.1`.
+ * source build metadata: `1.2.3` → `1.2.3-c-deadbee5`, `1.2.3-rc.1+vendor.1` → `1.2.3-rc.1.c-deadbee5+vendor.1`.
+ * The prerelease tag is one hyphen-joined identifier: a separate all-digit hex identifier with a leading zero
+ * (`c.01234567`) is not SemVer, while build identifiers may have leading zeros.
  */
 export function emittedVersion(source: string, suffix: string, style: VersionSuffixStyle): string {
   const parsed = SEMVER_PARSE.exec(source)
   if (!parsed) throw new Error(`Cannot build an emitted version from non-SemVer source version: ${source}`)
   const [, major, minor, patch, prerelease, build] = parsed
-  const tag = `c.${suffix}`
-  const pre = style === VERSION_SUFFIX_STYLES.PRERELEASE ? (prerelease ? `${prerelease}.${tag}` : tag) : prerelease
-  const meta = style === VERSION_SUFFIX_STYLES.BUILD ? (build ? `${build}.${tag}` : tag) : build
+  const preTag = `c-${suffix}`
+  const buildTag = `c.${suffix}`
+  const pre =
+    style === VERSION_SUFFIX_STYLES.PRERELEASE ? (prerelease ? `${prerelease}.${preTag}` : preTag) : prerelease
+  const meta = style === VERSION_SUFFIX_STYLES.BUILD ? (build ? `${build}.${buildTag}` : buildTag) : build
   return `${major}.${minor}.${patch}${pre ? `-${pre}` : ''}${meta ? `+${meta}` : ''}`
 }
 

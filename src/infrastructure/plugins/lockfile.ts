@@ -17,6 +17,12 @@ export const PLUGIN_LOCK_PATHS: Record<PluginScope, string> = {
 }
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
+// forge 0.8.0 appended Claude Code's compile tag as `c.<8 hex>`, which is not SemVer when the hex is all digits with a
+// leading zero. A lock holding one stays readable, so the compiler version bump can recompile it and replace the value.
+const V080_PRERELEASE_TAG = /(?<=[-.])c\.(0\d{7})(?=\+|$)/
+const emittedVersion = z
+  .string()
+  .refine((value) => SEMVER.test(value) || SEMVER.test(value.replace(V080_PRERELEASE_TAG, 'c-$1')), 'Invalid')
 // A lock is read before the config is compared with it, so its git values must be as safe to pass to git.
 const gitValue = z
   .string()
@@ -37,7 +43,7 @@ const entrySchema = z
       .optional(),
     contentHash: hash,
     outputs: z.record(z.string(), hash),
-    emitted: z.record(z.string(), z.string().regex(SEMVER)).optional(),
+    emitted: z.record(z.string(), emittedVersion).optional(),
   })
   .strict()
 const compileEntrySchema = z.union([

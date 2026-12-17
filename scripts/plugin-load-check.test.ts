@@ -189,8 +189,8 @@ describe('plugin load check (spec 0004)', () => {
     expect(claudeInitAgents([{type: 'result'}], 'p')).toEqual([])
     expect(FIXTURES['crucible-loop'].agents).toHaveLength(5)
 
-    const lock = {plugins: [{name: 'p', version: '0.1.0', emitted: {'claude-code': '0.1.0-c.1234abcd'}}]}
-    expect(lockedVersion(lock, 'p', 'claude-code')).toBe('0.1.0-c.1234abcd')
+    const lock = {plugins: [{name: 'p', version: '0.1.0', emitted: {'claude-code': '0.1.0-c-1234abcd'}}]}
+    expect(lockedVersion(lock, 'p', 'claude-code')).toBe('0.1.0-c-1234abcd')
     expect(lockedVersion(lock, 'p', 'droid')).toBe('0.1.0')
     expect(lockedVersion(lock, 'q', 'droid')).toBeUndefined()
   })

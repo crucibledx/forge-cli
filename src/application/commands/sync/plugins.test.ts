@@ -1,5 +1,5 @@
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {join, sep} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it, spyOn} from 'bun:test'
@@ -212,7 +212,7 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
   })
 
   it('AC-18 (spec 0006) recompiles a lock entry from the previous compiler and says so', async () => {
-    expect(COMPILER_VERSION).toBe(6)
+    expect(COMPILER_VERSION).toBe(7)
     await writeHello()
     await commit(await plan())
     const lock = await readLock()
@@ -227,6 +227,43 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     await commit(recompiled)
     expect((await readLock()).compile.droid.compiler).toBe(COMPILER_VERSION)
     expect((await plan()).report?.compile).toEqual([])
+  })
+
+  it('reads a lock holding a forge 0.8.0 emitted version that is not SemVer and replaces it on the recompile', async () => {
+    // Every package changed, so each harness gets an emitted version.
+    const compileRun: typeof compile = (input) => ({
+      packages: input.packages.map((pkg) => ({pkg, changed: true})),
+      links: {},
+      components: [],
+      diagnostics: [],
+      budget: UNPRICED_BUDGET,
+      stored: [],
+    })
+    await writeHello()
+    await commit(await plan({compileRun}))
+    const lock = await readLock()
+    const valid = lock.plugins[0].emitted['claude-code']
+    expect(valid).toMatch(/^1\.0\.0-c-[0-9a-f]{8}$/)
+    // forge 0.8.0 (compiler 6) wrote `c.<hex>`, invalid SemVer for an all-digit hash with a leading zero.
+    const legacy = '1.0.0-c.01234567'
+    const cacheDir = join(dir(), '.crucible', 'plugins', 'hello')
+    await rename(join(cacheDir, valid), join(cacheDir, legacy))
+    lock.plugins[0].emitted['claude-code'] = legacy
+    for (const harness of ['claude-code', 'droid']) lock.compile[harness].compiler = 6
+    await writeFile(lockPath(), JSON.stringify(lock, null, 2) + '\n')
+
+    const recompiled = await plan({compileRun})
+    const reason = `the compiler version changed (6 -> ${COMPILER_VERSION})`
+    expect(recompiled.report?.compile).toEqual([
+      {harness: 'claude-code', recompiled: reason},
+      {harness: 'droid', recompiled: reason},
+    ])
+    const legacyPrefix = join('.crucible', 'plugins', 'hello', legacy) + sep
+    expect(recompiled.prune.some((path) => path.startsWith(legacyPrefix))).toBe(true)
+    expect(files(recompiled).some((file) => file.path.startsWith(legacyPrefix))).toBe(false)
+    await commit(recompiled)
+    expect((await readLock()).plugins[0].emitted['claude-code']).toBe(valid)
+    expect((await plan({compileRun})).report?.compile).toEqual([])
   })
 
   it('refuses a lock written by a newer compiler before any write', async () => {
