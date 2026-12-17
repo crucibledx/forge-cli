@@ -1,4 +1,5 @@
 import {SHARED_MESSAGES} from '../shared'
+import {forgeCommand} from '../shared/scope'
 
 const chars = (count: number) => count.toLocaleString('en-US')
 
@@ -38,10 +39,16 @@ export const SYNC_MESSAGES = {
   errors: {
     ...SHARED_MESSAGES.errors,
     noSource: 'No source configured',
-    noSourceHint: 'Run `forge init` to configure a source',
-    noSourceHintExisting: 'Run `forge config` to add a source',
+    get noSourceHint() {
+      return `Run \`${forgeCommand('init')}\` to configure a source`
+    },
+    get noSourceHintExisting() {
+      return `Run \`${forgeCommand('config')}\` to add a source`
+    },
     noHarnesses: 'No harnesses enabled',
-    noHarnessesHint: 'Run `forge init` to configure harnesses',
+    get noHarnessesHint() {
+      return `Run \`${forgeCommand('init')}\` to configure harnesses`
+    },
     aliasUndoFailed:
       'Could not undo the `assistants:` → `harnesses:` key rename in .crucible/forge.config.yaml; the config is still valid.',
     sourceFetchFailed: (name: string, error: string) => `Failed to fetch source "${name}": ${error}`,
@@ -98,8 +105,9 @@ export const SYNC_MESSAGES = {
     duplicateBlocked: (d: DuplicateMessage) =>
       `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
       `enabling forge's "${d.forgeKey}" as well would make ${d.harness} load two copies. ${duplicateFix(d)}`,
-    duplicateBlockedHint:
-      "Apply one of those fixes and sync again, or run `forge sync --force` to enable forge's copy next to the other one.",
+    get duplicateBlockedHint() {
+      return `Apply one of those fixes and sync again, or run \`${forgeCommand('sync', '--force')}\` to enable forge's copy next to the other one.`
+    },
     nodeRequired: (plugins: string) =>
       `the generated Droid rules hook of ${plugins} spawns "node", but node is not on PATH on this machine`,
     nodeRequiredHint:

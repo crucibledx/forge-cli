@@ -9,16 +9,23 @@
  */
 
 import {HARNESS_PROMPT_MESSAGES as AP} from '@application/commands/shared/harness.prompt'
+import {configDisplayPath, forgeCommand} from '@application/commands/shared/scope'
 import {SOURCE_PROMPT_MESSAGES as SP} from '@application/commands/shared/source.prompt'
 
 export const INIT_MESSAGES = {
   intro: 'Forge — AI Environment Setup',
-  outro: 'Run `forge sync` to fetch shared skills',
-  outroNoSource: 'Done. Add a source to .crucible/forge.config.yaml to enable sync.',
+  get outro() {
+    return `Run \`${forgeCommand('sync')}\` to fetch shared skills`
+  },
+  get outroNoSource() {
+    return `Done. Add a source to ${configDisplayPath()} to enable sync.`
+  },
   outroCancelled: 'Cancelled — existing config preserved',
 
   detected: 'Detected:',
-  configExists: 'Existing .crucible/forge.config.yaml found. Edit it manually or run `forge config`.',
+  get configExists() {
+    return `Existing ${configDisplayPath()} found. Edit it manually or run \`${forgeCommand('config')}\`.`
+  },
   configWrittenTo: (path: string) => `Config written to ${path}`,
 
   harnesses: {
@@ -41,7 +48,9 @@ export const INIT_MESSAGES = {
   },
 
   sync: {
-    runNow: 'Run forge sync now?',
+    get runNow() {
+      return `Run ${forgeCommand('sync')} now?`
+    },
   },
 
   flags: {
