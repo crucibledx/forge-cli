@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'bun:test'
 
-import {fixtureFiles, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
+import {CRUCIBLE_LOOP_DIR, fixtureFiles} from '@e2e/fixtures/plugin-packages'
 
 import {buildPluginPackage} from '../plugins/package'
 import type {PluginComponent, PluginHarnessId} from '../plugins/types'
@@ -330,19 +330,21 @@ describe('AC-9 normalize tables (spec 0005 §3)', () => {
 })
 
 describe('AC-17 a component in the target harness format is native (spec 0006 §5)', () => {
-  it("delivers native-droid's droids byte-identical to Droid, Droid tool names included", () => {
-    const manifest = {name: 'native-droid', version: '1.0.0', forge: {}}
-    const pkg = buildPluginPackage(manifest, fixtureFiles(NATIVE_DROID_DIR), PLUGIN_LAYOUTS.DROID)
+  it("delivers crucible-loop's droids byte-identical to Droid, verifier included", () => {
+    const files = fixtureFiles(CRUCIBLE_LOOP_DIR)
+    const manifest = {name: 'crucible-loop', version: '1.0.0', forge: {}}
+    const pkg = buildPluginPackage(manifest, files, PLUGIN_LAYOUTS.DROID)
     const agents = pkg.components.droid.filter((component) => component.kind === 'agent')
-    expect(agents.map((component) => component.name)).toEqual(['reviewer', 'worker'])
+    expect(agents.map((component) => component.name)).toContain('verifier')
     for (const component of agents) {
       const input: UnitComponent = {...unit('agent', component.name, ''), component}
       const out = droid(input)
       expect(out.component).toBe(component)
       expect(out.diagnostics).toEqual([])
     }
-    expect(textOf({...unit('agent', 'reviewer', ''), component: agents[0]})).toContain(
-      "tools: ['Read', 'Grep', 'Glob', 'LS', 'Execute']\n",
+    const verifier = agents.find((component) => component.name === 'verifier')!
+    expect(textOf({...unit('agent', 'verifier', ''), component: verifier})).toContain(
+      'tools: ["Read", "Grep", "Glob", "LS", "Execute"]\n',
     )
   })
 
@@ -352,5 +354,82 @@ describe('AC-17 a component in the target harness format is native (spec 0006 §
     expect(textOf(out)).toBe(text)
     expect(out.diagnostics).toEqual([])
     expect(codes(droid(unit('agent', 'd', text)))).toEqual([D.TOOLS_MAPPED])
+  })
+})
+
+describe('AC-24 deny lists before mapping (spec 0006 §5)', () => {
+  const agent = (frontmatter: string) => `---\nname: a\ndescription: A.\n${frontmatter}\n---\nBody\n`
+  const cases: Array<[string, string, string]> = [
+    [
+      'a denied tool',
+      'tools: Read, Bash\ndisallowedTools: Bash',
+      'tools mapped to Read; removed Bash (disallowedTools)',
+    ],
+    [
+      'a tool denied by a scoped entry',
+      'tools: [Read, Bash]\ndisallowedTools: Bash(git push *)',
+      'tools mapped to Read; removed Bash (disallowedTools)',
+    ],
+  ]
+  it.each(cases)('removes %s before mapping, never mapping it to Execute', (_name, frontmatter, message) => {
+    for (const dialect of [undefined, 'claude-code'] as const) {
+      const out = droid(unit('agent', 'a', agent(frontmatter), '', dialect))
+      expect(splitFrontmatter(primaryFile(out.component)!.content).data.tools).toEqual(['Read'])
+      expect(out.diagnostics).toEqual([{code: D.TOOLS_MAPPED, severity: 'warning', message}])
+    }
+  })
+
+  it('makes an agent whose every tool is denied invalid, with no emitted file', () => {
+    const out = droid(unit('agent', 'a', agent('tools: Bash, Write\ndisallowedTools: [Bash, Write]')))
+    expect(out).toMatchObject({status: COMPILE_STATUSES.INVALID, emit: false})
+    expect(out.diagnostics).toEqual([
+      {
+        code: D.TOOLS_UNMAPPED,
+        severity: 'error',
+        message: 'every listed tool is denied by disallowedTools; an empty tools list would allow every tool',
+      },
+    ])
+  })
+
+  it('makes an agent invalid when its denied tools cannot be removed by a targeted edit', () => {
+    const text = agent('tools: &t [Read, Grep]\ndisallowedTools: Read\nmetadata: {originalTools: *t}')
+    const out = droid(unit('agent', 'a', text))
+    expect(out).toMatchObject({status: COMPILE_STATUSES.INVALID, emit: false})
+    expect(out.diagnostics.at(-1)).toEqual({
+      code: D.TOOLS_UNMAPPED,
+      severity: 'error',
+      message:
+        'disallowedTools Read cannot be removed from tools without changing other frontmatter bytes; delivered as ' +
+        'is, the agent would be granted them',
+    })
+    const allowed = droid(unit('agent', 'a', agent('tools: &t [Read, Bash]\nmetadata: {originalTools: *t}')))
+    expect(allowed).toMatchObject({status: COMPILE_STATUSES.LISTED, emit: true})
+    expect(codes(allowed)).toContain(D.FRONTMATTER_INVALID)
+  })
+
+  it('warns that a deny list without tools is not enforced, and leaves the file alone', () => {
+    const text = agent('disallowedTools: Bash, WebFetch')
+    const out = droid(unit('agent', 'a', text))
+    expect(textOf(out)).toBe(text)
+    expect(out.diagnostics).toEqual([
+      {
+        code: D.DENY_LIST_IGNORED,
+        severity: 'warning',
+        message: 'disallowedTools Bash, WebFetch not enforced: Droid has no deny list',
+      },
+    ])
+  })
+
+  it('reaches Claude Code byte-identical in every case', () => {
+    for (const frontmatter of [
+      'tools: Read, Bash\ndisallowedTools: Bash',
+      'tools: Bash\ndisallowedTools: Bash',
+      'disallowedTools: Bash',
+    ]) {
+      const input = unit('agent', 'a', agent(frontmatter))
+      const [out] = normalize([input], CLAUDE, 'claude-code')
+      expect(out.component).toBe(input.component)
+      expect(out.diagnostics).toEqual([])
+    }
   })
 })

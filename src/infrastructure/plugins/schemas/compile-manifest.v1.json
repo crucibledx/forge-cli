@@ -91,6 +91,7 @@
             "model-mapped",
             "tools-mapped",
             "tools-unmapped",
+            "deny-list-ignored",
             "duplicate",
             "near-duplicate",
             "description-minified",

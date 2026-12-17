@@ -1,11 +1,13 @@
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
+import {droidHooksForClaude, isDialectConfig, rewriteDroidVariables} from '../dialect'
 import {isBareHookMap} from '../hooks'
-import type {DeliveredFiles, PluginFile, PluginPackage} from '../types'
+import type {DeliveredFiles, PluginComponent, PluginFile, PluginPackage} from '../types'
 import {PLUGIN_HARNESSES} from '../types'
 import {emitCanonical, mapPluginVariables, sortPluginFiles, textFile} from './canonical'
 
 const HOOKS_FILE = 'hooks/hooks.json'
 const decoder = new TextDecoder()
+const encoder = new TextEncoder()
 
 /** The forge-owned rule file a Claude Code plugin rule becomes, in `.claude/rules/` or `~/.claude/rules/`. */
 export const claudeRuleFileName = (plugin: string, rule: string) => `${plugin}--${rule}.md`
@@ -14,8 +16,9 @@ export const claudeRuleFileName = (plugin: string, rule: string) => `${plugin}--
  * The `claude` emitter: the canonical layout plus `.lsp.json`, with rules delivered as rule files outside the plugin
  * (`paths` frontmatter kept), settings dropped and a bare hooks event map wrapped in `{"hooks": …}`.
  */
-export function emitClaude(pkg: PluginPackage): DeliveredFiles {
-  const components = pkg.components[PLUGIN_HARNESSES.CLAUDE_CODE]
+export function emitClaude(source: PluginPackage): DeliveredFiles {
+  const components = source.components[PLUGIN_HARNESSES.CLAUDE_CODE].map(fromDroid)
+  const pkg = {...source, components: {...source.components, [PLUGIN_HARNESSES.CLAUDE_CODE]: components}}
   const lsp = components
     .filter((component) => component.kind === K.LSP)
     .map((component) =>
@@ -36,6 +39,23 @@ export function emitClaude(pkg: PluginPackage): DeliveredFiles {
     plugin: sortPluginFiles([...canonical, ...lsp]),
     claudeRules: sortPluginFiles(claudeRules),
   }
+}
+
+/**
+ * Spec 0006 §4: a Droid-dialect component's JSON config with Droid's variables renamed, and its hooks without the
+ * groups and `commandRegex` Claude Code cannot honor. Droid sets both variable names, so only Claude's copy changes.
+ */
+function fromDroid(component: PluginComponent): PluginComponent {
+  if (component.dialect !== PLUGIN_HARNESSES.DROID) return component
+  const files = component.files.map((file) => {
+    if (!isDialectConfig(component, file)) return file
+    const text = rewriteDroidVariables(decoder.decode(file.content))
+    if (component.kind !== K.HOOK) return {...file, content: encoder.encode(text)}
+    const document: unknown = JSON.parse(text)
+    const {changed} = droidHooksForClaude(document)
+    return {...file, content: encoder.encode(changed ? JSON.stringify(document, null, 2) + '\n' : text)}
+  })
+  return {...component, files}
 }
 
 /** Claude Code fails to load a `hooks.json` without the `{"hooks": …}` wrapper; a wrapped file keeps its bytes. */

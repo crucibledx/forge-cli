@@ -1,9 +1,9 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
+import {dialectEntries} from './dialect'
 import {hasBareHookMap} from './hooks'
-import {deliveredHarnesses} from './native'
 import type {PluginComponent, PluginHarnessId, PluginManifest, PluginPackage, PortabilityEntry} from './types'
-import {PLUGIN_HARNESSES as H, PORTABILITY_STATUSES} from './types'
+import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES} from './types'
 
 type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'> | null
 const S = PORTABILITY_STATUSES
@@ -50,18 +50,20 @@ function manifestEntries(manifest: PluginManifest, harness: PluginHarnessId): Po
   ]
 }
 
-/** Per harness the package can be delivered to: a native package reaches only its own harness in this release. */
-export function portabilityReport(pkg: PluginPackage): Partial<Record<PluginHarnessId, PortabilityEntry[]>> {
+export function portabilityReport(pkg: PluginPackage): Record<PluginHarnessId, PortabilityEntry[]> {
   return Object.fromEntries(
-    deliveredHarnesses(pkg).map((harness) => [
+    PLUGIN_HARNESS_IDS.map((harness) => [
       harness,
       [
         ...manifestEntries(pkg.manifest, harness),
         ...pkg.components[harness].flatMap((component) => {
           const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
-          return entry ? [{kind: component.kind, name: component.name, ...entry}] : []
+          return [
+            ...(entry ? [{kind: component.kind, name: component.name, ...entry}] : []),
+            ...dialectEntries(component, harness).map((line) => ({kind: component.kind, ...line})),
+          ]
         }),
       ],
     ]),
-  )
+  ) as Record<PluginHarnessId, PortabilityEntry[]>
 }

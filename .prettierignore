@@ -4,3 +4,5 @@ bun.lock
 src/infrastructure/plugins/schemas/
 # Canonical-JSON golden: byte-compared by the COMPILER_VERSION guard, never reformatted.
 src/domain/compile/golden/
+# Verbatim copy of crucibledx/factory-loop plugins/crucible-loop (spec 0006): its bytes are what forge must deliver.
+e2e/fixtures/plugins/crucible-loop/

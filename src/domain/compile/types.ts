@@ -18,6 +18,7 @@ export const DIAGNOSTIC_CODES = {
   MODEL_MAPPED: 'model-mapped',
   TOOLS_MAPPED: 'tools-mapped',
   TOOLS_UNMAPPED: 'tools-unmapped',
+  DENY_LIST_IGNORED: 'deny-list-ignored',
   DUPLICATE: 'duplicate',
   NEAR_DUPLICATE: 'near-duplicate',
   DESCRIPTION_MINIFIED: 'description-minified',

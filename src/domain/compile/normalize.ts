@@ -34,42 +34,67 @@ function splitTools(text: string): string[] {
 const toolList = (value: unknown): string[] =>
   (Array.isArray(value) ? value.map(String) : splitTools(String(value))).map((tool) => tool.trim()).filter(Boolean)
 
+/** A tool entry's name: a deny entry with a specifier (`Bash(git push *)`) denies the whole tool. */
+const toolName = (entry: string) => entry.replace(/\(.*$/s, '').trim()
+
+const UNMAPPED = 'no listed tool maps to a tool of this harness; an empty tools list would allow every tool'
+const ALL_DENIED = 'every listed tool is denied by disallowedTools; an empty tools list would allow every tool'
+
 /**
- * Model and tool mapping for an agent: `model` alias to `inherit`, `tools` through the harness's tool table. Returns
- * the frontmatter edits, or null when no tool in the list maps, which makes the agent `invalid`: an empty list would
- * allow every tool.
+ * Model and tool mapping for an agent: `model` alias to `inherit`, `tools` through the harness's tool table. Claude
+ * Code applies `disallowedTools` before `tools` and the target has no deny list, so denied tools leave the list
+ * before it is mapped (spec 0006 §5). Returns the frontmatter edits, or the reason the agent is `invalid` when no
+ * tool is left: an empty list would allow every tool.
  */
 function mapAgent(
   data: Record<string, unknown>,
   table: NormalizeTable,
   warn: (code: DiagnosticCode, message: string) => void,
-) {
+): {edits: Record<string, string | string[]>; removed: string[]} | string {
   const edits: Record<string, string | string[]> = {}
   if (table.modelAliases && typeof data.model === 'string' && table.modelAliases.includes(data.model)) {
     edits.model = 'inherit'
     warn(D.MODEL_MAPPED, `model "${data.model}" is a Claude Code alias; set to inherit`)
   }
   const tools = table.tools
-  if (!tools || data.tools === undefined || data.tools === null) return edits
-  if (typeof data.tools === 'string' && TOOL_CATEGORIES.has(data.tools.trim())) return edits
+  if (!tools) return {edits, removed: []}
+  const denied = missing(data.disallowedTools) ? [] : [...new Set(toolList(data.disallowedTools).map(toolName))]
+  if (data.tools === undefined || data.tools === null) {
+    if (denied.length)
+      warn(D.DENY_LIST_IGNORED, `disallowedTools ${denied.join(', ')} not enforced: Droid has no deny list`)
+    return {edits, removed: []}
+  }
+  if (typeof data.tools === 'string' && TOOL_CATEGORIES.has(data.tools.trim())) return {edits, removed: []}
   const listed = toolList(data.tools)
-  const mapped = [...new Set(listed.flatMap((tool) => (Object.hasOwn(tools, tool) ? [tools[tool]] : [])))]
-  if (!mapped.length) return null
-  const dropped = listed.filter((tool) => !Object.hasOwn(tools, tool))
+  const allowed = listed.filter((tool) => !denied.includes(toolName(tool)))
+  if (!allowed.length) return ALL_DENIED
+  const mapped = [...new Set(allowed.flatMap((tool) => (Object.hasOwn(tools, tool) ? [tools[tool]] : [])))]
+  if (!mapped.length) return UNMAPPED
+  const removed = denied.filter((name) => listed.some((tool) => toolName(tool) === name))
+  const dropped = allowed.filter((tool) => !Object.hasOwn(tools, tool))
   if (typeof data.tools === 'string' || mapped.join() !== listed.join()) {
     edits.tools = mapped
     warn(
       D.TOOLS_MAPPED,
       `tools mapped to ${mapped.join(', ')}` +
+        (removed.length ? `; removed ${removed.join(', ')} (disallowedTools)` : '') +
         (dropped.length ? `; dropped ${dropped.join(', ')} (no tool of the same reach)` : ''),
     )
   }
-  return edits
+  return {edits, removed}
 }
 
 const uneditable = (unit: UnitComponent, message: string): UnitComponent => ({
   ...unit,
   diagnostics: [...unit.diagnostics, {code: D.FRONTMATTER_INVALID, severity: 'warning', message}],
+})
+
+const invalidUnit = (unit: UnitComponent, diagnostics: CompileDiagnostic[], reason: string): UnitComponent => ({
+  ...unit,
+  status: COMPILE_STATUSES.INVALID,
+  reasons: [...unit.reasons, reason],
+  diagnostics: [...unit.diagnostics, ...diagnostics, {code: D.TOOLS_UNMAPPED, severity: 'error', message: reason}],
+  emit: false,
 })
 
 function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: PluginHarnessId): UnitComponent {
@@ -96,21 +121,20 @@ function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: Plugi
     warn(D.DESCRIPTION_MISSING, 'description is not a string; left as is')
   // A component from the harness's own extension folder, or a native file in its format, is written for it already.
   const native = unit.component.origin === VENDOR_NAMESPACES[harness] || unit.component.dialect === harness
-  const mapped = kind === K.AGENT && !native ? mapAgent(data, table, warn) : {}
-  if (mapped === null) {
-    const message = 'no listed tool maps to a tool of this harness; an empty tools list would allow every tool'
-    return {
-      ...unit,
-      status: COMPILE_STATUSES.INVALID,
-      reasons: [...unit.reasons, message],
-      diagnostics: [...unit.diagnostics, ...diagnostics, {code: D.TOOLS_UNMAPPED, severity: 'error', message}],
-      emit: false,
-    }
-  }
-  edits = {...edits, ...mapped}
+  const mapped = kind === K.AGENT && !native ? mapAgent(data, table, warn) : {edits: {}, removed: []}
+  if (typeof mapped === 'string') return invalidUnit(unit, diagnostics, mapped)
+  edits = {...edits, ...mapped.edits}
   if (!Object.keys(edits).length)
     return diagnostics.length ? {...unit, diagnostics: [...unit.diagnostics, ...diagnostics]} : unit
   const component = editFrontmatter(unit.component, file, edits)
+  // Left as is, the agent would keep tools its deny list removes, and the target has no deny list to stop them.
+  if (!component && mapped.removed.length)
+    return invalidUnit(
+      unit,
+      diagnostics,
+      `disallowedTools ${mapped.removed.join(', ')} cannot be removed from tools without changing other frontmatter ` +
+        'bytes; delivered as is, the agent would be granted them',
+    )
   if (!component) return uneditable(unit, 'frontmatter cannot be edited without changing other bytes; left as is')
   return {...unit, component, diagnostics: [...unit.diagnostics, ...diagnostics]}
 }

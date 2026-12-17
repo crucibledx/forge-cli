@@ -6,7 +6,6 @@ import type {
   EnabledCompileLockEntry,
   LockAction,
   PluginConfig,
-  PluginHarnessId,
   PluginLock,
   PluginLockEntry,
   PluginPackage,
@@ -20,7 +19,6 @@ import {
   LOCK_ACTIONS,
   lockedSource,
   NATIVE_MESSAGES,
-  PLUGIN_LAYOUTS,
   sourceWarnings,
 } from '@domain/plugins'
 
@@ -249,10 +247,6 @@ async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promis
   for (const harness of targeted) {
     if (!input.deliver[harness]) skipped.push({harness, reason: SKIP_REASONS.NO_PLUGIN_SUPPORT})
     else if (supported && !supported.includes(harness)) skipped.push({harness, reason: SKIP_REASONS.NOT_IN_MANIFEST})
-    else if (pkg.layout !== PLUGIN_LAYOUTS.AGENT_PLUGINS && harness !== pkg.layout)
-      throw new PluginValidationError(config.name, [
-        NATIVE_MESSAGES.crossHarness(pkg.layout, harness as PluginHarnessId),
-      ])
     else emitTargets.push(harness)
   }
   return {

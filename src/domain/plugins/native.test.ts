@@ -146,13 +146,10 @@ describe('AC-3 path mapping (spec 0006 §3)', () => {
     expect(pkg.warnings).toEqual([])
     expect(layoutLines(pkg)).toEqual([
       'layout: droid (.factory-plugin/plugin.json), read in place',
-      'droids/ → Droid droids',
+      'droids/ → Droid droids, Claude Code agents',
+      'agents/ → Claude Code agents only',
       'mcp.json → .mcp.json',
-      'Claude Code: not delivered from a droid plugin; cross-harness conversion is coming in the next release step',
-    ])
-    expect(layoutLines(build(fixtureFiles(NATIVE_CLAUDE_DIR), 'claude-code'))).toEqual([
-      'layout: claude-code (.claude-plugin/plugin.json), read in place',
-      'Droid: not delivered from a claude-code plugin; cross-harness conversion is coming in the next release step',
+      '.lsp.json → Claude Code only',
     ])
   })
 
@@ -216,6 +213,12 @@ describe('AC-3 path mapping (spec 0006 §3)', () => {
         expect(list).toEqual(['mcp mcp dev.crucibledx.forge claude-code .mcp.json'])
       const alone = build([manifestFile, file('mcp.json', SCHEMA_MCP)], layout)
       for (const list of Object.values(views(alone))) expect(list).toEqual(['mcp mcp dev.crucibledx.forge - mcp.json'])
+      // The layout lines name the harnesses the resolved components reach, not the layout's usual recipients.
+      const layoutLine = `layout: ${layout} (${manifestFile.path}), read in place`
+      expect(layoutLines(pkg)).toEqual(
+        layout === 'droid' ? [layoutLine, '.mcp.json → Droid and Claude Code'] : [layoutLine],
+      )
+      expect(layoutLines(alone)).toEqual([layoutLine, 'mcp.json → .mcp.json'])
       // Agent Plugins MCP: the emitter drops the $schema the Claude Code .mcp.json does not describe.
       const text = new TextDecoder().decode(emitClaude(alone).plugin.find((f) => f.path === '.mcp.json')!.content)
       expect(JSON.parse(text)).toEqual({mcpServers: {}})
