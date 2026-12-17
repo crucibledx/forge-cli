@@ -19,6 +19,11 @@ target is a later spec (0008); this one only reads.
 Supersedes 0006 §6, the `.codex-plugin/plugin.json` row of 0006 §1 with its `NativeLayoutUnsupported` error, and the
 Codex clause of 0006 AC-1 and AC-16 (0006 carries a note saying so). Ships in v0.9.0 as two PRs.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/ba1448bd6d98ec8b8c0ffba9dc1a19d09c55e9c5/forge/diagrams/dark/forge-codex-import.svg">
+  <img alt="Codex plugin sources: a Codex plugin is read in place, mapped onto the PluginPackage, compiled and emitted to Droid and Claude Code; what Codex never loads is reported, not delivered" src="https://github.com/crucibledx/assets/raw/ba1448bd6d98ec8b8c0ffba9dc1a19d09c55e9c5/forge/diagrams/light/forge-codex-import.svg">
+</picture>
+
 ## Problem
 
 Since v0.8.0, pointing forge at a Codex plugin fails:
@@ -279,8 +284,8 @@ first use); and these "Known differences" rows:
 
 Two PRs in v0.9.0 (milestone v0.9.0), each under ~1,500 changed lines; neither changes a schema. Part A lands after
 #136 (it reuses the manifest-less naming, the synthesized version and the new `NoPluginManifest` text), part B after
-#137 (compiler version 8). Diagram: a companion PR in `crucibledx/assets`
-(`forge/diagrams/{light,dark}/forge-codex-import.svg`), embedded here once it merges.
+#137 (compiler version 8). Diagram: [crucibledx/assets#38](https://github.com/crucibledx/assets/pull/38), linked
+at its head commit until it merges, then at `main`.
 
 - **Part A: read the layout.** §1–§4, §7, §8 except the hook rows, the interim hook drop (§3), the 0006 note, fixture
   `e2e/fixtures/plugins/native-codex/` (every §2 field and §3 path: nested skill, commands, `.app.json`,
