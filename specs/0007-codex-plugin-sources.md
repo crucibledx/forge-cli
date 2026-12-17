@@ -20,8 +20,8 @@ Supersedes 0006 §6, the `.codex-plugin/plugin.json` row of 0006 §1 with its `N
 Codex clause of 0006 AC-1 and AC-16 (0006 carries a note saying so). Ships in v0.9.0 as two PRs.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/ba1448bd6d98ec8b8c0ffba9dc1a19d09c55e9c5/forge/diagrams/dark/forge-codex-import.svg">
-  <img alt="Codex plugin sources: a Codex plugin is read in place, mapped onto the PluginPackage, compiled and emitted to Droid and Claude Code; what Codex never loads is reported, not delivered" src="https://github.com/crucibledx/assets/raw/ba1448bd6d98ec8b8c0ffba9dc1a19d09c55e9c5/forge/diagrams/light/forge-codex-import.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/26f0ffb85e34d99fce3c159bc24ba179d9c5c33a/forge/diagrams/dark/forge-codex-import.svg">
+  <img alt="Codex plugin sources: a Codex plugin is read in place, mapped onto the PluginPackage, compiled and emitted to Droid and Claude Code; what Codex never loads is reported, not delivered" src="https://github.com/crucibledx/assets/raw/26f0ffb85e34d99fce3c159bc24ba179d9c5c33a/forge/diagrams/light/forge-codex-import.svg">
 </picture>
 
 ## Problem
