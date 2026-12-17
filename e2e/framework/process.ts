@@ -11,7 +11,11 @@ import {
   subtractRedactionSpans,
 } from '../../src/domain/redact'
 import {windowsJobs} from './windows-job'
-export const SESSION_MS = 10_000
+/**
+ * Per-command deadline for e2e CLI sessions. Hosted Windows runners spawn processes and touch the filesystem far more
+ * slowly, so a healthy command there can overrun 10 s; 30 s is the `sessionBudget` ceiling.
+ */
+export const SESSION_MS = process.platform === 'win32' ? 30_000 : 10_000
 export const TAIL_BYTES = 256 * 1024
 export const activeProcesses = new Set<{dispose(): Promise<void>}>()
 

@@ -12,7 +12,7 @@ export const testSuites = {
     'e2e/commands/source/',
     'e2e/commands/uninstall.test.ts',
   ],
-  agent: ['e2e/contracts/existing-cli.test.ts'],
+  agent: ['e2e/contracts/existing-cli.test.ts', 'e2e/commands/init-flags.test.ts'],
   security: [
     'scripts/dotenv-isolation.test.ts',
     'scripts/run-tests.test.ts',

@@ -67,6 +67,17 @@ forge health  # dashboard: sync status, drift, source reachability
 
 That's it. Commit `.crucible/forge.config.yaml` so the whole team stays in sync.
 
+From a script or an agent, where there is no terminal to answer prompts (Unreleased):
+
+```bash
+forge init --yes --harness claude-code,droid --source git@github.com:org/ai-configs.git
+forge sync
+```
+
+`--yes` answers every question no flag answers with its default: the detected harnesses when `--harness` is not given,
+no source unless `--source` names a git URL (on `main`) or a local directory, no schedule, telemetry off, and no sync.
+`forge uninstall --yes` removes forge without asking.
+
 ## How It Works
 
 <picture>
@@ -130,7 +141,7 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 
 | Command                   | Description                                                                       |
 | ------------------------- | --------------------------------------------------------------------------------- |
-| `forge init`              | Interactive wizard — detect tools, configure sources                              |
+| `forge init`              | Interactive wizard — detect tools, configure sources (Unreleased: `--yes`)        |
 | `forge sync`              | Fetch, transform, and place files for each harness                                |
 | `forge sync --dry-run`    | Preview all changes without writing                                               |
 | `forge sync --force`      | Unreleased: overwrite forge-owned files and keys edited locally                   |
@@ -145,7 +156,7 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 | `forge plugin validate`   | Unreleased: validate a [plugin package](docs/plugins.md); per-harness portability |
 | `forge compile`           | Unreleased: show what sync would [compile](docs/compile.md), without writing      |
 | `forge telemetry`         | Show telemetry status and collected data; `forge telemetry reset` clears events   |
-| `forge uninstall`         | Remove config, scheduler, and synced files                                        |
+| `forge uninstall`         | Remove config, scheduler, and synced files (Unreleased: `--yes` skips asking)     |
 
 Commands marked "Unreleased" are on `main` and not in v0.7.0, the version on npm, Homebrew and Scoop.
 
