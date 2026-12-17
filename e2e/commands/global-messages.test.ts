@@ -33,7 +33,9 @@ describe('forge --global messages', () => {
 
       const status = await run('status')
       expect(status.output).toContain('No sync state found — run `forge sync --global` first.')
-      expect((await run('health')).output).not.toContain('`forge sync`')
+      const health = await run('health')
+      expect(health.exitCode).toBe(0)
+      expect(health.output).toContain('No sync reports found. Run `forge sync --global` first.')
 
       // The command the messages print works as written.
       const sync = await runCommand(home, 'sync', ['--global'], {HOME: home})
@@ -58,6 +60,7 @@ describe('forge --global messages', () => {
       expect((await readFile(configFilePath(dir), 'utf8')).split('\n')[0]).toBe('# .crucible/forge.config.yaml')
       expect((await readConfig(dir)).project).toBeDefined()
       expect((await runCommand(dir, 'status')).output).toContain('No sync state found — run `forge sync` first.')
+      expect((await runCommand(dir, 'health')).output).toContain('No sync reports found. Run `forge sync` first.')
       const uninstall = await runCommand(dir, 'uninstall', ['--yes'])
       expect(uninstall.output).toContain('Forge has been uninstalled from this project.')
     },
