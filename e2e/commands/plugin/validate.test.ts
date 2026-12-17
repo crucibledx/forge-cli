@@ -33,6 +33,7 @@ describe('forge plugin validate', () => {
       valid: true,
       name: 'cover-all',
       version: '1.0.0',
+      versionSynthesized: false,
       layout: 'agent-plugins',
       manifestPath: 'plugin.json',
       errors: [],

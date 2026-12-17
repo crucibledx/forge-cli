@@ -3,7 +3,13 @@ import {isAbsolute, join, relative} from 'node:path'
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
-import {FORGE_NAMESPACE, PLUGIN_HARNESSES as H, PLUGIN_LAYOUTS as L, VENDOR_NAMESPACES} from './types'
+import {
+  FORGE_NAMESPACE,
+  PLUGIN_HARNESSES as H,
+  PLUGIN_LAYOUTS as L,
+  VENDOR_NAMESPACES,
+  VERSION_SYNTHESIZED,
+} from './types'
 
 export const MANIFEST_PATHS: Readonly<Record<PluginLayout, string>> = {
   [L.AGENT_PLUGINS]: 'plugin.json',
@@ -48,17 +54,19 @@ const SILENT_NAMES = new Set(['tests', '.claude-plugin', '.factory-plugin', ...C
 export const NATIVE_MESSAGES = {
   noManifest:
     'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or ' +
-    '.claude-plugin/plugin.json (plugins without a manifest are not read yet, forge-cli#136)',
+    '.claude-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one of skills/, commands/, ' +
+    'agents/ or output-styles/',
   codexLayout: `${CODEX_MANIFEST}: Codex plugin layouts are not read yet (forge-cli#138). A root plugin.json with extensions["com.openai"] is read today.`,
   codexFiles: (path: string) => `${path}: Codex files are not delivered`,
   ignoredManifest: (path: string) => `${path}: ignored, plugin.json is the manifest`,
-  conflict: (field: string, a: unknown, b: unknown) =>
-    `${MANIFEST_PATHS[L.DROID]} and ${MANIFEST_PATHS[L.CLAUDE_CODE]} disagree on "${field}": ` +
-    `${JSON.stringify(a ?? null)} vs ${JSON.stringify(b ?? null)}`,
+  conflict: (field: string, a: unknown, b: unknown) => {
+    const shown = (value: unknown) =>
+      value === undefined && field === 'version' ? 'missing' : JSON.stringify(value ?? null)
+    return `${MANIFEST_PATHS[L.DROID]} and ${MANIFEST_PATHS[L.CLAUDE_CODE]} disagree on "${field}": ${shown(a)} vs ${shown(b)}`
+  },
   version: (manifest: string, version: unknown) =>
-    `${manifest}: ${version === undefined ? '"version" is missing' : `${JSON.stringify(version)} is not SemVer`}. ` +
-    'Forge locks and refreshes a plugin by its version. Add it in a fork or local copy, not upstream (Claude Code ' +
-    'pins a plugin that declares a version until the version changes): "version": "0.1.0",',
+    `${manifest}: ${JSON.stringify(version)} is not SemVer. Forge locks and refreshes a plugin by its version: use ` +
+    'SemVer, such as "version": "0.1.0", or remove "version" so forge synthesizes one.',
   name: (manifest: string, name: unknown) =>
     `${manifest}: "name" ${JSON.stringify(name ?? null)} is not a valid plugin name ` +
     '(lowercase letters, digits, "." and "-", starting and ending with a letter or digit)',
@@ -99,7 +107,11 @@ export function installedCopyWarning(shown: string, dir: string, roots: readonly
   return inside ? M.installedCopy(shown) : undefined
 }
 
-export type LayoutResult = {layout: PluginLayout; manifestPath: string; warnings: string[]} | {error: string}
+export type LayoutResult = {layout: PluginLayout; manifestPath: string | null; warnings: string[]} | {error: string}
+
+/** Claude Code component directories that make a root without a manifest a Claude Code plugin (spec 0006 §1). */
+const BARE_COMPONENT_DIRS = ['skills', 'commands', 'agents', 'output-styles']
+const underDir = (paths: readonly string[], dir: string) => paths.some((path) => path.startsWith(`${dir}/`))
 
 /** Spec 0006 §1: the package layout, from the paths at the package root only. */
 export function readPluginLayout(paths: readonly string[]): LayoutResult {
@@ -116,8 +128,27 @@ export function readPluginLayout(paths: readonly string[]): LayoutResult {
       warnings: [...natives.map((layout) => M.ignoredManifest(MANIFEST_PATHS[layout])), ...warnings],
     }
   if (natives.length) return {layout: natives[0], manifestPath: MANIFEST_PATHS[natives[0]], warnings}
-  return {error: present.has(CODEX_MANIFEST) ? M.codexLayout : M.noManifest}
+  if (present.has(CODEX_MANIFEST)) return {error: M.codexLayout}
+  const bare =
+    !underDir(paths, '.claude-plugin') &&
+    !underDir(paths, '.factory-plugin') &&
+    BARE_COMPONENT_DIRS.some((dir) => underDir(paths, dir))
+  return bare ? {layout: L.CLAUDE_CODE, manifestPath: null, warnings} : {error: M.noManifest}
 }
+
+/**
+ * Spec 0006 §2: the version of a package whose manifest declares none, from its skills-lock v2 `contentHash`. It is
+ * a function of the locked files, like a declared version, so compile reuse keyed on `contentHash` stays correct.
+ */
+export const synthesizedVersion = (contentHash: string) => `0.0.0+content-${contentHash.slice(0, 12)}`
+
+/** Spec 0006 §2: the manifest of a Claude Code plugin without one, named by its `plugins[].name` or directory. */
+export const bareManifest = (name: string, contentHash: string): PluginManifest => ({
+  name,
+  version: synthesizedVersion(contentHash),
+  forge: {},
+  synthesized: VERSION_SYNTHESIZED.NO_MANIFEST,
+})
 
 /** Both native manifests in one package must name the same plugin and version. */
 export function manifestConflict(droid: unknown, claude: unknown): string | undefined {
@@ -164,19 +195,25 @@ export interface NativeManifestRules {
   semver: RegExp
 }
 
-/** Spec 0006 §2: a Droid or Claude Code manifest read as 0003's manifest plus the fields passed to Claude Code. */
+/**
+ * Spec 0006 §2: a Droid or Claude Code manifest read as 0003's manifest plus the fields passed to Claude Code. A
+ * manifest without a `version` key gets the version synthesized from `contentHash`.
+ */
 export function parseNativeManifest(
   path: string,
   raw: unknown,
   rules: NativeManifestRules,
+  contentHash: string,
 ): {manifest?: PluginManifest; errors: string[]} {
   if (!isObject(raw)) return {errors: [`${path}: must contain a JSON object`]}
   const errors: string[] = []
   const passThrough: Record<string, unknown> = {}
   const droppedFields: string[] = []
   const {name, version, description} = raw
+  const synthesized = !Object.hasOwn(raw, 'version')
   if (typeof name !== 'string' || !rules.name.test(name) || name.length > rules.nameMax) errors.push(M.name(path, name))
-  if (typeof version !== 'string' || !rules.semver.test(version)) errors.push(M.version(path, version))
+  if (!synthesized && (typeof version !== 'string' || !rules.semver.test(version)))
+    errors.push(M.version(path, version))
   for (const [key, value] of Object.entries(raw)) {
     if (['name', 'version', 'description'].includes(key) || METADATA.has(key)) continue
     const component = Object.hasOwn(COMPONENT_KEYS, key) ? COMPONENT_KEYS[key] : undefined
@@ -190,11 +227,12 @@ export function parseNativeManifest(
   return {
     manifest: {
       name: name as string,
-      version: version as string,
+      version: synthesized ? synthesizedVersion(contentHash) : (version as string),
       ...(typeof description === 'string' ? {description} : {}),
       forge: {},
       ...(Object.keys(passThrough).length ? {passThrough} : {}),
       ...(droppedFields.length ? {droppedFields} : {}),
+      ...(synthesized ? {synthesized: VERSION_SYNTHESIZED.NO_VERSION} : {}),
     },
     errors,
   }
@@ -325,10 +363,23 @@ function remapLine({path, agents, target}: Remap, recipients: PluginHarnessId[])
   return `${path} →${only || ' Droid and Claude Code'}`
 }
 
-/** Spec 0006 §7: `forge plugin validate`'s layout line and one line per path a native layout remaps. */
+/** Spec 0006 §7: why a package's version was synthesized, or `undefined` for a declared version. */
+export function synthesizedVersionLine({manifest, manifestPath}: PluginPackage): string | undefined {
+  if (!manifest.synthesized) return undefined
+  const reason =
+    manifest.synthesized === VERSION_SYNTHESIZED.NO_MANIFEST ? 'no manifest' : `${manifestPath} has no "version"`
+  return `version: ${manifest.version} (synthesized: ${reason})`
+}
+
+/**
+ * Spec 0006 §7: `forge plugin validate`'s layout line, the synthesized version line and one line per path a native
+ * layout remaps.
+ */
 export function layoutLines(pkg: PluginPackage): string[] {
   if (pkg.layout === L.AGENT_PLUGINS) return []
-  const lines = [`layout: ${pkg.layout} (${pkg.manifestPath}), read in place`]
+  const lines = [`layout: ${pkg.layout} (${pkg.manifestPath ?? 'no manifest'}), read in place`]
+  const version = synthesizedVersionLine(pkg)
+  if (version) lines.push(version)
   for (const remap of REMAPS[pkg.layout]) {
     const recipients = (remap.agents ?? [H.DROID, H.CLAUDE_CODE]).filter((harness) =>
       delivers(pkg, harness, remap.path),

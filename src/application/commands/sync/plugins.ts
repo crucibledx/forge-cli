@@ -551,7 +551,8 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
   for (const plugin of report.plugins) {
     const {name, version} = plugin.entry
     const layout = plugin.pkg.layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? '' : ` ${M.layout(plugin.pkg.layout)}`
-    renderer.render(`  ${name}${layout} ${version}: ${ACTIONS[plugin.action](plugin.reason)}`)
+    const synthesized = plugin.pkg.manifest.synthesized ? ` ${M.versionSynthesized}` : ''
+    renderer.render(`  ${name}${layout} ${version}: ${ACTIONS[plugin.action](plugin.reason)}${synthesized}`)
     const portability = portabilityReport(plugin.pkg, {compile: report.compiled})
     for (const harness of Object.keys(plugin.outputs)) {
       const definition = getHarness(harness)

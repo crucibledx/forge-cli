@@ -23,7 +23,10 @@ export interface PluginLockEntry {
   contentHash: string
   /** Per harness: the same hash over everything forge delivers to it for this plugin. */
   outputs: Record<string, string>
-  /** Per harness: the emitted version when compile suffixed it (spec 0005 §5); absent means the source version. */
+  /**
+   * Per harness: the emitted version when it differs from `version`, because compile suffixed it (spec 0005 §5) or
+   * the harness takes another form of a synthesized version (spec 0006 §2); absent means `version`.
+   */
   emitted?: Record<string, string>
 }
 

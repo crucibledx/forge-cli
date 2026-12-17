@@ -2,9 +2,11 @@ import {describe, expect, it} from 'bun:test'
 
 import {fixtureFiles, NATIVE_CLAUDE_DIR, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
 
+import type {VersionSuffixStyle} from '../compile/version'
+import {emittedVersion, harnessSourceVersion} from '../compile/version'
 import {emitClaude} from './emit'
 import {emitFactory} from './emit/factory'
-import {layoutLines, NATIVE_MESSAGES as M, readPluginLayout} from './native'
+import {bareManifest, layoutLines, NATIVE_MESSAGES as M, readPluginLayout, synthesizedVersion} from './native'
 import {buildPluginPackage} from './package'
 import type {PluginFile, PluginLayout, PluginPackage} from './types'
 
@@ -45,8 +47,30 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
       {layout: 'droid', manifestPath: '.factory-plugin/plugin.json', warnings: []},
     ],
     ['Codex only', ['.codex-plugin/plugin.json', 'skills/a/SKILL.md'], {error: M.codexLayout}],
-    ['no manifest', ['skills/a/SKILL.md'], {error: M.noManifest}],
+    ...['skills/a/SKILL.md', 'commands/a.md', 'agents/a.md', 'output-styles/a.md'].map(
+      (path): [string, string[], ReturnType<typeof readPluginLayout>] => [
+        `no manifest, ${path.split('/')[0]}/ (part 3)`,
+        [path, '.mcp.json'],
+        {layout: 'claude-code', manifestPath: null, warnings: []},
+      ],
+    ),
+    [
+      'no manifest, only .mcp.json, .lsp.json and hooks/',
+      ['.lsp.json', '.mcp.json', 'hooks/hooks.json'],
+      {error: M.noManifest},
+    ],
+    ['no manifest, nothing a harness reads', ['README.md'], {error: M.noManifest}],
     ['.claude-plugin/ without plugin.json', ['.claude-plugin/marketplace.json'], {error: M.noManifest}],
+    [
+      'skills/ next to .claude-plugin/ without plugin.json',
+      ['.claude-plugin/marketplace.json', 'skills/a/SKILL.md'],
+      {error: M.noManifest},
+    ],
+    [
+      'skills/ next to .factory-plugin/ without plugin.json',
+      ['.factory-plugin/x.json', 'skills/a/SKILL.md'],
+      {error: M.noManifest},
+    ],
     [
       'plugin.json next to both native manifests',
       ['.claude-plugin/plugin.json', '.factory-plugin/plugin.json', 'plugin.json'],
@@ -70,7 +94,7 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
 
   it('uses the spec texts for the detection errors', () => {
     expect(M.noManifest).toBe(
-      'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or .claude-plugin/plugin.json (plugins without a manifest are not read yet, forge-cli#136)',
+      'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or .claude-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one of skills/, commands/, agents/ or output-styles/',
     )
     expect(M.codexLayout).toBe(
       '.codex-plugin/plugin.json: Codex plugin layouts are not read yet (forge-cli#138). A root plugin.json with extensions["com.openai"] is read today.',
@@ -88,6 +112,60 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
   })
 })
 
+describe('AC-2 synthesized versions (spec 0006 §2, part 3)', () => {
+  const hash = '0123456789abcdef'.repeat(4)
+  const digits = '0123456789'.repeat(7).slice(0, 64)
+
+  it('derives the source version from the first 12 hex of the content hash', () => {
+    expect(synthesizedVersion(hash)).toBe('0.0.0+content-0123456789ab')
+    expect(bareManifest('demo', hash)).toEqual({
+      name: 'demo',
+      version: '0.0.0+content-0123456789ab',
+      forge: {},
+      synthesized: 'no-manifest',
+    })
+  })
+
+  // [content hash, style, compile suffix or none, the harness's version]
+  const versions: Array<[string, VersionSuffixStyle, string | undefined, string]> = [
+    [hash, 'build', undefined, '0.0.0+content-0123456789ab'],
+    [hash, 'build', 'deadbee5', '0.0.0+content-0123456789ab.c.deadbee5'],
+    [hash, 'prerelease', undefined, '0.0.0-content-0123456789ab'],
+    [hash, 'prerelease', 'deadbee5', '0.0.0-content-0123456789ab.c-deadbee5'],
+    [digits, 'prerelease', '01234567', '0.0.0-content-012345678901.c-01234567'],
+    [digits, 'build', '01234567', '0.0.0+content-012345678901.c.01234567'],
+  ]
+  it.each(versions)('%s %s, compile suffix %s → %s', (contentHash, style, suffix, expected) => {
+    const source = harnessSourceVersion(bareManifest('demo', contentHash), style)
+    const version = suffix ? emittedVersion(source, suffix, style) : source
+    expect(version).toBe(expected)
+  })
+
+  it('keeps a declared version in every style', () => {
+    expect(harnessSourceVersion(manifest, 'prerelease')).toBe('1.0.0')
+    expect(harnessSourceVersion({...manifest, version: '1.0.0+build.1'}, 'prerelease')).toBe('1.0.0+build.1')
+  })
+
+  it('prints the manifest-less layout line and why the version was synthesized', () => {
+    const bare = buildPluginPackage(bareManifest('demo', hash), [file('skills/a/SKILL.md', 'a')], 'claude-code', null)
+    expect(layoutLines(bare).slice(0, 2)).toEqual([
+      'layout: claude-code (no manifest), read in place',
+      'version: 0.0.0+content-0123456789ab (synthesized: no manifest)',
+    ])
+    const versionless = buildPluginPackage(
+      {...manifest, version: synthesizedVersion(hash), synthesized: 'no-version'},
+      [file('.claude-plugin/plugin.json')],
+      'claude-code',
+    )
+    expect(layoutLines(versionless).slice(0, 2)).toEqual([
+      'layout: claude-code (.claude-plugin/plugin.json), read in place',
+      'version: 0.0.0+content-0123456789ab (synthesized: .claude-plugin/plugin.json has no "version")',
+    ])
+    expect(layoutLines(build([file('.claude-plugin/plugin.json')], 'claude-code'))).toEqual([
+      'layout: claude-code (.claude-plugin/plugin.json), read in place',
+    ])
+  })
+})
 describe('AC-3 path mapping (spec 0006 §3)', () => {
   it('maps every native-claude path: droids/ win a name clash for Droid only', () => {
     const pkg = build(fixtureFiles(NATIVE_CLAUDE_DIR), 'claude-code')

@@ -1,5 +1,11 @@
 import type {CompileHarnessData, CompileInputs, CompileResult} from '@domain/compile'
-import {compile as compileUnit, compileInputs, COMPILER_VERSION, stampEmitted} from '@domain/compile'
+import {
+  compile as compileUnit,
+  compileInputs,
+  COMPILER_VERSION,
+  harnessSourceVersion,
+  stampEmitted,
+} from '@domain/compile'
 import type {CompileConfig} from '@domain/config/types'
 import type {
   DeliveredFiles,
@@ -235,10 +241,11 @@ async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promis
     if (hashPluginFiles(acquired.files) !== previous.contentHash)
       [action, reason] = [LOCK_ACTIONS.RELOCK, 'local content changed']
   }
-  const check = checkPluginFiles(acquired.files)
+  const check = checkPluginFiles(acquired.files, {name: config.name})
   if (!check.pkg) throw new PluginValidationError(config.name, check.errors)
   const pkg = check.pkg
-  if (pkg.manifest.name !== config.name)
+  // A package without a manifest takes its configured name, so only a manifest can mismatch.
+  if (pkg.manifestPath !== null && pkg.manifest.name !== config.name)
     throw new PluginValidationError(config.name, [NATIVE_MESSAGES.nameMismatch(pkg.manifestPath, pkg.manifest.name)])
   const supported = pkg.manifest.forge.harnesses
   const skipped: LockedPlugin['skipped'] = []
@@ -293,18 +300,19 @@ function emitOne(
     }
     const deliver = input.deliver[harness]!
     const compiledPackage = compiled?.get(harness)
-    const delivered = deliver(compiledPackage?.pkg ?? acquired.pkg)
+    const style = input.compile?.support[harness]?.versionSuffix
+    const version = harnessSourceVersion(acquired.pkg.manifest, style)
+    const pkg = compiledPackage?.pkg ?? acquired.pkg
+    const delivered = deliver(version === pkg.manifest.version ? pkg : {...pkg, manifest: {...pkg.manifest, version}})
+    let final = version
     if (compiledPackage?.changed) {
       // Compile changed bytes: the emitted version, catalog entry and cache path gain the suffix, computed with
-      // the source version in place; outputs then hash the final bytes (spec 0005 §5).
-      const stamped = stampEmitted(
-        delivered,
-        acquired.pkg.manifest.version,
-        input.compile!.support[harness]!.versionSuffix,
-      )
-      emitted[harness] = stamped.version
+      // the harness's source version in place; outputs then hash the final bytes (spec 0005 §5).
+      const stamped = stampEmitted(delivered, version, input.compile!.support[harness]!.versionSuffix)
+      final = stamped.version
       outputs[harness] = stamped.delivered
     } else outputs[harness] = delivered
+    if (final !== acquired.pkg.manifest.version) emitted[harness] = final
   }
   // Frozen retention: a retained disabled harness keeps its previous output hash instead of a fresh emission,
   // so its delivered files stay valid while its registration is retained (docs/safety-contract.md). The emitted

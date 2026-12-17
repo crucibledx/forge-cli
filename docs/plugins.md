@@ -136,17 +136,22 @@ below lists what does not carry over.
 
 Forge looks only at the package root:
 
-| Root contains                                                       | Layout                    | Manifest                      |
-| ------------------------------------------------------------------- | ------------------------- | ----------------------------- |
-| `plugin.json`                                                       | Agent Plugins             | `plugin.json`                 |
-| `.factory-plugin/plugin.json`                                       | `droid`                   | `.factory-plugin/plugin.json` |
-| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`   | `claude-code`             | `.claude-plugin/plugin.json`  |
-| `.codex-plugin/plugin.json` and none of the above                   | not read yet (#138)       | —                             |
-| none of these (including a `.claude-plugin/` without `plugin.json`) | error: no plugin manifest | —                             |
+| Root contains                                                                                                                  | Layout                     | Manifest                      |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ----------------------------- |
+| `plugin.json`                                                                                                                  | Agent Plugins              | `plugin.json`                 |
+| `.factory-plugin/plugin.json`                                                                                                  | `droid`                    | `.factory-plugin/plugin.json` |
+| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`                                                              | `claude-code`              | `.claude-plugin/plugin.json`  |
+| `.codex-plugin/plugin.json` and none of the above                                                                              | not read yet (#138)        | —                             |
+| none of these, no `.claude-plugin/` or `.factory-plugin/` directory, and `skills/`, `commands/`, `agents/` or `output-styles/` | `claude-code`, no manifest | —                             |
+| none of these (including a `.claude-plugin/` without `plugin.json`)                                                            | error: no plugin manifest  | —                             |
 
 A root `plugin.json` wins, and each native manifest next to it warns that it is ignored. With both native manifests
-the layout is `droid`, and both must carry the same `name` and `version`. A native manifest needs `name` and a SemVer
-`version`: forge locks and refreshes a plugin by its version, so add one in a fork or local copy if upstream has none.
+the layout is `droid`, and both must carry the same `name` and `version` (or both leave `version` out). A native
+manifest needs `name`; its `version`, when present, must be SemVer. Forge locks and refreshes a plugin by its version,
+so a manifest without `version`, and a Claude Code plugin without a manifest, get one synthesized from the content
+hash: `0.0.0+content-<h>`, `<h>` being the first 12 hex digits of the lock's `contentHash` (Claude Code gets
+`0.0.0-content-<h>`). A plugin without a manifest takes the name of its `plugins:` entry; `forge plugin validate` uses
+the directory's name. A folder with only `.mcp.json`, `.lsp.json` or `hooks/` still needs a manifest.
 Component keys may only name the default locations; `userConfig`, `channels` and an inline `lspServers` object are
 copied into the Claude Code tree's manifest and dropped for Droid; `dependencies` is not supported; any other field is
 reported as dropped. `.codex-plugin/` and `.app.json` are never delivered.
@@ -180,8 +185,11 @@ byte-identical. `forge plugin validate` prints the layout and each remapped path
     droids/ → Droid droids, Claude Code agents
 ```
 
-and `forge sync` shows `(<layout> layout)` after each native plugin's name. `validate` ends with one summary line per
-harness, counting the components of each kind and how many of them have a report line of each status:
+and `forge sync` shows `(<layout> layout)` after each native plugin's name. A synthesized version gets a line of its
+own in `validate`, such as `version: 0.0.0+content-5a92ad5f3410 (synthesized: no manifest)`, and `--json` has
+`versionSynthesized`; the sync plan ends the plugin's line with `(version synthesized from content)`. `validate` ends
+with one summary line per harness, counting the components of each kind and how many of them have a report line of
+each status:
 
 ```text
   claude-code: 6 skills, 5 agents (3 approximated), 1 hook (1 adapted, 1 warning)
@@ -237,19 +245,20 @@ The same steps work in both directions, for a Droid plugin you also want in Clau
 
 ### Known differences
 
-| Feature                                         | Droid                           | Claude Code                   | What forge does                                                                                                 |
-| ----------------------------------------------- | ------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Skill descriptions over 199 chars               | Compile shortens them (default) | Unchanged                     | Listed in the compile manifest; `compile.enabled: false` keeps them                                             |
-| `commandRegex`                                  | Filters `Execute` calls         | No equivalent                 | Removed from Claude's copy with a warning line; `if` mapping is #137                                            |
-| Handler `if`                                    | Not supported                   | Filters the call              | `approximated` for Droid                                                                                        |
-| Hook types `prompt`, `agent`, `http`            | Ignored                         | Run                           | `dropped` for Droid                                                                                             |
-| Regex matchers                                  | Tested against Droid names      | Claude names                  | `approximated`                                                                                                  |
-| `ApplyPatch`                                    | Not aliased to `Edit`           | —                             | Added to Claude Code `Edit` matchers for Droid                                                                  |
-| Hook input `tool_name`                          | Droid name (`Execute`)          | Claude name (`Bash`)          | Docs only: scripts should check both                                                                            |
-| Agent `tools` `Task`, `LS`, `mcp`               | Native                          | No equivalent                 | Dropped for Claude Code, named in the report                                                                    |
-| Agent `disallowedTools`                         | No deny list                    | Applied before `tools`        | Removed from an explicit `tools` list before mapping; without `tools`, a warning line (Droid allows every tool) |
-| `SubagentStop` matcher                          | Ignored                         | Tested against the agent type | Delivered unchanged; a matcher other than `*` or `""` is `approximated` both ways                               |
-| Schema-qualified `mcp.json` next to `.mcp.json` | Loads `.mcp.json`               | Loads `.mcp.json`             | `.mcp.json` delivered to both; `mcp.json` reported, not delivered                                               |
-| Non-Claude agent `model`                        | Native                          | Unknown                       | `inherit` for Claude Code                                                                                       |
-| `userConfig`, `channels`, inline `lspServers`   | Not supported                   | Native                        | Passed to Claude Code, `dropped` for Droid                                                                      |
-| `DROID_`/`FACTORY_` variables                   | Native                          | `CLAUDE_` names only          | Rewritten in JSON configs; `approximated` in other files                                                        |
+| Feature                                         | Droid                           | Claude Code                   | What forge does                                                                                                                                                                  |
+| ----------------------------------------------- | ------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skill descriptions over 199 chars               | Compile shortens them (default) | Unchanged                     | Listed in the compile manifest; `compile.enabled: false` keeps them                                                                                                              |
+| `commandRegex`                                  | Filters `Execute` calls         | No equivalent                 | Removed from Claude's copy with a warning line; `if` mapping is #137                                                                                                             |
+| Manifest without `version`                      | —                               | Versioned by commit SHA       | Synthesized from the content hash: `0.0.0+content-<h>`, Claude Code `0.0.0-content-<h>`; each edit moves the plugin's path, so open sessions need `/reload-plugins` or a restart |
+| Handler `if`                                    | Not supported                   | Filters the call              | `approximated` for Droid                                                                                                                                                         |
+| Hook types `prompt`, `agent`, `http`            | Ignored                         | Run                           | `dropped` for Droid                                                                                                                                                              |
+| Regex matchers                                  | Tested against Droid names      | Claude names                  | `approximated`                                                                                                                                                                   |
+| `ApplyPatch`                                    | Not aliased to `Edit`           | —                             | Added to Claude Code `Edit` matchers for Droid                                                                                                                                   |
+| Hook input `tool_name`                          | Droid name (`Execute`)          | Claude name (`Bash`)          | Docs only: scripts should check both                                                                                                                                             |
+| Agent `tools` `Task`, `LS`, `mcp`               | Native                          | No equivalent                 | Dropped for Claude Code, named in the report                                                                                                                                     |
+| Agent `disallowedTools`                         | No deny list                    | Applied before `tools`        | Removed from an explicit `tools` list before mapping; without `tools`, a warning line (Droid allows every tool)                                                                  |
+| `SubagentStop` matcher                          | Ignored                         | Tested against the agent type | Delivered unchanged; a matcher other than `*` or `""` is `approximated` both ways                                                                                                |
+| Schema-qualified `mcp.json` next to `.mcp.json` | Loads `.mcp.json`               | Loads `.mcp.json`             | `.mcp.json` delivered to both; `mcp.json` reported, not delivered                                                                                                                |
+| Non-Claude agent `model`                        | Native                          | Unknown                       | `inherit` for Claude Code                                                                                                                                                        |
+| `userConfig`, `channels`, inline `lspServers`   | Not supported                   | Native                        | Passed to Claude Code, `dropped` for Droid                                                                                                                                       |
+| `DROID_`/`FACTORY_` variables                   | Native                          | `CLAUDE_` names only          | Rewritten in JSON configs; `approximated` in other files                                                                                                                         |

@@ -1,6 +1,6 @@
 import {hashDelivered} from '../plugins/hash'
 import {compare} from '../plugins/package'
-import type {DeliveredFiles} from '../plugins/types'
+import type {DeliveredFiles, PluginManifest} from '../plugins/types'
 
 /** Covers every byte compile and emit produce for a compiled harness; bump when either changes (§5). */
 export const COMPILER_VERSION = 7
@@ -30,6 +30,16 @@ export function emittedVersion(source: string, suffix: string, style: VersionSuf
     style === VERSION_SUFFIX_STYLES.PRERELEASE ? (prerelease ? `${prerelease}.${preTag}` : preTag) : prerelease
   const meta = style === VERSION_SUFFIX_STYLES.BUILD ? (build ? `${build}.${buildTag}` : buildTag) : build
   return `${major}.${minor}.${patch}${pre ? `-${pre}` : ''}${meta ? `+${meta}` : ''}`
+}
+
+/**
+ * A harness's source version (spec 0006 §2): a declared version as is; a synthesized `0.0.0+content-<h>` keeps its
+ * build metadata in build style and moves the tag into the prerelease in prerelease style (`0.0.0-content-<h>`).
+ */
+export function harnessSourceVersion(manifest: PluginManifest, style: VersionSuffixStyle | undefined): string {
+  return manifest.synthesized && style === VERSION_SUFFIX_STYLES.PRERELEASE
+    ? manifest.version.replace('+', '-')
+    : manifest.version
 }
 
 /** First 8 hex of a hash, the emitted-version suffix (spec 0005 §5). */
