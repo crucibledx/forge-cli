@@ -5,7 +5,7 @@
 **One source of truth for every AI tool your team uses.**
 
 [![CI](https://github.com/crucibledx/forge-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/crucibledx/forge-cli/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.7.0-%23e84d00)](https://github.com/crucibledx/forge-cli/releases)
+[![Version](https://img.shields.io/badge/version-0.8.0-%23e84d00)](https://github.com/crucibledx/forge-cli/releases)
 [![npm](https://img.shields.io/npm/v/@crucibledx/forge-cli?color=%23cb3837)](https://www.npmjs.com/package/@crucibledx/forge-cli)
 [![License: MIT](https://img.shields.io/badge/license-MIT-%23a0aec0)](LICENSE)
 
@@ -67,7 +67,7 @@ forge health  # dashboard: sync status, drift, source reachability
 
 That's it. Commit `.crucible/forge.config.yaml` so the whole team stays in sync.
 
-From a script or an agent, where there is no terminal to answer prompts (Unreleased):
+From a script or an agent, where there is no terminal to answer prompts:
 
 ```bash
 forge init --yes --harness claude-code,droid --source git@github.com:org/ai-configs.git
@@ -75,7 +75,7 @@ forge sync
 ```
 
 `--yes` answers every question no flag answers with its default: the detected harnesses when `--harness` is not given,
-no source unless `--source` names a git URL (on `main`) or a local directory, no schedule, telemetry off, and no sync.
+no source unless `--source` names a git URL or a local directory, no schedule, telemetry off, and no sync.
 `forge uninstall --yes` removes forge without asking.
 
 ## How It Works
@@ -109,9 +109,7 @@ Forge auto-detects the layout and maps each file to every harness's native forma
 | **Windsurf**           | `.windsurf/rules/`, `.windsurf/workflows/`                                  | frontmatter injection        |
 | **GitHub Copilot**     | `.github/skills/`, `.github/instructions/`                                  | `.md` → `.instructions.md`   |
 | **Cline**              | `.cline/skills/`, `.clinerules/`                                            | —                            |
-| **Droid** (unreleased) | `.factory/skills/`, `.factory/commands/`, `.factory/droids/` (no rules)     | —                            |
-
-The released version (v0.7.0) supports the first five. Droid support is on `main` and ships in the next release.
+| **Droid**              | `.factory/skills/`, `.factory/commands/`, `.factory/droids/` (no rules)     | —                            |
 
 Only active tools are synced. If your project doesn't use Windsurf, Forge won't touch `.windsurf/`. Adding a new harness is [one file](docs/how-to-add-harness.md).
 
@@ -141,10 +139,10 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 
 | Command                   | Description                                                                       |
 | ------------------------- | --------------------------------------------------------------------------------- |
-| `forge init`              | Interactive wizard — detect tools, configure sources (Unreleased: `--yes`)        |
+| `forge init`              | Interactive wizard — detect tools, configure sources (`--yes` skips prompts)      |
 | `forge sync`              | Fetch, transform, and place files for each harness                                |
 | `forge sync --dry-run`    | Preview all changes without writing                                               |
-| `forge sync --force`      | Unreleased: overwrite edited forge-owned files and keys; allow duplicate plugins  |
+| `forge sync --force`      | Overwrite edited forge-owned files and keys; allow duplicate plugins              |
 | `forge status`            | Show drift between last sync and filesystem                                       |
 | `forge health`            | SLI dashboard — sync frequency, drift, reachability                               |
 | `forge config`            | Interactive config editor                                                         |
@@ -153,12 +151,10 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 | `forge source remove`     | Remove a source + optional cleanup                                                |
 | `forge source edit`       | Edit source with pre-filled values                                                |
 | `forge scheduler install` | Register OS-level auto-sync (launchd/crontab/schtasks)                            |
-| `forge plugin validate`   | Unreleased: validate a [plugin package](docs/plugins.md); per-harness portability |
-| `forge compile`           | Unreleased: show what sync would [compile](docs/compile.md), without writing      |
+| `forge plugin validate`   | Validate a [plugin package](docs/plugins.md); per-harness portability             |
+| `forge compile`           | Show what sync would [compile](docs/compile.md), without writing                  |
 | `forge telemetry`         | Show telemetry status and collected data; `forge telemetry reset` clears events   |
-| `forge uninstall`         | Remove config, scheduler, and synced files (Unreleased: `--yes` skips asking)     |
-
-Commands marked "Unreleased" are on `main` and not in v0.7.0, the version on npm, Homebrew and Scoop.
+| `forge uninstall`         | Remove config, scheduler, and synced files (`--yes` skips asking)                 |
 
 Full reference → [crucibledx.dev/forge/commands](https://crucibledx.dev/forge/commands)
 
@@ -217,7 +213,7 @@ This is not crash recovery or concurrent-writer safety, and ownership/xattrs/tim
 preservation guarantees. Windows access preservation and durable descendant ownership still require native Windows
 validation. See [the safety ledger, limits and recovery guide](docs/safety-contract.md).
 
-Unreleased (on `main`): shared JSON/JSONC settings files get keyed merges. Forge edits only the keys it owns (state v3
+Shared JSON/JSONC settings files get keyed merges. Forge edits only the keys it owns (state v3
 `ownedKeys`), keeps comments, formatting and your keys, and blocks when you edited one of its keys; `forge sync --force`
 overwrites them, lists each overridden key and, with `backup: true`, keeps a `.bak` of the file. An older forge refuses
 v3 state instead of misreading it.
