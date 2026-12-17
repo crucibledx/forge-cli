@@ -1,3 +1,6 @@
+import type {Diagnostics} from '@domain/diagnostics'
+import {diagnosticsMessage} from '@domain/diagnostics'
+
 export const PLUGIN_CONFIG_ERRORS = {
   REF_CONFLICT: 'PLUGIN_SOURCE_REF_CONFLICT',
   REMAP: 'PLUGIN_SOURCE_REMAP',
@@ -15,13 +18,21 @@ export class PluginSourceError extends Error {
   }
 }
 
-export class PluginValidationError extends Error {
+export class PluginValidationError extends Error implements Diagnostics {
+  readonly headline: string
+
   constructor(
     readonly plugin: string,
     readonly errors: string[],
   ) {
-    super(`Plugin "${plugin}" failed validation:\n${errors.map((error) => `  ${error}`).join('\n')}`)
+    const headline = `Plugin "${plugin}" failed validation:`
+    super(diagnosticsMessage({headline, details: errors}))
     this.name = 'PluginValidationError'
+    this.headline = headline
+  }
+
+  get details(): string[] {
+    return this.errors
   }
 }
 

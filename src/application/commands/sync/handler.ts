@@ -4,6 +4,7 @@ import {join, relative} from 'node:path'
 
 import type {ProjectConfig, Source, SyncConfig} from '@domain/config/types'
 import {SYNC_CONFIG_DEFAULTS} from '@domain/config/types'
+import {hasDiagnostics} from '@domain/diagnostics'
 import type {HarnessDefinition} from '@domain/harnesses'
 import {
   findUndelivered,
@@ -100,7 +101,7 @@ export async function runSyncWithDependencies(
     try {
       resolved = resolveSourceConflicts(acquired, syncConfig.source_conflict_strategy)
     } catch (error) {
-      if (error instanceof SourceConflictError) throw new SafetyError(error.message, error.conflicts.length)
+      if (error instanceof SourceConflictError) throw new SafetyError(error.headline, error.details)
       throw error
     }
     const plugins = await planPlugins({
@@ -183,10 +184,11 @@ export async function runSyncWithDependencies(
     const message = redact(error instanceof Error ? error.message : String(error))
     logger.error('sync failed', {error: message})
     renderer.renderError(
-      message,
+      hasDiagnostics(error) ? error.headline : message,
       error instanceof CommandError
         ? error.suggestion
         : 'Correct the source/path, then retry a dry-run. No partial sync is permitted.',
+      hasDiagnostics(error) ? error.details : [],
     )
     await persist(false, [], error)
   } finally {
@@ -249,8 +251,7 @@ export async function fetchAndResolve(
       if (outcome.value.unmatched.length) unmatched.push({source: name, paths: outcome.value.unmatched})
     }
   }
-  if (errors.length)
-    throw new SafetyError(`Source acquisition failed; no protected data changed:\n${errors.join('\n')}`, errors.length)
+  if (errors.length) throw new SafetyError('Source acquisition failed; no protected data changed:', errors)
   for (const {harnessId, sourceGlob} of findUndelivered(sourcePaths, definitions))
     renderer.renderWarning(M.output.notDelivered(getHarness(harnessId).name, sourceGlob))
   for (const {source, paths} of unmatched) {
@@ -449,8 +450,7 @@ export async function buildPlan(
   }
   // Recheck after generated backups exist: the first graph cannot detect .bak collisions.
   validatePathGraph([...graph, ...backups])
-  if (errors.length)
-    throw new SafetyError(`Planning failed; no protected data changed:\n${errors.join('\n')}`, errors.length)
+  if (errors.length) throw new SafetyError('Planning failed; no protected data changed:', errors)
   return {summaries, mutations, warnings, overridden, keyed}
 }
 
