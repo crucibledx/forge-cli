@@ -1,4 +1,4 @@
-import {mkdir, writeFile} from 'node:fs/promises'
+import {mkdir, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -56,4 +56,20 @@ describe('readDroidInstalledPlugins', () => {
     await writeRecord('hello.json', record('hello@crucible-forge-user'))
     expect([...(await readDroidInstalledPlugins(dir()))]).toEqual(['hello@crucible-forge-user'])
   })
+
+  it.skipIf(process.platform === 'win32').each(['a FIFO', 'a link to a FIFO'])(
+    'skips a legacy registry or record that is %s instead of blocking on it',
+    async (kind) => {
+      const outside = join(dir(), 'outside')
+      await mkdir(outside, {recursive: true})
+      // Opening a FIFO with no writer blocks, so a read that does not check the file type hangs the check.
+      expect(Bun.spawnSync(['mkfifo', join(outside, 'fifo')]).exitCode).toBe(0)
+      await writeRecord('hello.json', record('hello@crucible-forge-user'))
+      for (const path of [join(registry(), 'installed_plugins.json'), join(registry(), 'installed_plugins', 'x.json')])
+        if (kind === 'a FIFO') expect(Bun.spawnSync(['mkfifo', path]).exitCode).toBe(0)
+        else await symlink(join(outside, 'fifo'), path)
+      expect([...(await readDroidInstalledPlugins(dir()))]).toEqual(['hello@crucible-forge-user'])
+    },
+    5_000,
+  )
 })

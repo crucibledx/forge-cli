@@ -1,4 +1,4 @@
-import {readdir, readFile} from 'node:fs/promises'
+import {lstat, readdir, readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import type {PluginHarnessId} from '@domain/plugins'
@@ -9,6 +9,8 @@ export type PluginInstallCheck = (home: string) => Promise<ReadonlySet<string>>
 
 const readJson = async (path: string): Promise<unknown> => {
   try {
+    // Regular files only, links not followed: opening a FIFO or device under the user's home would block or misread.
+    if (!(await lstat(path)).isFile()) return undefined
     return JSON.parse(await readFile(path, 'utf8'))
   } catch {
     return undefined
@@ -29,7 +31,6 @@ export async function readDroidInstalledPlugins(home: string): Promise<ReadonlyS
   const ids = new Set<string>()
   const recordDir = join(registry, 'installed_plugins')
   const records = await readdir(recordDir, {withFileTypes: true}).catch(() => [])
-  // Regular files only: opening a FIFO or device under the user's home would block or misread.
   for (const record of records.filter((entry) => entry.isFile() && entry.name.endsWith('.json'))) {
     const content = await readJson(join(recordDir, record.name))
     if (isRecord(content) && typeof content.pluginId === 'string') ids.add(content.pluginId)
