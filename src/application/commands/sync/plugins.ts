@@ -137,6 +137,17 @@ export async function pluginInstallExists(root: string, scope: PluginScope): Pro
   return lock.plugins.length > 0 || (await listCacheFiles(join(root, PLUGIN_CACHE_DIRS[scope]))).length > 0
 }
 
+/**
+ * Applying the plan would enable forge's copy of a plugin next to another marketplace's, so the harness loads both:
+ * `forge sync` refuses unless `--force`. An install that already did (an earlier --force, or a sync before this
+ * check) keeps syncing with the warning. Read-only callers plan without applying and never refuse.
+ */
+export function refuseDuplicateEnables(report: PluginReport | null, force: boolean): void {
+  const blocked = (report?.duplicates ?? []).filter((duplicate) => !duplicate.forgeEnabled)
+  if (blocked.length && !force)
+    throw new CommandError(blocked.map(M.duplicateBlocked).join(' '), M.duplicateBlockedHint)
+}
+
 /** A plugin's scope must match the config that declares it: one sync root is one transaction. */
 export function validatePluginScopes(plugins: readonly PluginConfig[], scope: PluginScope): void {
   const misplaced = plugins.find((plugin) => (plugin.scope ?? scope) !== scope)
@@ -162,8 +173,6 @@ export async function planPlugins(input: {
   compileRun?: typeof compileUnit
   /** Test seam for the node prerequisite check; defaults to the runtime's PATH resolver. */
   hasExecutable?: (name: string) => boolean | Promise<boolean>
-  /** `forge sync --force`: enable a plugin even when another marketplace already enables it. */
-  force?: boolean
 }): Promise<PluginPlan> {
   const {root, scope} = input
   const cacheDir = PLUGIN_CACHE_DIRS[scope]
@@ -390,7 +399,14 @@ export async function planPlugins(input: {
     }
     const layers = []
     for (const file of registration.enabledIn) layers.push({file, content: await readSettings(file)})
-    for (const {plugin, enabledKey, file, forgeEnabled} of findDuplicatePlugins(layers, names, marketplace)) {
+    // `path` is relative to the sync root, which is home in user scope; `enabledIn` names home files with `~/`.
+    const writtenIn = scope === PLUGIN_SCOPES.USER ? `~/${registration.path}` : registration.path
+    for (const {plugin, enabledKey, file, forgeEnabled} of findDuplicatePlugins(
+      layers,
+      names,
+      marketplace,
+      writtenIn,
+    )) {
       const entry = entries.find((candidate) => candidate.name === plugin)!
       const otherHarnesses = Object.keys(entry.outputs).filter((id) => id !== harness.id)
       duplicates.push({
@@ -404,12 +420,6 @@ export async function planPlugins(input: {
       })
     }
   }
-  // Enabling forge's copy next to another marketplace's makes the harness load both; an install that already did
-  // (an earlier --force, or a sync before this check) keeps syncing with the warning.
-  const blocked = duplicates.filter((duplicate) => !duplicate.forgeEnabled)
-  if (blocked.length && !input.force)
-    throw new CommandError(blocked.map(M.duplicateBlocked).join(' '), M.duplicateBlockedHint)
-
   return {
     files,
     prune: [

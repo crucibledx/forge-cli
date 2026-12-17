@@ -48,7 +48,13 @@ import {SafetyError} from './errors'
 import {SYNC_MESSAGES as M} from './messages'
 import {persistOutcome} from './outcome'
 import type {ManagedFile} from './plugins'
-import {planPlugins, pluginInstallExists, renderPluginReport, validatePluginScopes} from './plugins'
+import {
+  planPlugins,
+  pluginInstallExists,
+  refuseDuplicateEnables,
+  renderPluginReport,
+  validatePluginScopes,
+} from './plugins'
 import type {SyncCommandAction, SyncOptions} from './types'
 
 interface SyncDependencies {
@@ -114,8 +120,8 @@ export async function runSyncWithDependencies(
       plugins: config.plugins ?? [],
       enabled,
       compile: config.compile,
-      force: Boolean(options.force),
     })
+    refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]
     const state = await loadSyncState(boundary.root)
     const {summaries, mutations, warnings, overridden, keyed} = await buildPlan(
