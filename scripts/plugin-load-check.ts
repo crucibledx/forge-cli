@@ -36,16 +36,37 @@ import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
  * run in both modes: Claude Code accepts a plugin without a manifest, so only the walk and the validator's manifest
  * line tell the broken fixture variant from a valid delivery.
  *
- * Env: LOAD_CHECK_HARNESS / LOAD_CHECK_SCOPE select one job (default: all four), LOAD_CHECK_FORCE_FALLBACK=1 forces
- * fallback mode, LOAD_CHECK_FIXTURE=broken-manifest-path moves the delivered manifest to a wrong path after sync.
+ * Env: LOAD_CHECK_HARNESS / LOAD_CHECK_SCOPE select one job (default: every job of the fixture),
+ * LOAD_CHECK_FORCE_FALLBACK=1 forces fallback mode, LOAD_CHECK_FIXTURE=broken-manifest-path moves the delivered
+ * manifest to a wrong path after sync, and LOAD_CHECK_FIXTURE=crucible-loop installs the Droid-layout crucible-loop
+ * plugin instead and checks what spec 0006's dialect tables deliver (AC-14).
  * POSIX only (the lane runs on ubuntu-latest): shell-form hooks run through `sh -c`, and Droid's rule hook needs node.
  */
 
 type Harness = PluginLoadCheckJob['harness']
-export type Fixture = 'cover-all' | 'broken-manifest-path'
+export type Fixture = 'cover-all' | 'broken-manifest-path' | 'crucible-loop'
 
 const PLUGIN = 'cover-all'
-const FIXTURE_DIR = resolve(repositoryRoot, 'e2e/fixtures/plugins', PLUGIN)
+const fixtureDir = (plugin: string) => resolve(repositoryRoot, 'e2e/fixtures/plugins', plugin)
+const FIXTURE_DIR = fixtureDir(PLUGIN)
+
+interface FixtureSpec {
+  plugin: string
+  /** Whether the fixture ships rules, whose delivery each job checks. */
+  rules: boolean
+  /** The agents a Claude Code session must list for the plugin. */
+  agents: readonly string[]
+}
+const COVER_ALL: FixtureSpec = {plugin: PLUGIN, rules: true, agents: []}
+export const FIXTURES: Readonly<Record<Fixture, FixtureSpec>> = {
+  'cover-all': COVER_ALL,
+  'broken-manifest-path': COVER_ALL,
+  'crucible-loop': {
+    plugin: 'crucible-loop',
+    rules: false,
+    agents: ['code-reviewer', 'researcher', 'spec-reviewer-arch', 'spec-reviewer-product', 'verifier'],
+  },
+}
 const MANIFEST = '.claude-plugin/plugin.json'
 // The CI lane has 10 minutes including checkout, install and build; leave room for those and cleanup.
 const JOB_BUDGET_MS = 7 * 60 * 1000
@@ -121,9 +142,15 @@ const settingsSchema = z.object({
 })
 
 /** The forge-written settings keys: present and pointing at a marketplace source while installed, gone after removal. */
-export function settingsChecks(settings: unknown, harness: Harness, marketplace: string, installed: boolean): Check[] {
+export function settingsChecks(
+  settings: unknown,
+  harness: Harness,
+  marketplace: string,
+  installed: boolean,
+  plugin = PLUGIN,
+): Check[] {
   const parsed = settingsSchema.safeParse(settings ?? {})
-  const id = `${PLUGIN}@${marketplace}`
+  const id = `${plugin}@${marketplace}`
   if (!parsed.success) return [check('settings file parses', false, parsed.error.message)]
   const known = parsed.data.extraKnownMarketplaces?.[marketplace]
   const enabled = parsed.data.enabledPlugins?.[id]
@@ -157,24 +184,25 @@ export async function layoutChecks(
   harness: Harness,
   marketplace: string,
   version: string,
+  plugin = PLUGIN,
 ): Promise<Check[]> {
   const source = settingsSchema.safeParse(settings ?? {}).data?.extraKnownMarketplaces?.[marketplace]?.source.path
   if (!source) return [check('layout: settings name a marketplace source directory', false)]
   const catalogPath = join(source, harnessLayout[harness].catalog)
   const catalog = catalogSchema.safeParse(await readJson(catalogPath))
   if (!catalog.success) return [check(`layout: ${catalogPath} is a marketplace catalog`, false, catalog.error.message)]
-  const entry = catalog.data.plugins.find((plugin) => plugin.name === PLUGIN)
+  const entry = catalog.data.plugins.find((each) => each.name === plugin)
   const checks = [
     check(`layout: catalog is named ${marketplace}`, catalog.data.name === marketplace, catalog.data.name),
-    check(`layout: catalog lists ${PLUGIN}`, entry !== undefined, JSON.stringify(catalog.data.plugins)),
+    check(`layout: catalog lists ${plugin}`, entry !== undefined, JSON.stringify(catalog.data.plugins)),
   ]
   if (!entry) return checks
   const manifestPath = join(resolve(source, entry.source), MANIFEST)
   const manifest = manifestSchema.safeParse(await readJson(manifestPath))
   checks.push(
     check(
-      `layout: ${manifestPath} names ${PLUGIN} ${version}`,
-      manifest.success && manifest.data.name === PLUGIN && manifest.data.version === version,
+      `layout: ${manifestPath} names ${plugin} ${version}`,
+      manifest.success && manifest.data.name === plugin && manifest.data.version === version,
       manifest.success ? JSON.stringify(manifest.data) : 'manifest missing or invalid',
     ),
   )
@@ -182,15 +210,15 @@ export async function layoutChecks(
 }
 
 /** After removal the catalog, if still there, no longer lists the plugin. */
-export async function catalogDropped(source: string, harness: Harness): Promise<Check> {
-  const name = `catalog no longer lists ${PLUGIN}`
+export async function catalogDropped(source: string, harness: Harness, plugin = PLUGIN): Promise<Check> {
+  const name = `catalog no longer lists ${plugin}`
   const file = await readJsonFile(join(source, harnessLayout[harness].catalog))
   if (file.state === 'missing') return check(name, true)
   if (file.state === 'invalid') return check(name, false, file.error)
   const catalog = catalogSchema.safeParse(file.value)
   return check(
     name,
-    catalog.success && catalog.data.plugins.every((plugin) => plugin.name !== PLUGIN),
+    catalog.success && catalog.data.plugins.every((each) => each.name !== plugin),
     catalog.success ? undefined : catalog.error.message,
   )
 }
@@ -212,11 +240,50 @@ const initEvent = z.object({
   type: z.literal('system'),
   subtype: z.literal('init'),
   plugins: z.array(z.object({source: z.string(), version: z.string().optional()})),
+  agents: z.array(z.string()).optional(),
 })
+const initOf = (events: unknown[]) =>
+  events.map((event) => initEvent.safeParse(event)).find((parsed) => parsed.success)?.data
 
 /** The plugins a Claude Code session loaded, from its `system/init` event; undefined when there is no such event. */
 export function claudeInitPlugins(events: unknown[]): {source: string; version?: string}[] | undefined {
-  return events.map((event) => initEvent.safeParse(event)).find((parsed) => parsed.success)?.data?.plugins
+  return initOf(events)?.plugins
+}
+
+/** The agents a plugin contributes to a Claude Code session, from its `system/init` event, without the prefix. */
+export function claudeInitAgents(events: unknown[], plugin: string): string[] {
+  return (initOf(events)?.agents ?? [])
+    .filter((agent) => agent.startsWith(`${plugin}:`))
+    .map((agent) => agent.slice(plugin.length + 1))
+    .sort()
+}
+
+const hookGroups = z.object({
+  hooks: z.record(z.string(), z.array(z.object({matcher: z.string().optional()}).passthrough())),
+})
+
+/**
+ * Spec 0006 AC-14: crucible-loop's `PreToolUse` hook as each harness receives it. Claude Code's copy has the matcher
+ * mapped to `Bash` and no `commandRegex`; Droid's keeps `Execute` with its `commandRegex`. Only Claude Code needs the
+ * `{"hooks": …}` wrapper; Droid loads a bare event map too, and its copy keeps the source's shape.
+ */
+export function crucibleLoopHookChecks(hooks: unknown, harness: Harness, label: string): Check[] {
+  const wrapped = hookGroups.safeParse(hooks)
+  const parsed = wrapped.success || harness === 'claude-code' ? wrapped : hookGroups.safeParse({hooks})
+  if (!parsed.success) return [check(`${label} is a wrapped hooks file`, false, parsed.error.message)]
+  const groups = parsed.data.hooks.PreToolUse ?? []
+  const [matcher, regex] = harness === 'claude-code' ? ['Bash', false] : ['Execute', true]
+  return [
+    check(
+      `${label} has the PreToolUse matcher ${matcher}`,
+      groups.length === 1 && groups[0].matcher === matcher,
+      JSON.stringify(groups.map((group) => group.matcher)),
+    ),
+    check(
+      `${label} ${regex ? 'keeps' : 'has no'} commandRegex`,
+      groups.every((group) => 'commandRegex' in group === regex),
+    ),
+  ]
 }
 
 /**
@@ -260,6 +327,7 @@ const hooksSchema = z.object({
 
 interface Context {
   job: PluginLoadCheckJob
+  fixture: FixtureSpec
   binary: string
   project: string
   home: string
@@ -289,7 +357,7 @@ function paths(job: PluginLoadCheckJob, project: string, home: string) {
   }
 }
 
-const forgeConfig = (harness: Harness, withPlugin: boolean) =>
+const forgeConfig = (harness: Harness, plugin?: string) =>
   [
     'version: "1"',
     'assistants:',
@@ -297,8 +365,8 @@ const forgeConfig = (harness: Harness, withPlugin: boolean) =>
     '    enabled: true',
     'sync:',
     '  keep_local: false',
-    ...(withPlugin
-      ? ['plugins:', `  - name: ${PLUGIN}`, `    source: {type: local, path: ${JSON.stringify(FIXTURE_DIR)}}`]
+    ...(plugin
+      ? ['plugins:', `  - name: ${plugin}`, `    source: {type: local, path: ${JSON.stringify(fixtureDir(plugin))}}`]
       : []),
     'telemetry:',
     '  enabled: false',
@@ -335,6 +403,15 @@ async function harnessProof(ctx: Context, id: string, version: string, forced: b
         JSON.stringify(session.plugins ?? null),
       ),
     )
+    const {plugin, agents} = ctx.fixture
+    if (agents.length)
+      ctx.checks.push(
+        check(
+          `claude session lists ${plugin}'s ${agents.length} agents`,
+          JSON.stringify(claudeInitAgents(session.events, plugin)) === JSON.stringify([...agents].sort()),
+          JSON.stringify(claudeInitAgents(session.events, plugin)),
+        ),
+      )
     // Today's list omits directory-marketplace plugins; should it list this one, it must agree with the session.
     const list = await exec(ctx, 'claude plugin list', [...claudeCli, 'plugin', 'list', '--json'], ctx.cliEnv, 60000)
     ctx.checks.push(check('claude plugin list --json runs', succeeded(list), diagnostic(list)))
@@ -386,6 +463,48 @@ async function harnessVersion(ctx: Context) {
   const reported = result.stdout.trim().split(/\s/)[0] ?? ''
   console.log(`harness version: ${ctx.job.harness} ${reported || '(none)'} (pinned ${pinned})`)
   ctx.checks.push(check(`${ctx.job.harness} --version is ${pinned}`, succeeded(result) && reported === pinned))
+}
+
+/** Spec 0006 AC-14: the dialect tables' result in the delivered tree, and in any copy Claude Code installed from it. */
+async function crucibleLoopDelivered(ctx: Context, tree: string) {
+  const {harness} = ctx.job
+  ctx.checks.push(
+    ...crucibleLoopHookChecks(await readJson(join(tree, 'hooks', 'hooks.json')), harness, `${tree}/hooks/hooks.json`),
+  )
+  const agents = existsSync(join(tree, 'agents')) ? readdirSync(join(tree, 'agents')).sort() : []
+  const expected = ctx.fixture.agents.map((agent) => `${agent}.md`)
+  ctx.checks.push(
+    check(`delivered tree has the ${expected.length} agents`, agents.join() === expected.join(), agents.join(', ')),
+  )
+  const installed = join(ctx.home, '.claude', 'plugins', 'cache')
+  if (harness !== 'claude-code' || !existsSync(installed)) return
+  for (const entry of readdirSync(installed, {recursive: true, encoding: 'utf8'}))
+    if (entry.endsWith(join('hooks', 'hooks.json')) && entry.split(/[/\\]/).includes(ctx.fixture.plugin))
+      ctx.checks.push(...crucibleLoopHookChecks(await readJson(join(installed, entry)), harness, `installed ${entry}`))
+}
+
+/** Spec 0006 AC-14: native-claude's Claude Code tree, with `userConfig` and `${user_config.key}`, validates. */
+async function nativeClaudeValidates(ctx: Context) {
+  const where = paths(ctx.job, ctx.project, ctx.home)
+  await Bun.write(where.config, forgeConfig(ctx.job.harness, 'native-claude'))
+  const sync = await exec(ctx, 'forge sync native-claude', [ctx.binary, ...where.sync], ctx.env, 90000)
+  ctx.checks.push(check('forge sync native-claude exits 0', succeeded(sync), diagnostic(sync)))
+  const version = lockedVersion(await readJson(where.lock), 'native-claude', ctx.job.harness)
+  ctx.checks.push(check('lock pins native-claude', version !== undefined, where.lock))
+  if (version)
+    await claudeValidate(ctx, join(where.cache, 'native-claude', version, harnessLayout[ctx.job.harness].tree))
+}
+
+const lockSchema = z.object({
+  plugins: z.array(
+    z.object({name: z.string(), version: z.string(), emitted: z.record(z.string(), z.string()).optional()}),
+  ),
+})
+
+/** The version a harness receives: the emitted version when compile changed the tree (spec 0005 §5). */
+export function lockedVersion(lock: unknown, plugin: string, harness: Harness): string | undefined {
+  const entry = lockSchema.safeParse(lock).data?.plugins.find((each) => each.name === plugin)
+  return entry && (entry.emitted?.[harness] ?? entry.version)
 }
 
 async function rulesDelivered(ctx: Context, tree: string, rulesDir: string) {
@@ -448,21 +567,19 @@ async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolea
       JSON.stringify({projects: {[ctx.project]: {hasTrustDialogAccepted: true}}}, null, 2) + '\n',
       {mode: 0o600},
     )
+  const {plugin} = ctx.fixture
   await harnessVersion(ctx)
-  await Bun.write(where.config, forgeConfig(job.harness, true))
+  await Bun.write(where.config, forgeConfig(job.harness, plugin))
   await exec(ctx, 'forge plan', [ctx.binary, ...where.sync, '--dry-run'], ctx.env, 90000)
   const sync = await exec(ctx, 'forge sync (portability report)', [ctx.binary, ...where.sync], ctx.env, 90000)
   ctx.checks.push(check('forge sync exits 0', succeeded(sync), diagnostic(sync)))
-  const marketplace = new RegExp(`installed as ${PLUGIN}@(\\S+)`).exec(sync.stdout)?.[1]
-  const lock = z
-    .object({plugins: z.array(z.object({name: z.string(), version: z.string()}))})
-    .safeParse(await readJson(where.lock))
-  const version = lock.data?.plugins.find((plugin) => plugin.name === PLUGIN)?.version
-  ctx.checks.push(check(`sync report names ${PLUGIN}@<marketplace>`, marketplace !== undefined))
-  ctx.checks.push(check(`lock pins ${PLUGIN}`, version !== undefined, where.lock))
+  const marketplace = new RegExp(`installed as ${plugin}@(\\S+)`).exec(sync.stdout)?.[1]
+  const version = lockedVersion(await readJson(where.lock), plugin, job.harness)
+  ctx.checks.push(check(`sync report names ${plugin}@<marketplace>`, marketplace !== undefined))
+  ctx.checks.push(check(`lock pins ${plugin}`, version !== undefined, where.lock))
   if (!marketplace || !version) return 'not reached (sync did not install the plugin)'
-  const id = `${PLUGIN}@${marketplace}`
-  const tree = join(where.cache, PLUGIN, version, harnessLayout[job.harness].tree)
+  const id = `${plugin}@${marketplace}`
+  const tree = join(where.cache, plugin, version, harnessLayout[job.harness].tree)
   if (fixture === 'broken-manifest-path') await rename(join(tree, MANIFEST), join(tree, 'plugin.json'))
 
   const reason = await harnessProof(ctx, id, version, forceFallback)
@@ -473,22 +590,23 @@ async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolea
   const installed = settingsOf(await readJsonFile(where.settings), where.settings)
   if (installed.problem) ctx.checks.push(installed.problem)
   const settings = installed.settings
-  ctx.checks.push(...settingsChecks(settings, job.harness, marketplace, true))
-  ctx.checks.push(...(await layoutChecks(settings, job.harness, marketplace, version)))
+  ctx.checks.push(...settingsChecks(settings, job.harness, marketplace, true, plugin))
+  ctx.checks.push(...(await layoutChecks(settings, job.harness, marketplace, version, plugin)))
   if (job.harness === 'claude-code') await claudeValidate(ctx, tree)
-  await rulesDelivered(ctx, tree, where.rules)
+  if (ctx.fixture.rules) await rulesDelivered(ctx, tree, where.rules)
+  if (ctx.fixture.agents.length) await crucibleLoopDelivered(ctx, tree)
 
-  await Bun.write(where.config, forgeConfig(job.harness, false))
+  await Bun.write(where.config, forgeConfig(job.harness))
   const removal = await exec(ctx, 'forge sync after removal', [ctx.binary, ...where.sync], ctx.env, 90000)
   ctx.checks.push(check('forge sync after removal exits 0', succeeded(removal), diagnostic(removal)))
   const removed = settingsOf(await readJsonFile(where.settings), where.settings)
   if (removed.problem) ctx.checks.push(removed.problem)
-  ctx.checks.push(...settingsChecks(removed.settings, job.harness, marketplace, false))
-  ctx.checks.push(check(`${PLUGIN} cache entry is gone`, !existsSync(join(where.cache, PLUGIN))))
-  ctx.checks.push(await catalogDropped(where.cache, job.harness))
+  ctx.checks.push(...settingsChecks(removed.settings, job.harness, marketplace, false, plugin))
+  ctx.checks.push(check(`${plugin} cache entry is gone`, !existsSync(join(where.cache, plugin))))
+  ctx.checks.push(await catalogDropped(where.cache, job.harness, plugin))
   if (job.harness === 'claude-code') {
     const left = existsSync(where.rules)
-      ? readdirSync(where.rules).filter((name) => name.startsWith(`${PLUGIN}--`))
+      ? readdirSync(where.rules).filter((name) => name.startsWith(`${plugin}--`))
       : []
     ctx.checks.push(check('claude rule files are gone', left.length === 0, left.join(', ')))
   }
@@ -513,6 +631,7 @@ async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolea
       ctx.checks.push(check(`droid plugin list no longer shows ${id}`, succeeded(list) && !list.stdout.includes(id)))
     }
   }
+  if (job.harness === 'claude-code' && ctx.fixture.agents.length) await nativeClaudeValidates(ctx)
   return mode
 }
 
@@ -532,6 +651,7 @@ export async function loadCheck(
     const env = sandbox.env
     const ctx: Context = {
       job,
+      fixture: FIXTURES[fixture],
       binary,
       project: await realpath(sandbox.project),
       home: await realpath(env.HOME),
@@ -557,15 +677,19 @@ export async function loadCheck(
   return report
 }
 
+/** The jobs the CI matrix env selects; an empty LOAD_CHECK_FIXTURE is cover-all, like an unset one. */
 export function selectJobs(env: Record<string, string | undefined>): PluginLoadCheckJob[] {
+  const plugin = FIXTURES[(env.LOAD_CHECK_FIXTURE || 'cover-all') as Fixture]?.plugin
   const jobs = pluginLoadCheckJobs.filter(
     (job) =>
+      ('fixture' in job ? job.fixture : PLUGIN) === plugin &&
       (!env.LOAD_CHECK_HARNESS || job.harness === env.LOAD_CHECK_HARNESS) &&
       (!env.LOAD_CHECK_SCOPE || job.scope === env.LOAD_CHECK_SCOPE),
   )
   if (!jobs.length)
     throw new Error(
-      `No load-check job for LOAD_CHECK_HARNESS=${env.LOAD_CHECK_HARNESS} LOAD_CHECK_SCOPE=${env.LOAD_CHECK_SCOPE}`,
+      `No load-check job for LOAD_CHECK_HARNESS=${env.LOAD_CHECK_HARNESS} LOAD_CHECK_SCOPE=${env.LOAD_CHECK_SCOPE} ` +
+        `LOAD_CHECK_FIXTURE=${env.LOAD_CHECK_FIXTURE}`,
     )
   return jobs
 }
@@ -573,8 +697,8 @@ export function selectJobs(env: Record<string, string | undefined>): PluginLoadC
 export const passed = (report: LoadCheckReport) => report.checks.length > 0 && report.checks.every((item) => item.ok)
 
 if (import.meta.main) {
-  const fixture = (process.env.LOAD_CHECK_FIXTURE ?? 'cover-all') as Fixture
-  let ok = fixture === 'cover-all' || fixture === 'broken-manifest-path'
+  const fixture = (process.env.LOAD_CHECK_FIXTURE || 'cover-all') as Fixture
+  let ok = Object.hasOwn(FIXTURES, fixture)
   if (!ok) console.error(`Unknown LOAD_CHECK_FIXTURE=${fixture}`)
   let jobs: PluginLoadCheckJob[] = []
   try {

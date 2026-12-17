@@ -180,11 +180,37 @@ byte-identical. `forge plugin validate` prints the layout and each remapped path
     droids/ → Droid droids, Claude Code agents
 ```
 
-and `forge sync` shows `(<layout> layout)` after each native plugin's name.
+and `forge sync` shows `(<layout> layout)` after each native plugin's name. `validate` ends with one summary line per
+harness, counting the components of each kind and how many of them have a report line of each status:
 
-In this release Droid agents and hooks reach Claude Code without tool-name mapping: hook groups that name Droid-only
-tools are not delivered to Claude Code and are reported dropped, and agent tool lists are reported approximated.
-Mapping arrives with forge-cli#115 part 2.
+```text
+  claude-code: 6 skills, 5 agents (3 approximated), 1 hook (1 adapted, 1 warning)
+  droid: 6 skills, 5 agents, 1 hook
+```
+
+A `local` path under `~/.claude/plugins/` or `~/.factory/plugins/cache/` is a harness's installed copy, which the
+install renamed; `validate` and `sync` warn and ask for the plugin's source.
+
+### Tool names
+
+Compile maps the tool names of a file written for the other harness, by targeted edit, and lists each edit in the
+compile manifest:
+
+| Droid                                                    | Agent `tools` for Claude Code                                       | Hook matcher for Claude Code                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------- |
+| `Read`, `Grep`, `Glob`, `WebSearch`, `TodoWrite`, `Edit` | same name                                                           | same name                                     |
+| `Create` / `ApplyPatch` / `Execute` / `FetchUrl`         | `Write` / `Edit` / `Bash` / `WebFetch`                              | `Write` / `Edit\|Write` / `Bash` / `WebFetch` |
+| `Task`                                                   | dropped                                                             | `Agent`                                       |
+| `LS`, category `mcp`                                     | dropped                                                             | dropped                                       |
+| category `read-only` / `edit` / `execute` / `web`        | `Read, Grep, Glob` / `Edit, Write` / `Bash` / `WebSearch, WebFetch` | —                                             |
+
+Claude Code names map to themselves, so a Claude Code plugin that went through Droid's install comes back unchanged.
+An agent left with no tool is not delivered; a Droid agent `model` Claude Code does not know becomes `inherit`. A hook
+group left with no tool is not delivered and reported `dropped`; a regex matcher is kept and reported `approximated`.
+Matchers of events that do not match tool names (`SessionStart`, `Notification`, `PreCompact`) are never changed. For
+Droid, a Claude Code exact-name matcher naming `Edit` gains `|ApplyPatch`. With `compile.enabled: false` nothing is
+mapped, and each Droid agent and hook delivered to Claude Code is reported `tool names not mapped (compile is
+disabled)`.
 
 ### Migrate a plugin
 
@@ -218,12 +244,12 @@ The same steps work in both directions, for a Droid plugin you also want in Clau
 | Handler `if`                                    | Not supported                   | Filters the call              | `approximated` for Droid                                                                                        |
 | Hook types `prompt`, `agent`, `http`            | Ignored                         | Run                           | `dropped` for Droid                                                                                             |
 | Regex matchers                                  | Tested against Droid names      | Claude names                  | `approximated`                                                                                                  |
-| `ApplyPatch`                                    | Not aliased to `Edit`           | —                             | Part 2 adds it to Claude `Edit` lists                                                                           |
+| `ApplyPatch`                                    | Not aliased to `Edit`           | —                             | Added to Claude Code `Edit` matchers for Droid                                                                  |
 | Hook input `tool_name`                          | Droid name (`Execute`)          | Claude name (`Bash`)          | Docs only: scripts should check both                                                                            |
-| Agent `tools` `Task`, `LS`, `mcp`               | Native                          | No equivalent                 | Dropped for Claude Code (part 2), named                                                                         |
+| Agent `tools` `Task`, `LS`, `mcp`               | Native                          | No equivalent                 | Dropped for Claude Code, named in the report                                                                    |
 | Agent `disallowedTools`                         | No deny list                    | Applied before `tools`        | Removed from an explicit `tools` list before mapping; without `tools`, a warning line (Droid allows every tool) |
 | `SubagentStop` matcher                          | Ignored                         | Tested against the agent type | Delivered unchanged; a matcher other than `*` or `""` is `approximated` both ways                               |
 | Schema-qualified `mcp.json` next to `.mcp.json` | Loads `.mcp.json`               | Loads `.mcp.json`             | `.mcp.json` delivered to both; `mcp.json` reported, not delivered                                               |
-| Non-Claude agent `model`                        | Native                          | Unknown                       | `inherit` for Claude Code (part 2)                                                                              |
+| Non-Claude agent `model`                        | Native                          | Unknown                       | `inherit` for Claude Code                                                                                       |
 | `userConfig`, `channels`, inline `lspServers`   | Not supported                   | Native                        | Passed to Claude Code, `dropped` for Droid                                                                      |
 | `DROID_`/`FACTORY_` variables                   | Native                          | `CLAUDE_` names only          | Rewritten in JSON configs; `approximated` in other files                                                        |

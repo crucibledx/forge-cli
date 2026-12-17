@@ -1,11 +1,11 @@
 /**
  * E2E tests for native plugin sources in `forge plugin validate` and `forge sync` (spec 0006).
  *
- * Covers AC-7 (#108), the e2e halves of AC-4, AC-15, AC-17 and AC-21.
+ * Covers AC-7 (#108), AC-23, the e2e halves of AC-4, AC-11, AC-12, AC-15 and AC-17.
  */
 
 import {readdirSync} from 'node:fs'
-import {mkdir, readFile} from 'node:fs/promises'
+import {cp, mkdir, readFile} from 'node:fs/promises'
 import {join, relative} from 'node:path'
 
 import {snapshot} from '@test-helpers/snapshot'
@@ -35,10 +35,18 @@ const LAYOUT_LINES = [
   '    droids/ → Droid droids, Claude Code agents',
   '  Portability for claude-code:',
 ]
-const INTERIM_LINES = [
-  'approximated agent verifier: tool names not mapped: Read, Grep, Glob, LS, Execute',
-  'dropped hook PreToolUse/Execute: tool-name mapping arrives with forge-cli#115 part 2',
+const MAPPED_LINES = [
+  'approximated agent researcher: dropped LS: no Claude Code counterpart',
+  'approximated agent spec-reviewer-product: dropped LS: no Claude Code counterpart',
+  'approximated agent verifier: dropped LS: no Claude Code counterpart',
+  "warning hook PreToolUse/Execute: runs on every Bash call; the script must filter or add Claude Code's if field",
 ]
+const AGENTS = ['code-reviewer', 'researcher', 'spec-reviewer-arch', 'spec-reviewer-product', 'verifier']
+const COMPILE_DISABLED_LINES = [...AGENTS, 'hooks'].map(
+  (name) => `approximated ${name === 'hooks' ? 'hook' : 'agent'} ${name}: tool names not mapped (compile is disabled)`,
+)
+/** AC-21's part 1 lines, which the §5 tables replace. */
+const INTERIM = /tool names not mapped: |arrives with forge-cli#115 part 2/
 
 /** A project syncing crucible-loop to Droid and Claude Code from `source`, with a HOME of its own. */
 async function setup(source: string, extra = '', name = 'project') {
@@ -70,7 +78,8 @@ describe('forge plugin validate on native layouts (AC-7, AC-15)', () => {
     const lines = result.output.split('\n')
     const at = lines.indexOf('  ✓ Plugin crucible-loop@0.1.0 is valid')
     expect(lines.slice(at + 1, at + 1 + LAYOUT_LINES.length)).toEqual(LAYOUT_LINES)
-    for (const line of INTERIM_LINES) expect(result.output).toContain(`    ${line}`)
+    for (const line of MAPPED_LINES) expect(result.output).toContain(`    ${line}`)
+    expect(result.output).not.toMatch(INTERIM)
     expect(result.output).not.toContain('plugin.json: missing')
     expect(
       JSON.parse((await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR, '--json'])).stdout),
@@ -96,7 +105,9 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
     const first = await sync()
     expect(first.exitCode).toBe(0)
     expect(first.output).toContain('crucible-loop (droid layout) 0.1.0: resolved and locked')
-    for (const line of INTERIM_LINES) expect(first.output).toContain(`        ${line}`)
+    for (const line of MAPPED_LINES) expect(first.output).toContain(`        ${line}`)
+    expect(first.output).not.toMatch(INTERIM)
+    expect(first.output).not.toContain('compile is disabled')
 
     const droid = await readJson(join(proj, '.factory/settings.local.json'))
     const claude = await readJson(join(proj, '.claude/settings.local.json'))
@@ -125,6 +136,18 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
         if (delivered !== source) expect(edited).toContain(`crucible-loop/skill/${path.split('/')[0]}`)
       }
     }
+    // AC-11, AC-12: Claude Code gets Claude tool names and the Bash matcher, by targeted edit.
+    const claudeTree = await tree('.claude-plugin')
+    const tools = async (name: string) =>
+      /^tools: (.*)$/m.exec(split(await readFile(join(claudeTree, 'agents', `${name}.md`), 'utf8')).frontmatter)?.[1]
+    expect(await tools('verifier')).toBe('[Read, Grep, Glob, Bash]')
+    expect(await tools('researcher')).toBe('[Read, Grep, Glob, WebSearch, WebFetch]')
+    const hooks = await readFile(join(claudeTree, 'hooks/hooks.json'), 'utf8')
+    expect(JSON.parse(hooks).hooks.PreToolUse.map((group: object) => Object.keys(group))).toEqual([
+      ['matcher', 'hooks'],
+    ])
+    expect(JSON.parse(hooks).hooks.PreToolUse[0].matcher).toBe('Bash')
+
     // AC-17: droids, the verifier with Droid tool names included, reach Droid byte-identical.
     for (const path of files(join(CRUCIBLE_LOOP_DIR, 'droids')))
       expect(await readFile(join(droidTree, 'agents', path), 'utf8')).toBe(
@@ -142,7 +165,13 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
 
   it('with compile.enabled: false, the Droid tree is the source skills and droids byte for byte', async () => {
     const {tree, sync} = await setup(local(CRUCIBLE_LOOP_DIR), 'compile:\n  enabled: false\n')
-    expect((await sync()).exitCode).toBe(0)
+    const result = await sync()
+    expect(result.exitCode).toBe(0)
+    // AC-12: nothing is mapped for Claude Code, and each Droid-dialect agent and hook says so.
+    for (const line of COMPILE_DISABLED_LINES) expect(result.output).toContain(`        ${line}`)
+    expect(result.output).not.toContain('no Claude Code counterpart')
+    const claudeHooks = await readJson(join(await tree('.claude-plugin'), 'hooks/hooks.json'))
+    expect(claudeHooks.hooks.PreToolUse[0].matcher).toBe('Execute')
     const droidTree = await tree('.factory-plugin')
     for (const [delivered, source] of [
       ['skills', 'skills'],
@@ -170,6 +199,50 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
     expect(lock.plugins[0]).toMatchObject({source: {type: 'git', path: 'plugins/crucible-loop'}})
     expect(lock.plugins[0].contentHash).toBe(localLock.plugins[0].contentHash)
     expect(lock.plugins[0].outputs).toEqual(localLock.plugins[0].outputs)
+  })
+})
+
+describe('forge plugin validate reports (AC-23)', () => {
+  it('ends with one summary line per harness', async () => {
+    const result = await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR])
+    expect(result.output.trimEnd().split('\n').slice(-2)).toEqual([
+      '  claude-code: 6 skills, 5 agents (3 approximated), 1 hook (1 adapted, 1 warning)',
+      '  droid: 6 skills, 5 agents, 1 hook',
+    ])
+    const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR, '--json'])).stdout)
+    expect(json.summary).toEqual([
+      'claude-code: 6 skills, 5 agents (3 approximated), 1 hook (1 adapted, 1 warning)',
+      'droid: 6 skills, 5 agents, 1 hook',
+    ])
+  })
+
+  const INSTALLED = [
+    ['Claude Code', '.claude/plugins/cache/their-marketplace/crucible-loop/0.1.0'],
+    ['Droid', '.factory/plugins/cache/their-marketplace/crucible-loop'],
+  ]
+  it.each(INSTALLED)("warns when the path is %s's installed copy, and not for a source", async (_name, path) => {
+    const home = join(getDir(), 'home')
+    await cp(CRUCIBLE_LOOP_DIR, join(home, path), {recursive: true})
+    const warning = (shown: string) =>
+      `⚠ ${shown} is a harness's installed copy (renamed on install); point forge at the plugin's source`
+    const inside = await runCommand(home, 'plugin', ['validate', path], {HOME: home})
+    expect(inside.exitCode).toBe(0)
+    expect(inside.output).toContain(warning(path))
+    const outside = await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR], {HOME: home})
+    expect(outside.output).not.toContain('installed copy')
+    const json = JSON.parse((await runCommand(home, 'plugin', ['validate', path, '--json'], {HOME: home})).stdout)
+    expect(json.warnings).toContain(warning(path).slice(2))
+  })
+
+  it('warns when sync installs a local plugin from an installed copy', async () => {
+    const path = join(getDir(), 'project', 'home', INSTALLED[1][1])
+    await cp(CRUCIBLE_LOOP_DIR, path, {recursive: true})
+    const {sync} = await setup(local(path))
+    const result = await sync()
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain(
+      `${path} is a harness's installed copy (renamed on install); point forge at the plugin's source`,
+    )
   })
 })
 

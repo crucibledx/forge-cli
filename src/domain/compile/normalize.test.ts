@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'bun:test'
 
-import {CRUCIBLE_LOOP_DIR, fixtureFiles} from '@e2e/fixtures/plugin-packages'
+import {CRUCIBLE_LOOP_DIR, fixtureFiles, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
 
 import {buildPluginPackage} from '../plugins/package'
 import type {PluginComponent, PluginHarnessId} from '../plugins/types'
@@ -431,5 +431,216 @@ describe('AC-24 deny lists before mapping (spec 0006 §5)', () => {
       expect(out.component).toBe(input.component)
       expect(out.diagnostics).toEqual([])
     }
+  })
+})
+
+describe('AC-11 Droid-dialect agents reaching Claude Code (spec 0006 §5)', () => {
+  const claude = (entry: UnitComponent) => normalize([entry], CLAUDE, 'claude-code')[0]
+  const agent = (frontmatter: string) => `---\nname: a\ndescription: A.\n${frontmatter}\n---\nBody\n`
+  const mapped = (frontmatter: string) => claude(unit('agent', 'a', agent(frontmatter), '', 'droid'))
+  const toolsOf = (entry: UnitComponent) => splitFrontmatter(primaryFile(entry.component)!.content).data.tools
+  const claudeAgents = (dir: string) =>
+    buildPluginPackage({name: 'p', version: '1.0.0', forge: {}}, fixtureFiles(dir), PLUGIN_LAYOUTS.DROID).components[
+      'claude-code'
+    ].filter((component) => component.kind === 'agent' && component.dialect === 'droid')
+
+  const goldens: Array<[string, string, Record<string, {tools: string; message: string}>]> = [
+    [
+      'native-droid',
+      NATIVE_DROID_DIR,
+      {
+        reviewer: {
+          tools: 'tools: [Read, Grep, Glob, Bash]',
+          message: 'tools mapped to Read, Grep, Glob, Bash; dropped LS (no tool of the same reach)',
+        },
+        worker: {
+          tools: 'tools: [Read, Bash]',
+          message: 'tools mapped to Read, Bash; dropped Task (no tool of the same reach)',
+        },
+      },
+    ],
+    [
+      'crucible-loop',
+      CRUCIBLE_LOOP_DIR,
+      {
+        'code-reviewer': {tools: 'tools: [Read, Grep, Glob]', message: 'tools mapped to Read, Grep, Glob'},
+        researcher: {
+          tools: 'tools: [Read, Grep, Glob, WebSearch, WebFetch]',
+          message: 'tools mapped to Read, Grep, Glob, WebSearch, WebFetch; dropped LS (no tool of the same reach)',
+        },
+        'spec-reviewer-arch': {tools: 'tools: [Read, Grep, Glob]', message: 'tools mapped to Read, Grep, Glob'},
+        'spec-reviewer-product': {
+          tools: 'tools: [Read, Grep, Glob, WebSearch, WebFetch]',
+          message: 'tools mapped to Read, Grep, Glob, WebSearch, WebFetch; dropped LS (no tool of the same reach)',
+        },
+        verifier: {
+          tools: 'tools: [Read, Grep, Glob, Bash]',
+          message: 'tools mapped to Read, Grep, Glob, Bash; dropped LS (no tool of the same reach)',
+        },
+      },
+    ],
+  ]
+  it.each(goldens)('maps the tools line of every %s droid and leaves every other byte', (_name, dir, expected) => {
+    const agents = claudeAgents(dir)
+    expect(agents.map((component) => component.name).sort()).toEqual(Object.keys(expected).sort())
+    for (const component of agents) {
+      const input: UnitComponent = {...unit('agent', component.name, ''), component}
+      const out = claude(input)
+      const {tools, message} = expected[component.name]
+      expect(textOf(out)).toBe(textOf(input).replace(/^tools: .*$/m, tools))
+      expect(out.diagnostics).toEqual([{code: D.TOOLS_MAPPED, severity: 'warning', message}])
+    }
+  })
+
+  it('keeps Claude names, expands categories, drops the unmapped and never adds a tool the source does not map to', () => {
+    expect(toolsOf(mapped('tools: [Bash, Read, mcp, LS, Task, Skill]'))).toEqual(['Bash', 'Read'])
+    expect(toolsOf(mapped('tools: [edit, web, Create, ApplyPatch, FetchUrl]'))).toEqual([
+      'Edit',
+      'Write',
+      'WebSearch',
+      'WebFetch',
+    ])
+    const claudeOnly = agent('tools: [Read, Bash, Write]')
+    const out = mapped('tools: [Read, Bash, Write]')
+    expect(textOf(out)).toBe(claudeOnly)
+    expect(out.diagnostics).toEqual([])
+  })
+
+  it('makes an agent whose every tool is unmapped invalid, with no emitted file', () => {
+    const out = mapped('tools: [LS, Task, mcp]')
+    expect(out).toMatchObject({status: COMPILE_STATUSES.INVALID, emit: false})
+    expect(out.diagnostics).toEqual([
+      {
+        code: D.TOOLS_UNMAPPED,
+        severity: 'error',
+        message: 'no listed tool maps to a tool of this harness; an empty tools list would allow every tool',
+      },
+    ])
+  })
+
+  it('sets a model Claude Code does not know to inherit, and keeps inherit, aliases and claude- ids', () => {
+    const out = mapped('model: gpt-5\ntools: [Read]')
+    expect(textOf(out)).toBe(agent('model: inherit\ntools: [Read]'))
+    expect(out.diagnostics).toEqual([
+      {code: D.MODEL_MAPPED, severity: 'warning', message: 'model "gpt-5" is not a claude-code model; set to inherit'},
+    ])
+    for (const model of ['inherit', 'sonnet', 'opus[1m]', 'claude-opus-4-5'])
+      expect(textOf(mapped(`model: ${model}`))).toBe(agent(`model: ${model}`))
+    expect(textOf(mapped('tools: [Read]'))).not.toContain('model:')
+  })
+
+  it('removes denied tools before mapping, and leaves a deny list without tools as written', () => {
+    const out = mapped('tools: [Read, Execute]\ndisallowedTools: Execute')
+    expect(toolsOf(out)).toEqual(['Read'])
+    expect(out.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      'tools mapped to Read; removed Execute (disallowedTools)',
+    ])
+    const denyOnly = mapped('disallowedTools: Execute')
+    expect(textOf(denyOnly)).toBe(agent('disallowedTools: Execute'))
+    expect(denyOnly.diagnostics).toEqual([])
+  })
+
+  it('leaves agents without a dialect to 0005: Claude Code maps nothing', () => {
+    const input = unit('agent', 'a', agent('model: gpt-5\ntools: [Read, LS, Execute]'))
+    expect(claude(input).component).toBe(input.component)
+  })
+})
+
+/** A hooks component written in `dialect`, with `hooks/hooks.json` as given. */
+function hooksUnit(text: string, dialect: PluginHarnessId): UnitComponent {
+  const component: PluginComponent = {
+    kind: 'hook',
+    name: 'hooks',
+    origin: '',
+    root: 'hooks',
+    files: [{path: 'hooks/hooks.json', content: enc(text)}],
+    dialect,
+  }
+  return {id: 'p/hook/hooks', plugin: 'p', component, status: 'listed', reasons: [], diagnostics: [], emit: true}
+}
+const hooksText = (entry: UnitComponent) => dec(entry.component.files[0].content)
+const group = (matcher: string) =>
+  `      {\n        "matcher": ${JSON.stringify(matcher)},\n        "hooks": [{"type": "command", "command": "x"}]\n      }`
+const hooksDocument = (events: Record<string, string[]>) =>
+  '{\n  "hooks": {\n' +
+  Object.entries(events)
+    .map(([event, matchers]) => `    "${event}": [\n${matchers.map(group).join(',\n')}\n    ]`)
+    .join(',\n') +
+  '\n  }\n}\n'
+const NON_TOOL_EVENTS = {
+  SessionStart: ['startup|resume'],
+  Notification: ['idle_prompt'],
+  PreCompact: ['manual'],
+  SessionEnd: ['Execute'],
+}
+
+describe('AC-12 Droid-dialect matchers reaching Claude Code (spec 0006 §5)', () => {
+  const claude = (text: string) => normalize([hooksUnit(text, 'droid')], CLAUDE, 'claude-code')[0]
+  const messages = (entry: UnitComponent) => entry.diagnostics.map((diagnostic) => diagnostic.message)
+
+  it('maps each name of an exact-name matcher by a targeted edit of that JSON string', () => {
+    const source = hooksDocument({
+      PreToolUse: ['Execute|Create', 'ApplyPatch', 'Task', 'FetchUrl|mcp__notes__read', 'Read'],
+      PostToolUse: ['Execute, LS'],
+      ...NON_TOOL_EVENTS,
+    })
+    const out = claude(source)
+    expect(hooksText(out)).toBe(
+      source
+        .replace('"Execute|Create"', '"Bash|Write"')
+        .replace('"ApplyPatch"', '"Edit|Write"')
+        .replace('"Task"', '"Agent"')
+        .replace('"FetchUrl|mcp__notes__read"', '"WebFetch|mcp__notes__read"')
+        .replace('"Execute, LS"', '"Bash"'),
+    )
+    expect(messages(out)).toEqual([
+      'hook PreToolUse/Execute|Create: matcher mapped to Bash|Write',
+      'hook PreToolUse/ApplyPatch: matcher mapped to Edit|Write',
+      'hook PreToolUse/Task: matcher mapped to Agent',
+      'hook PreToolUse/FetchUrl|mcp__notes__read: matcher mapped to WebFetch|mcp__notes__read',
+      'hook PostToolUse/Execute, LS: matcher mapped to Bash',
+    ])
+  })
+
+  it('does not deliver a group left with no tool, nor an event left with no group', () => {
+    const out = claude(hooksDocument({PreToolUse: ['LS', 'Execute'], PostToolUse: ['LS'], ...NON_TOOL_EVENTS}))
+    expect(JSON.parse(hooksText(out))).toEqual(JSON.parse(hooksDocument({PreToolUse: ['Bash'], ...NON_TOOL_EVENTS})))
+    expect(messages(out)).toEqual([
+      'hook PreToolUse/LS: no listed tool has a claude-code counterpart; group not delivered',
+      'hook PreToolUse/Execute: matcher mapped to Bash',
+      'hook PostToolUse/LS: no listed tool has a claude-code counterpart; group not delivered',
+    ])
+  })
+
+  it('keeps regex and match-all matchers, and non-tool events byte-identical even where a value is a tool name', () => {
+    const source = hooksDocument({PreToolUse: ['^Exec.*', '*', ''], ...NON_TOOL_EVENTS})
+    const out = claude(source)
+    expect(out.component.files[0].content).toEqual(enc(source))
+    expect(out.diagnostics).toEqual([])
+  })
+
+  it('leaves Droid-dialect hooks reaching Droid, and Claude-dialect hooks reaching Claude Code, alone', () => {
+    const source = hooksDocument({PreToolUse: ['Execute', 'Write|Edit']})
+    const toDroid = hooksUnit(source, 'droid')
+    expect(droid(toDroid)).toBe(toDroid)
+    const toClaude = hooksUnit(source, 'claude-code')
+    expect(normalize([toClaude], CLAUDE, 'claude-code')[0]).toBe(toClaude)
+  })
+})
+
+describe('AC-22 Claude-dialect Edit matchers reaching Droid gain ApplyPatch (spec 0006 §5)', () => {
+  it('appends |ApplyPatch to an exact-name list naming Edit on PreToolUse and PostToolUse only', () => {
+    const events = (write: string, edit: string) => ({
+      PreToolUse: [write, 'Edit|ApplyPatch', 'Bash', '^Edit$', 'Edit.*'],
+      PostToolUse: [edit],
+      ...NON_TOOL_EVENTS,
+      Notification: ['idle_prompt', 'Edit'],
+    })
+    const out = droid(hooksUnit(hooksDocument(events('Write|Edit', 'Edit')), 'claude-code'))
+    expect(hooksText(out)).toBe(hooksDocument(events('Write|Edit|ApplyPatch', 'Edit|ApplyPatch')))
+    expect(out.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      'hook PreToolUse/Write|Edit: matcher mapped to Write|Edit|ApplyPatch',
+      'hook PostToolUse/Edit: matcher mapped to Edit|ApplyPatch',
+    ])
   })
 })

@@ -43,7 +43,8 @@ export function emitClaude(source: PluginPackage): DeliveredFiles {
 
 /**
  * Spec 0006 §4: a Droid-dialect component's JSON config with Droid's variables renamed, and its hooks without the
- * groups and `commandRegex` Claude Code cannot honor. Droid sets both variable names, so only Claude's copy changes.
+ * `commandRegex` Claude Code cannot honor. Droid sets both variable names, so only Claude's copy changes. Tool names
+ * are compile's (§5).
  */
 function fromDroid(component: PluginComponent): PluginComponent {
   if (component.dialect !== PLUGIN_HARNESSES.DROID) return component

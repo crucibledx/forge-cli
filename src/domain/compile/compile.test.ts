@@ -379,10 +379,14 @@ describe('COMPILER_VERSION guard (spec 0005 §5)', () => {
     expect(harnesses.droid.stamped.map((entry) => entry.version)).toEqual([
       expect.stringMatching(/^2\.1\.0\+c\.[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0\+vendor\.1\.c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0\+c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0\+c\.[0-9a-f]{8}$/),
     ])
     expect(harnesses['claude-code'].stamped.map((entry) => entry.version)).toEqual([
       expect.stringMatching(/^2\.1\.0-c\.[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}\+vendor\.1$/),
+      expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0-c\.[0-9a-f]{8}$/),
     ])
     for (const entry of harnesses.droid.stamped)
       expect(entry.files.some((line) => line.startsWith('plugin/.claude-plugin/plugin.json '))).toBe(true)

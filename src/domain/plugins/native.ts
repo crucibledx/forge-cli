@@ -1,3 +1,5 @@
+import {isAbsolute, join, relative} from 'node:path'
+
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
@@ -71,8 +73,25 @@ export const NATIVE_MESSAGES = {
   schemaMcp: 'mcp.json: not delivered; Droid loads .mcp.json when mcp.json declares the Agent Plugins $schema',
   collision: (path: string, other: string, kind: string, name: string) =>
     `${path}: defines the ${kind} "${name}" that ${other} already defines; keep one of them`,
+  installedCopy: (path: string) =>
+    `${path} is a harness's installed copy (renamed on install); point forge at the plugin's source`,
 }
 const M = NATIVE_MESSAGES
+
+/** Spec 0006 §7: where Claude Code and Droid keep the plugin copies they install, renamed by that install. */
+const INSTALLED_COPY_ROOTS = [
+  ['.claude', 'plugins'],
+  ['.factory', 'plugins', 'cache'],
+]
+
+/** A warning when `dir`, a local plugin path shown to the user as `shown`, is a harness's installed copy. */
+export function installedCopyWarning(shown: string, dir: string, home: string): string | undefined {
+  const inside = INSTALLED_COPY_ROOTS.some((parts) => {
+    const path = relative(join(home, ...parts), dir)
+    return !path.startsWith('..') && !isAbsolute(path)
+  })
+  return inside ? M.installedCopy(shown) : undefined
+}
 
 export type LayoutResult = {layout: PluginLayout; manifestPath: string; warnings: string[]} | {error: string}
 

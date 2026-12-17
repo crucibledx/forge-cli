@@ -22,6 +22,22 @@ export interface NormalizeTable {
    * contain is dropped, so the list only ever narrows.
    */
   tools: Readonly<Record<string, string>> | null
+  /** What a component written in another harness's dialect needs to load here (spec 0006 §5), by its dialect. */
+  dialects: Readonly<Partial<Record<PluginHarnessId, DialectTable>>>
+}
+
+/** A dialect's mapping onto this harness. A part left out maps nothing. */
+export interface DialectTable {
+  /** Agent tool or category to this harness's tools; an entry missing here is dropped, so the list only narrows. */
+  tools?: Readonly<Record<string, readonly string[]>>
+  /** Agent models this harness knows, by exact value or id prefix; any other `model` becomes `inherit`. */
+  models?: {names: readonly string[]; prefixes: readonly string[]}
+  /** Tool name in a hook matcher to the names that cover it here; a name missing here drops out. */
+  matchers?: Readonly<Record<string, readonly string[]>>
+  /** Matcher names with one of these prefixes are the same name here. */
+  matcherPrefixes?: readonly string[]
+  /** An exact-name matcher naming a key without its value gains the value. */
+  matcherAdditions?: Readonly<Record<string, string>>
 }
 
 /**
@@ -61,6 +77,56 @@ export const DROID_SKILLS_DEFAULTS = {budget: 9_500, strategy: DEFER_STRATEGIES.
  */
 const DROID_TOOLS = ['Read', 'LS', 'Grep', 'Glob', 'Create', 'Edit', 'ApplyPatch', 'Execute', 'WebSearch', 'FetchUrl']
 const DROID_SHARED_TOOLS = ['TodoWrite']
+const CLAUDE_MODEL_ALIASES = [
+  'default',
+  'best',
+  'fable',
+  'sonnet',
+  'opus',
+  'haiku',
+  'sonnet[1m]',
+  'opus[1m]',
+  'opusplan',
+]
+const CLAUDE_TOOLS = [
+  ...['Read', 'Grep', 'Glob', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'BashOutput', 'KillShell'],
+  ...['WebSearch', 'WebFetch', 'TodoWrite', 'Agent'],
+]
+const same = (names: readonly string[]) => Object.fromEntries(names.map((name) => [name, [name]]))
+
+/**
+ * Spec 0006 §5, Droid-dialect agents and hooks reaching Claude Code. Claude names map to themselves, so a Claude
+ * plugin that went through Droid's install (which moves files, not frontmatter) comes back unchanged. A droid runs as
+ * a subagent, so its `Task` has no Claude Code equivalent in `tools`; as a matcher it is Claude's `Agent`. `LS` and the
+ * `mcp` category have no Claude Code counterpart. `ApplyPatch` edits existing files and creates new ones, so a hook on
+ * it covers both Claude tools, while an agent granted it keeps only `Edit`.
+ */
+const DROID_TO_CLAUDE: DialectTable = {
+  tools: {
+    ...same(CLAUDE_TOOLS),
+    Create: ['Write'],
+    ApplyPatch: ['Edit'],
+    Execute: ['Bash'],
+    FetchUrl: ['WebFetch'],
+    'read-only': ['Read', 'Grep', 'Glob'],
+    edit: ['Edit', 'Write'],
+    execute: ['Bash'],
+    web: ['WebSearch', 'WebFetch'],
+  },
+  models: {names: ['inherit', ...CLAUDE_MODEL_ALIASES], prefixes: ['claude-']},
+  matchers: {
+    ...same(CLAUDE_TOOLS),
+    Create: ['Write'],
+    ApplyPatch: ['Edit', 'Write'],
+    Execute: ['Bash'],
+    FetchUrl: ['WebFetch'],
+    Task: ['Agent'],
+  },
+  matcherPrefixes: ['mcp__'],
+}
+
+/** Spec 0006 §5: Droid accepts Claude names in exact-name matchers but does not alias `ApplyPatch` to `Edit`. */
+const CLAUDE_TO_DROID: DialectTable = {matcherAdditions: {Edit: 'ApplyPatch'}}
 
 /**
  * Harnesses with compile support. An enabled plugin harness missing here gets the
@@ -85,7 +151,7 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
     normalize: {
       fillSkillName: true,
       fillDescription: true,
-      modelAliases: ['default', 'best', 'fable', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'opusplan'],
+      modelAliases: CLAUDE_MODEL_ALIASES,
       tools: {
         ...Object.fromEntries([...DROID_TOOLS, ...DROID_SHARED_TOOLS].map((tool) => [tool, tool])),
         MultiEdit: 'Edit',
@@ -93,6 +159,7 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
         Bash: 'Execute',
         WebFetch: 'FetchUrl',
       },
+      dialects: {[PLUGIN_HARNESSES.CLAUDE_CODE]: CLAUDE_TO_DROID},
     },
     listings: {
       [LISTINGS.SKILLS]: {budget: DROID_SKILLS_DEFAULTS.budget, descriptionCap: 199},
@@ -102,7 +169,13 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
   },
   [PLUGIN_HARNESSES.CLAUDE_CODE]: {
     versionSuffix: VERSION_SUFFIX_STYLES.PRERELEASE,
-    normalize: {fillSkillName: false, fillDescription: false, modelAliases: null, tools: null},
+    normalize: {
+      fillSkillName: false,
+      fillDescription: false,
+      modelAliases: null,
+      tools: null,
+      dialects: {[PLUGIN_HARNESSES.DROID]: DROID_TO_CLAUDE},
+    },
     listings: {
       [LISTINGS.SKILLS]: {budget: null, descriptionCap: 1_536},
       [LISTINGS.AGENTS]: {budget: 40_000, descriptionCap: 1_536},

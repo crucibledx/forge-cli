@@ -15,13 +15,14 @@ permissions:
 
 jobs:
   lanes:
-    name: ${{ matrix.harness && format('{0} ({1}, {2} scope)', matrix.lane, matrix.harness, matrix.scope) || matrix.lane }}
+    name: ${{ matrix.harness && format('{0} ({1}, {2} scope{3})', matrix.lane, matrix.harness, matrix.scope, matrix.fixture && format(', {0}', matrix.fixture) || '') || matrix.lane }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     # Selects the plugin-load-check job; empty for every other lane. No lane receives secrets or auth env.
     env:
       LOAD_CHECK_HARNESS: ${{ matrix.harness }}
       LOAD_CHECK_SCOPE: ${{ matrix.scope }}
+      LOAD_CHECK_FIXTURE: ${{ matrix.fixture }}
     strategy:
       fail-fast: false
       matrix:
@@ -67,6 +68,22 @@ jobs:
               os: ubuntu-latest,
               harness: droid,
               scope: project,
+              checks: ['build', 'test:plugin-load-check'],
+            }
+          - {
+              lane: plugin-load-check,
+              os: ubuntu-latest,
+              harness: claude-code,
+              scope: project,
+              fixture: crucible-loop,
+              checks: ['build', 'test:plugin-load-check'],
+            }
+          - {
+              lane: plugin-load-check,
+              os: ubuntu-latest,
+              harness: droid,
+              scope: project,
+              fixture: crucible-loop,
               checks: ['build', 'test:plugin-load-check'],
             }
     steps:

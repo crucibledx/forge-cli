@@ -259,7 +259,7 @@ async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promis
     resolved: acquired.resolved,
     emitTargets,
     skipped,
-    warnings: [...sourceWarnings(config), ...check.warnings],
+    warnings: [...sourceWarnings(config), ...(acquired.warnings ?? []), ...check.warnings],
   }
 }
 

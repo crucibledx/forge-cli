@@ -8,6 +8,8 @@
   "license": "MIT",
   "userConfig": {
     "key": {
+      "type": "string",
+      "title": "Notes API key",
       "description": "API key for the notes server",
       "sensitive": true
     }

@@ -1,9 +1,10 @@
+import {homedir} from 'node:os'
 import {resolve} from 'node:path'
 
 import type {PortabilityEntry} from '@domain/plugins'
-import {layoutLines, portabilityReport} from '@domain/plugins'
+import {layoutLines, portabilityReport, portabilitySummary} from '@domain/plugins'
 import * as renderer from '@infrastructure/cli/renderer'
-import {checkPluginDirectory} from '@infrastructure/plugins'
+import {checkPluginDirectory, installedCopyCheck} from '@infrastructure/plugins'
 
 import {CommandError} from '../types'
 import {PLUGIN_MESSAGES as M} from './messages'
@@ -14,8 +15,12 @@ export async function runPlugin(): Promise<void> {
 
 export async function runPluginValidate(path: string | undefined, options: {json?: boolean}): Promise<void> {
   const shown = path ?? '.'
-  const check = await checkPluginDirectory(resolve(process.cwd(), shown))
+  const dir = resolve(process.cwd(), shown)
+  const check = await checkPluginDirectory(dir)
+  const installedCopy = await installedCopyCheck(shown, dir, homedir())
+  if (installedCopy) check.warnings.unshift(installedCopy)
   const portability: Record<string, PortabilityEntry[]> = check.pkg ? portabilityReport(check.pkg) : {}
+  const summary = check.pkg ? Object.values(portabilitySummary(check.pkg)) : []
   if (options.json) {
     const result = {
       valid: !check.errors.length,
@@ -26,6 +31,7 @@ export async function runPluginValidate(path: string | undefined, options: {json
       errors: check.errors,
       warnings: check.warnings,
       portability,
+      summary,
     }
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
     if (check.errors.length) process.exitCode = 1
@@ -43,4 +49,5 @@ export async function runPluginValidate(path: string | undefined, options: {json
     if (!entries.length) renderer.renderDim(`  ${M.validate.allNative}`)
     for (const entry of entries) renderer.render(`  ${entry.status} ${entry.kind} ${entry.name}: ${entry.detail}`)
   }
+  summary.forEach((line) => renderer.render(line))
 }

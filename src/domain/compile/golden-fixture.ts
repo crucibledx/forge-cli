@@ -6,8 +6,8 @@ import {PLUGIN_EMITTERS} from '../plugins/emitters'
 import {hashDelivered, hashPluginFiles} from '../plugins/hash'
 import type {PluginLockEntry} from '../plugins/lock'
 import {computeVariants} from '../plugins/lock'
-import type {DeliveredFiles, PluginComponent, PluginPackage} from '../plugins/types'
-import {PLUGIN_HARNESS_IDS} from '../plugins/types'
+import type {DeliveredFiles, PluginComponent, PluginHarnessId, PluginPackage} from '../plugins/types'
+import {FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES} from '../plugins/types'
 import {compile} from './compile'
 import {COMPILE_SUPPORT} from './harness-data'
 import {COMPILE_INPUT_PARTS, compileInputs} from './inputs'
@@ -52,6 +52,36 @@ const buildCommand = () =>
 /** No frontmatter: Droid's normalize table fills `name` and `description`. */
 const lintSkill = () => component('skill', 'lint', 'Lint the changed files.\n', 'skills/lint', 'skills/lint/SKILL.md')
 
+/** A native file: forge layer, written in `dialect`'s format (spec 0006 §3). */
+const native = (component: PluginComponent, dialect: PluginHarnessId): PluginComponent => ({
+  ...component,
+  origin: FORGE_NAMESPACE,
+  dialect,
+})
+/** Droid tools, a category-free list and a non-Claude model: Claude Code's dialect table maps all three. */
+const scoutDroid = () =>
+  native(
+    component(
+      'agent',
+      'scout',
+      '---\nname: scout\ndescription: Scout.\nmodel: gpt-5\ntools: [Read, LS, Execute]\n---\n\nScout.\n',
+      'droids/scout.md',
+      'droids/scout.md',
+    ),
+    PLUGIN_HARNESSES.DROID,
+  )
+const guardHooks = (dialect: PluginHarnessId, matcher: string) =>
+  native(
+    component(
+      'hook',
+      'hooks',
+      `{\n  "PreToolUse": [\n    {"matcher": "${matcher}", "hooks": [{"type": "command", "command": "true"}]}\n  ]\n}\n`,
+      'hooks',
+      'hooks/hooks.json',
+    ),
+    dialect,
+  )
+
 /**
  * The fixed compile input of the COMPILER_VERSION guard (compile.test.ts): any change to the bytes compile and
  * emit produce shows up in the golden compiled from this fixture, so the guard fails until COMPILER_VERSION is
@@ -78,6 +108,28 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [buildCommand(), deploySkill(), lintSkill()],
       'claude-code': [buildCommand(), deploySkill(), lintSkill()],
+    },
+    warnings: [],
+  },
+  {
+    manifest: {name: 'charlie', version: '1.0.0', forge: {}},
+    layout: 'droid',
+    manifestPath: '.factory-plugin/plugin.json',
+    files: [scoutDroid().files[0], guardHooks(PLUGIN_HARNESSES.DROID, 'Execute|LS').files[0]],
+    components: {
+      droid: [scoutDroid(), guardHooks(PLUGIN_HARNESSES.DROID, 'Execute|LS')],
+      'claude-code': [scoutDroid(), guardHooks(PLUGIN_HARNESSES.DROID, 'Execute|LS')],
+    },
+    warnings: [],
+  },
+  {
+    manifest: {name: 'delta', version: '1.0.0', forge: {}},
+    layout: 'claude-code',
+    manifestPath: '.claude-plugin/plugin.json',
+    files: [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit').files[0]],
+    components: {
+      droid: [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit')],
+      'claude-code': [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit')],
     },
     warnings: [],
   },

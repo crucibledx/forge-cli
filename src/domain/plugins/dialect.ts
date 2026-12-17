@@ -1,5 +1,8 @@
+import {applyEdits, modify} from 'jsonc-parser'
 import {parse as parseYaml} from 'yaml'
 
+import type {DialectTable} from '../compile/harness-data'
+import {COMPILE_SUPPORT} from '../compile/harness-data'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginFile, PluginHarnessId, PortabilityEntry} from './types'
 import {PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
@@ -47,12 +50,10 @@ const fieldsDiffer = (event: string) =>
 /** A matcher that names a group more narrowly than "every value". */
 const narrows = (matcher: string) => matcher !== '' && matcher !== '*'
 
-/** Part 1 interim (spec 0006 §4): Droid tools Claude Code has under another name or not at all. */
-const DROID_ONLY_TOOLS = /\b(Execute|Create|ApplyPatch|FetchUrl|Task|LS)\b/
 const CLAUDE_ONLY_TOOLS = /\b(Bash|Write|WebFetch|Agent|MultiEdit|NotebookEdit|BashOutput|KillShell)\b/g
 /** Droid reads a matcher of only these characters as a list of exact tool names; any other is a regex. */
 const EXACT_NAMES = /^[A-Za-z0-9_\- |,]*$/
-const INTERIM_DROP = 'tool-name mapping arrives with forge-cli#115 part 2'
+const COMPILE_DISABLED = 'tool names not mapped (compile is disabled)'
 
 const DROID_VARIABLES: Readonly<Record<string, string>> = {
   DROID_PLUGIN_ROOT: 'CLAUDE_PLUGIN_ROOT',
@@ -72,32 +73,136 @@ export const rewriteDroidVariables = (text: string) =>
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** The event map of a parsed hooks file, bare or wrapped; anything else is left to validation. */
-function eventMap(document: unknown): Record<string, unknown> | undefined {
-  const events = isObject(document) && 'hooks' in document ? document.hooks : document
-  return isObject(events) ? events : undefined
+/** A comma-separated tools string split at top-level commas: a scoped entry such as `Agent(a, b)` stays one entry. */
+function splitTools(text: string): string[] {
+  const entries: string[] = []
+  let depth = 0
+  let start = 0
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === '(') depth++
+    else if (text[index] === ')') depth = Math.max(0, depth - 1)
+    else if (text[index] === ',' && depth === 0) {
+      entries.push(text.slice(start, index))
+      start = index + 1
+    }
+  }
+  return [...entries, text.slice(start)]
+}
+
+/** An agent's `tools` or `disallowedTools`, written as a comma-separated string or a list. */
+export const toolList = (value: unknown): string[] =>
+  value === undefined || value === null
+    ? []
+    : (Array.isArray(value) ? value.map(String) : splitTools(String(value))).map((tool) => tool.trim()).filter(Boolean)
+
+/** A tool entry's name: a deny entry with a specifier (`Bash(git push *)`) denies the whole tool. */
+export const toolName = (entry: string) => entry.replace(/\(.*$/s, '').trim()
+
+/** The event map of a parsed hooks file, bare or wrapped, with its JSON path; anything else is left to validation. */
+function eventMap(document: unknown): {events: Record<string, unknown>; path: string[]} | undefined {
+  const wrapped = isObject(document) && 'hooks' in document
+  const events = wrapped ? document.hooks : document
+  return isObject(events) ? {events, path: wrapped ? ['hooks'] : []} : undefined
 }
 
 const groupName = (event: string, matcher: string) => (matcher ? `${event}/${matcher}` : event)
 const matcherOf = (group: Record<string, unknown>) => (typeof group.matcher === 'string' ? group.matcher : '')
 
 /**
- * The Claude Code copy of a Droid-dialect hooks document, edited in place: tool-event groups naming a Droid-only tool
- * are removed (part 1 interim) and `commandRegex` is removed. Returns the report lines and whether anything changed.
+ * Spec 0006 §5: an exact-name tool matcher as the target harness needs it. `undefined` leaves the matcher alone (a
+ * regex, a match-all or nothing to change); `null` means no name is left, so the group is not delivered.
  */
-export function droidHooksForClaude(document: unknown): {changed: boolean; lines: Line[]} {
-  const events = eventMap(document)
+function mappedMatcher(matcher: string, table: DialectTable): string | null | undefined {
+  if (!narrows(matcher) || !EXACT_NAMES.test(matcher)) return undefined
+  const names = matcher.split(/[|,\s]+/).filter(Boolean)
+  const {matchers, matcherPrefixes = [], matcherAdditions = {}} = table
+  if (matchers) {
+    const mapped = new Set(
+      names.flatMap((name) => (matcherPrefixes.some((prefix) => name.startsWith(prefix)) ? [name] : matchers[name])),
+    )
+    mapped.delete(undefined as never)
+    const to = [...mapped].join('|')
+    return !to ? null : to === matcher ? undefined : to
+  }
+  const added = Object.entries(matcherAdditions)
+    .filter(([name, addition]) => names.includes(name) && !names.includes(addition))
+    .map(([, addition]) => `|${addition}`)
+  return added.length ? matcher + added.join('') : undefined
+}
+
+/** A tool-event hook group whose matcher compile rewrites for another harness (spec 0006 §5). */
+export interface MatcherPlan {
+  /** The group's JSON path in its hooks document. */
+  path: Array<string | number>
+  /** `<event>/<matcher>`, as report lines name the group. */
+  name: string
+  /** The matcher to write; `null` when no name is left and the group is not delivered. */
+  to: string | null
+}
+
+/** The matcher rewrites a hooks document written in `table`'s dialect needs; non-tool events are never touched. */
+export function planMatchers(document: unknown, table: DialectTable): MatcherPlan[] {
+  const map = eventMap(document)
+  const plans: MatcherPlan[] = []
+  for (const [event, groups] of Object.entries(map?.events ?? {})) {
+    if (!isToolEvent(event) || !Array.isArray(groups)) continue
+    groups.forEach((group, index) => {
+      if (!isObject(group)) return
+      const matcher = matcherOf(group)
+      const to = mappedMatcher(matcher, table)
+      if (to !== undefined) plans.push({path: [...map!.path, event, index], name: groupName(event, matcher), to})
+    })
+  }
+  return plans
+}
+
+/**
+ * Applies matcher plans to a hooks file. A rewritten matcher is a targeted edit of that JSON string; removing a group
+ * cannot keep the bytes around it, so then the document is written out again.
+ */
+export function applyMatcherPlans(text: string, plans: readonly MatcherPlan[]): string {
+  if (plans.every((plan) => plan.to !== null))
+    return plans.reduce((out, plan) => applyEdits(out, modify(out, [...plan.path, 'matcher'], plan.to, {})), text)
+  const document: unknown = JSON.parse(text)
+  const {events} = eventMap(document)!
+  const removed = new Set<unknown>()
+  for (const {path, to} of plans) {
+    const [event, index] = path.slice(-2) as [string, number]
+    const group = (events[event] as Record<string, unknown>[])[index]
+    if (to === null) removed.add(group)
+    else group.matcher = to
+  }
+  for (const [event, groups] of Object.entries(events)) {
+    if (!Array.isArray(groups)) continue
+    const kept = groups.filter((group) => !removed.has(group))
+    if (!kept.length && groups.length) delete events[event]
+    else events[event] = kept
+  }
+  return JSON.stringify(document, null, 2) + '\n'
+}
+
+/**
+ * The Claude Code copy of a Droid-dialect hooks document, edited in place: `commandRegex` is removed. With the
+ * dialect table compile maps matchers through, the lines also name the groups compile drops and the regex matchers
+ * it keeps. Returns the report lines and whether the document changed.
+ */
+export function droidHooksForClaude(document: unknown, table?: DialectTable): {changed: boolean; lines: Line[]} {
   const lines: Line[] = []
   let changed = false
-  for (const [event, groups] of Object.entries(events ?? {})) {
-    if (!Array.isArray(groups)) continue
-    const kept = groups.filter((group) => {
-      if (!isObject(group)) return true
+  for (const [event, groups] of Object.entries(eventMap(document)?.events ?? {})) {
+    for (const group of Array.isArray(groups) ? groups : []) {
+      if (!isObject(group)) continue
       const matcher = matcherOf(group)
       const name = groupName(event, matcher)
-      if (isToolEvent(event) && DROID_ONLY_TOOLS.test(matcher)) {
-        lines.push({name, status: S.DROPPED, detail: INTERIM_DROP})
-        return false
+      if (table && isToolEvent(event) && narrows(matcher)) {
+        if (!EXACT_NAMES.test(matcher)) {
+          const detail = 'regex matcher kept as written; Claude Code tests it against Claude Code tool names'
+          lines.push({name, status: S.APPROXIMATED, detail})
+        } else if (mappedMatcher(matcher, table) === null) {
+          const detail = 'no listed tool has a Claude Code counterpart, so the group is not delivered'
+          lines.push({name, status: S.DROPPED, detail})
+          continue
+        }
       }
       if ('commandRegex' in group) {
         delete group.commandRegex
@@ -113,20 +218,18 @@ export function droidHooksForClaude(document: unknown): {changed: boolean; lines
             'Droid ignores this matcher, Claude Code tests it against the agent type, so this hook may run for ' +
             'fewer subagents',
         })
-      return true
-    })
-    if (kept.length === groups.length) continue
-    changed = true
-    if (kept.length) events![event] = kept
-    else delete events![event]
+    }
   }
   return {changed, lines}
 }
 
-/** Report lines for a Claude-dialect hooks document delivered to Droid unchanged. */
-export function claudeHooksForDroid(document: unknown): Line[] {
+/**
+ * Report lines for a Claude-dialect hooks document delivered to Droid. With the dialect table compile applies, an
+ * `Edit` list gains `ApplyPatch` there and needs no line.
+ */
+export function claudeHooksForDroid(document: unknown, table?: DialectTable): Line[] {
   const lines: Line[] = []
-  for (const [event, groups] of Object.entries(eventMap(document) ?? {})) {
+  for (const [event, groups] of Object.entries(eventMap(document)?.events ?? {})) {
     if (!(event in HOOK_MATCH_FIELDS[H.DROID])) {
       lines.push({name: event, status: S.DROPPED, detail: `Droid does not run ${event} hooks`})
       continue
@@ -138,7 +241,7 @@ export function claudeHooksForDroid(document: unknown): Line[] {
       const approximated = (detail: string) => lines.push({name, status: S.APPROXIMATED, detail})
       if (isToolEvent(event) && EXACT_NAMES.test(matcher)) {
         const names = matcher.split(/[|,\s]+/)
-        if (names.includes('Edit') && !names.includes('ApplyPatch'))
+        if (!table?.matcherAdditions && names.includes('Edit') && !names.includes('ApplyPatch'))
           approximated('Droid does not alias ApplyPatch to Edit, so this hook skips ApplyPatch edits')
       } else if (isToolEvent(event)) {
         const claudeOnly = [...new Set(matcher.match(CLAUDE_ONLY_TOOLS))]
@@ -174,31 +277,49 @@ const parseJson = (file: PluginFile | undefined): unknown => {
 export const isDialectConfig = (component: PluginComponent, file: PluginFile) =>
   component.kind === K.MCP || component.kind === K.LSP || file.path === `${component.root}/hooks.json`
 
-function agentTools(component: PluginComponent): string[] {
+function frontmatterOf(component: PluginComponent): Record<string, unknown> {
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(decoder.decode(component.files[0].content))
   try {
     const data: unknown = frontmatter && parseYaml(frontmatter[1], {logLevel: 'error'})
-    const tools = isObject(data) ? data.tools : undefined
-    if (tools === undefined || tools === null) return []
-    return (Array.isArray(tools) ? tools.map(String) : String(tools).split(',')).map((tool) => tool.trim())
+    return isObject(data) ? data : {}
   } catch {
-    return []
+    return {}
   }
 }
 
+/** Spec 0006 §5: what the mapped agent loses, as compile's normalize pass maps it through `table`. */
+function agentLines(component: PluginComponent, table: DialectTable): Line[] {
+  const data = frontmatterOf(component)
+  const line = (status: Line['status'], detail: string) => [{name: component.name, status, detail}]
+  const denied = toolList(data.disallowedTools).map(toolName)
+  const tools = toolList(data.tools)
+  if (!tools.length)
+    return denied.length
+      ? line(S.APPROXIMATED, `disallowedTools ${denied.join(', ')} delivered as written, as Claude Code tool names`)
+      : []
+  const known = table.tools ?? {}
+  const allowed = tools.filter((tool) => !denied.includes(toolName(tool)))
+  const dropped = allowed.filter((tool) => !Object.hasOwn(known, tool))
+  if (dropped.length === allowed.length)
+    return line(S.DROPPED, 'no listed tool has a Claude Code counterpart, so the agent is not delivered')
+  return dropped.length ? line(S.APPROXIMATED, `dropped ${dropped.join(', ')}: no Claude Code counterpart`) : []
+}
+
 /**
- * Spec 0006 §4 report lines for a native component delivered to the harness it was not written for: what the
- * emitter removed, and what reaches the harness unchanged but behaves differently there.
+ * Spec 0006 §4–§5 report lines for a native component delivered to the harness it was not written for: what the
+ * emitter and compile change, and what reaches the harness unchanged but behaves differently there. `compile` says
+ * whether compile runs for the harness, which is what maps tool names.
  */
-export function dialectEntries(component: PluginComponent, harness: PluginHarnessId): Line[] {
+export function dialectEntries(component: PluginComponent, harness: PluginHarnessId, compile: boolean): Line[] {
   if (!component.dialect || component.dialect === harness) return []
+  const table = compile ? COMPILE_SUPPORT[harness]?.normalize.dialects[component.dialect] : undefined
   const hooks = () => parseJson(component.files.find((file) => file.path === `${component.root}/hooks.json`))
-  if (harness === H.DROID) return component.kind === K.HOOK ? claudeHooksForDroid(hooks()) : []
+  if (harness === H.DROID) return component.kind === K.HOOK ? claudeHooksForDroid(hooks(), table) : []
   const lines: Line[] = []
-  if (component.kind === K.HOOK) lines.push(...droidHooksForClaude(hooks()).lines)
-  const tools = component.kind === K.AGENT ? agentTools(component).filter(Boolean) : []
-  if (tools.length)
-    lines.push({name: component.name, status: S.APPROXIMATED, detail: `tool names not mapped: ${tools.join(', ')}`})
+  if (component.kind === K.HOOK) lines.push(...droidHooksForClaude(hooks(), table).lines)
+  if (component.kind === K.AGENT && table) lines.push(...agentLines(component, table))
+  if ((component.kind === K.HOOK || component.kind === K.AGENT) && !table)
+    lines.push({name: component.name, status: S.APPROXIMATED, detail: COMPILE_DISABLED})
   for (const file of component.files) {
     if (isDialectConfig(component, file)) continue
     const variables = [...new Set(decoder.decode(file.content).match(DROID_VARIABLE))]
