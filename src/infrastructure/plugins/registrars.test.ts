@@ -14,10 +14,15 @@ describe('AC-18 droid plugin capability', () => {
 describe('registerDroidSettings', () => {
   const input = {marketplace: 'crucible-forge-user', cacheRoot: '/cache/plugins', plugins: ['hello']}
 
-  it('writes the marketplace source and the enabled plugins into the project settings file', () => {
+  it('writes the project settings file and checks user then project settings for duplicates', () => {
     expect(registerDroidSettings({scope: 'project', ...input})).toEqual({
       path: '.factory/settings.local.json',
-      enabledIn: ['.factory/settings.local.json'],
+      enabledIn: [
+        '~/.factory/settings.json',
+        '~/.factory/settings.local.json',
+        '.factory/settings.json',
+        '.factory/settings.local.json',
+      ],
       values: [
         {
           key: {kind: 'member', path: ['extraKnownMarketplaces', 'crucible-forge-user']},
@@ -31,6 +36,6 @@ describe('registerDroidSettings', () => {
   it('writes into the user settings file for the user scope', () => {
     const registration = registerDroidSettings({scope: 'user', ...input})
     expect(registration.path).toBe('.factory/settings.json')
-    expect(registration.enabledIn).toEqual(['~/.factory/settings.json'])
+    expect(registration.enabledIn).toEqual(['~/.factory/settings.json', '~/.factory/settings.local.json'])
   })
 })

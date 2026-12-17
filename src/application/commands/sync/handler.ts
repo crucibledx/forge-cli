@@ -110,6 +110,7 @@ export async function runSyncWithDependencies(
       plugins: config.plugins ?? [],
       enabled,
       compile: config.compile,
+      force: Boolean(options.force),
     })
     resolved = [...resolved, ...plugins.targets]
     const state = await loadSyncState(boundary.root)

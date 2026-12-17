@@ -20,7 +20,12 @@ describe('findDuplicatePlugins', () => {
     ].join('\n')
     const layers = [layer('~/.factory/settings.json', settings)]
     expect(findDuplicatePlugins(layers, ['crucible-loop', 'hello'], 'crucible-forge-user')).toEqual([
-      {plugin: 'crucible-loop', enabledKey: 'crucible-loop@factory-loop', file: '~/.factory/settings.json'},
+      {
+        plugin: 'crucible-loop',
+        enabledKey: 'crucible-loop@factory-loop',
+        file: '~/.factory/settings.json',
+        forgeEnabled: true,
+      },
     ])
   })
 
@@ -31,9 +36,9 @@ describe('findDuplicatePlugins', () => {
       layer('.claude/settings.local.json', '{"enabledPlugins": {"a@m": true, "d@m": true}}'),
     ]
     expect(findDuplicatePlugins(layers, ['a', 'b', 'c', 'd'], 'crucible-forge-0123456789ab')).toEqual([
-      {plugin: 'a', enabledKey: 'a@m', file: '.claude/settings.local.json'},
-      {plugin: 'c', enabledKey: 'c@m', file: '.claude/settings.json'},
-      {plugin: 'd', enabledKey: 'd@m', file: '.claude/settings.local.json'},
+      {plugin: 'a', enabledKey: 'a@m', file: '.claude/settings.local.json', forgeEnabled: false},
+      {plugin: 'c', enabledKey: 'c@m', file: '.claude/settings.json', forgeEnabled: false},
+      {plugin: 'd', enabledKey: 'd@m', file: '.claude/settings.local.json', forgeEnabled: false},
     ])
   })
 
@@ -44,7 +49,18 @@ describe('findDuplicatePlugins', () => {
       layer('.claude/settings.local.json', null),
     ]
     expect(findDuplicatePlugins(layers, ['a'], 'crucible-forge-user')).toEqual([
-      {plugin: 'a', enabledKey: 'a@m', file: '~/.claude/settings.json'},
+      {plugin: 'a', enabledKey: 'a@m', file: '~/.claude/settings.json', forgeEnabled: false},
+    ])
+  })
+
+  it("reports whether the merged layers already enable forge's own key", () => {
+    const layers = [
+      layer('~/.factory/settings.json', '{"enabledPlugins": {"a@m": true, "b@m": true, "a@f": true, "b@f": true}}'),
+      layer('.factory/settings.local.json', '{"enabledPlugins": {"b@f": false}}'),
+    ]
+    expect(findDuplicatePlugins(layers, ['a', 'b'], 'f')).toEqual([
+      {plugin: 'a', enabledKey: 'a@m', file: '~/.factory/settings.json', forgeEnabled: true},
+      {plugin: 'b', enabledKey: 'b@m', file: '~/.factory/settings.json', forgeEnabled: false},
     ])
   })
 

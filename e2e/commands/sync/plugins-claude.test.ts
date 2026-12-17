@@ -2,7 +2,7 @@
  * E2E tests for plugin delivery in `forge sync` (spec 0003 §4–§5), Claude Code side.
  *
  * Covers AC-10 and the Claude Code halves of AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-13, AC-14, AC-16, AC-17 and AC-24,
- * and the Claude Code duplicate-plugin warning (#131).
+ * and the Claude Code duplicate-plugin check (#131, #132).
  */
 
 import {existsSync} from 'node:fs'
@@ -297,17 +297,21 @@ describe('forge sync — Claude Code plugin delivery', () => {
 
 describe('Claude Code plugin already enabled from another marketplace (#131)', () => {
   const enabled = (plugins: Record<string, boolean>) => `${JSON.stringify({enabledPlugins: plugins})}\n`
+  const already = (file: string) =>
+    `Claude Code already enables plugin "hello" from another marketplace ("hello@factory-loop" in ${file}); `
+  const fix = (file: string, others: string) =>
+    `To keep only forge's copy, set enabledPlugins["hello@factory-loop"] to false in ${file}${others}`
   const warning = (file: string, marketplace: string, others: string) =>
-    `Claude Code already enables plugin "hello" from another marketplace ("hello@factory-loop" in ${file}); ` +
-    `with forge's "hello@${marketplace}" as well, Claude Code loads two copies. To keep only forge's copy, set ` +
-    `enabledPlugins["hello@factory-loop"] to false in ${file}${others}`
+    `${already(file)}with forge's "hello@${marketplace}" as well, Claude Code loads two copies. ${fix(file, others)}`
+  const blocked = (file: string, marketplace: string, others: string) =>
+    `${already(file)}enabling forge's "hello@${marketplace}" as well would make Claude Code load two copies. ${fix(file, others)}`
   const flat = (output: string) => output.replace(/\s+/g, ' ')
   const HELLO = {
     'plugin.json': pluginManifest('hello', '1.0.0'),
     skills: {hello: {'SKILL.md': '---\nname: hello\ndescription: Say hello.\n---\n\nHello\n'}},
   }
 
-  it('warns from user, project and local settings in the precedence Claude Code merges them, changing no harness', async () => {
+  it('blocks without --force, then warns from user, project and local settings in the precedence Claude Code merges them', async () => {
     const dir = getDir()
     const home = join(dir, 'home')
     const proj = join(dir, 'proj')
@@ -322,17 +326,25 @@ describe('Claude Code plugin already enabled from another marketplace (#131)', (
     const env = {HOME: home}
     const suggestion = '; to keep only the other copy, set harnesses: [droid] on plugin "hello" in the forge config.'
 
-    const preview = await runCommand(proj, 'sync', ['--dry-run'], env)
+    const preview = await runCommand(proj, 'sync', ['--force', '--dry-run'], env)
     expect(preview.exitCode).toBe(0)
     const marketplace = /marketplace (crucible-forge-[a-f0-9]{12})/.exec(preview.output)![1]
     expect(flat(preview.output)).toContain(warning('~/.claude/settings.json', marketplace, suggestion))
-    expect(existsSync(join(proj, '.claude'))).toBe(false)
 
-    const {exitCode, output} = await runCommand(proj, 'sync', [], env)
+    for (const args of [['--dry-run'], []]) {
+      const refused = await runCommand(proj, 'sync', args, env)
+      expect(refused.exitCode).toBe(1)
+      expect(flat(refused.output)).toContain(blocked('~/.claude/settings.json', marketplace, suggestion))
+      expect(refused.output).not.toContain('Droid already enables')
+    }
+    expect(existsSync(join(proj, '.claude'))).toBe(false)
+    expect(existsSync(join(proj, '.factory'))).toBe(false)
+
+    const {exitCode, output} = await runCommand(proj, 'sync', ['--force'], env)
     expect(exitCode).toBe(0)
     expect(flat(output)).toContain(warning('~/.claude/settings.json', marketplace, suggestion))
     expect(output).not.toContain('Droid already enables')
-    // Warn only: both harnesses still get forge's copy, and the user's key is left as it was.
+    // --force enables forge's copy for both harnesses and leaves the user's key as it was.
     expect((await readJson(join(proj, '.claude/settings.local.json'))).enabledPlugins).toEqual({
       [`hello@${marketplace}`]: true,
     })
@@ -357,7 +369,7 @@ describe('Claude Code plugin already enabled from another marketplace (#131)', (
     expect(flat(again.output)).not.toContain('in ~/.claude/settings.json')
   })
 
-  it('warns in a user sync from the user settings file, with no harnesses suggestion when Claude Code is the only harness', async () => {
+  it('checks the user settings file in a user sync, with no harnesses suggestion when Claude Code is the only harness', async () => {
     const home = getDir()
     const plugin = join(home, 'plugin')
     await writeSourceTree(plugin, HELLO)
@@ -365,7 +377,11 @@ describe('Claude Code plugin already enabled from another marketplace (#131)', (
     await mkdir(join(home, '.claude'), {recursive: true})
     await writeFile(join(home, '.claude/settings.json'), enabled({'hello@factory-loop': true}))
 
-    for (const args of [['sync', '--dry-run'], ['sync']]) {
+    const refused = await runCommand(home, '--global', ['sync'], {HOME: home})
+    expect(refused.exitCode).toBe(1)
+    expect(flat(refused.output)).toContain(blocked('~/.claude/settings.json', 'crucible-forge-user', '.'))
+    expect(refused.output).not.toContain('harnesses: [')
+    for (const args of [['sync', '--force'], ['sync']]) {
       const {exitCode, output} = await runCommand(home, '--global', args, {HOME: home})
       expect(exitCode).toBe(0)
       expect(flat(output)).toContain(warning('~/.claude/settings.json', 'crucible-forge-user', '.'))

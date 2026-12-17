@@ -7,6 +7,8 @@ export interface DuplicatePlugin {
   enabledKey: string
   /** The settings file whose value for `enabledKey` wins, as the layer names it. */
   file: string
+  /** The merged layers already enable forge's own key for the plugin, so a sync enables nothing new. */
+  forgeEnabled: boolean
 }
 
 /** One settings file a harness merges `enabledPlugins` from, and its bytes (`null` when missing). */
@@ -35,7 +37,8 @@ export function findDuplicatePlugins(
     const at = enabledKey.lastIndexOf('@')
     const plugin = enabledKey.slice(0, at)
     const owner = enabledKey.slice(at + 1)
-    return enabled && at > 0 && owner !== marketplace && plugins.includes(plugin) ? [{plugin, enabledKey, file}] : []
+    if (!enabled || at <= 0 || owner === marketplace || !plugins.includes(plugin)) return []
+    return [{plugin, enabledKey, file, forgeEnabled: effective.get(`${plugin}@${marketplace}`)?.enabled === true}]
   })
 }
 

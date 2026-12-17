@@ -60,13 +60,19 @@ Project scope (relative to the project root) / user scope (relative to your home
   Project scope writes the harness's local settings file, not the shared one, because the cache path is absolute and
   per machine.
 
-  Sync and its dry run warn, without changing anything, when a harness already enables a plugin of the same name from
-  another marketplace, because the harness would then load two copies. The warning names the `enabledPlugins` key to
-  set to `false` and the file it is in, and, when forge delivers the plugin to other harnesses too, the `harnesses:`
-  list that leaves this harness out. Claude Code merges `enabledPlugins` from `~/.claude/settings.json`,
-  `.claude/settings.json` and `.claude/settings.local.json` (later files win per key), and the check reads all three in
-  project scope; Droid's check reads the file forge writes. A linked settings file or folder fails the sync as an
-  unsafe path, like every other file sync reads.
+  Sync and its dry run refuse, before changing anything, to enable a plugin that a harness already enables under the
+  same name from another marketplace, because the harness would then load two copies. The error names the
+  `enabledPlugins` key to set to `false` and the file it is in, and, when forge delivers the plugin to other harnesses
+  too, the `harnesses:` list that leaves this harness out. `forge sync --force` enables forge's copy anyway; from then
+  on, and for an install that already had both enabled, sync only warns. The check reads every settings file the
+  harness merges `enabledPlugins` from, later files winning per key:
+
+  | Harness     | Project scope                                                                                                          | User scope                                                   |
+  | ----------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+  | Claude Code | `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`                                      | `~/.claude/settings.json`                                    |
+  | Droid       | `~/.factory/settings.json`, `~/.factory/settings.local.json`, `.factory/settings.json`, `.factory/settings.local.json` | `~/.factory/settings.json`, `~/.factory/settings.local.json` |
+
+  A linked settings file or folder fails the sync as an unsafe path, like every other file sync reads.
 
 Marketplace names are distinct per cache root: `crucible-forge-user` for the user scope and `crucible-forge-<id>` per
 project (`<id>` derives from the project path), so a project never shadows the user catalog or another project's.
