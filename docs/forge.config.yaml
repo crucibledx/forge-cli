@@ -49,7 +49,8 @@ sources:
 # ── Sync behavior ───────────────────────────────────────────────
 # Where each harness receives source content (skills/, rules/, workflows/, agents/ and harness
 # folders) is built into forge; the config has no per-target override.
-# Keys forge does not read are reported by `forge sync` and `forge health` and have no effect.
+# Keys forge does not read are reported by `forge sync` and `forge health` and have no effect, at any level:
+# a misspelled source key such as sources[0].branche, or a harness `config:` map, included.
 sync:
   # Strategy when the same file comes from several sources, in `sources` order
   # "last-wins" | "first-wins" | "error"

@@ -40,6 +40,33 @@ describe('forge sync — config keys forge does not read', () => {
     expect(output.slice(output.indexOf('\n', output.indexOf('does not read')) + 1)).toBe(plain.output)
   })
 
+  it('names unread keys inside harnesses[] and sources[] entries as indexed paths (#149)', async () => {
+    const dir = getDir()
+    const sourceDir = join(dir, 'source')
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Deploy'}})
+    const config = [
+      'version: "1"',
+      'harnesses:',
+      '  - id: droid',
+      '    enabled: true',
+      '    config:',
+      '      skills_dir: .factory/skills',
+      'sources:',
+      '  - name: default',
+      '    type: local',
+      `    path: ${JSON.stringify(sourceDir)}`,
+      '    includes: ["skills/**"]',
+      '',
+    ].join('\n')
+    await writeConfig(dir, config)
+
+    for (const command of ['sync', 'health']) {
+      const {exitCode, output} = await runCommand(dir, command, command === 'sync' ? ['--dry-run'] : [])
+      expect(exitCode).toBe(0)
+      expect(output.replace(/\s+/g, ' ')).toContain('they have no effect: harnesses[0].config, sources[0].includes')
+    }
+  })
+
   it('forge health reports the ignored keys too', async () => {
     const dir = getDir()
     const sourceDir = join(dir, 'source')
