@@ -12,6 +12,13 @@ created: 2026-12-03
 
 # 0006: Native plugin sources
 
+> **Amendment (v0.9.0, [#136](https://github.com/crucibledx/forge-cli/issues/136) and
+> [#137](https://github.com/crucibledx/forge-cli/issues/137); approved by merging its PR).** A native plugin whose
+> manifest has no `version`, and a Claude Code plugin with no manifest, are read with a synthesized version instead of
+> failing (§1, §2, §7, AC-1, AC-2). A simple `commandRegex` reaches Claude Code as handler `if` rules instead of being
+> removed (§4, §5, §9, AC-6, AC-14). Both ship as part 3 (Rollout); the reasons and catalog counts are in
+> [Amendment rationale](#amendment-rationale-v090). Every other acceptance row is unchanged.
+
 Builds on [0003](0003-plugin-packages-and-delivery.md) (package, sources, emitters) and
 [0005](0005-compile-and-guardian.md) (compile). Forge reads plugins written in a harness's own layout (Droid's
 `.factory-plugin/`, Claude Code's `.claude-plugin/`) as sources, in place, and delivers them to Droid and Claude Code
@@ -46,7 +53,36 @@ Corpus (`anthropics/claude-plugins-official` at `03ee161`, 2026-12-16; 316 catal
 every in-repo plugin has `.claude-plugin/plugin.json`; 20 of 57 have no `version` (§2); 12 declare inline
 `lspServers`; 2 declare `userConfig` and 1 references `${user_config.…}`; 10 ship `agents/`, 8 ship hooks, 15 ship
 MCP servers; 2 use a handler `if` and 1 a Claude-name alternation matcher; none uses `channels` or `dependencies`.
-13 catalog entries are `strict: false` (manifest only in the catalog), which forge does not read (#136).
+13 catalog entries are `strict: false` (the catalog entry defines the plugin), which forge does not read.
+
+### Amendment rationale (v0.9.0)
+
+Re-checked on 2026-12-17 at the same commit, this time all 316 catalog entries, each external source read at its
+pinned commit:
+
+| Catalog entries | Count |
+|---|---|
+| `.claude-plugin/plugin.json` with `version` | 278 |
+| `.claude-plugin/plugin.json` without `version` (19 of 55 in-repo, 12 of 254 external); none of their catalog entries sets `version`, so Claude Code versions them by commit SHA | 31 |
+| Only a root `plugin.json` (read under 0003's rules today) | 4 |
+| No manifest (`learn-with-coursera`: `strict: false`, its components listed only in the catalog) | 1 |
+| A `command` source; a repository that is no longer reachable | 1; 1 |
+
+The 57 plugin directories counted above include 2 that the catalog does not list (`example-plugin`, which has no
+`version`, and `claude-for-manufacturing`), hence 20 of 57 there and 19 of 55 here.
+
+- One in ten catalog plugins that have a manifest fails with `NativeManifestVersion` today, and the remedy it names (a
+  fork that adds `version`) has to be maintained forever. Claude Code versions such a plugin by its commit. Forge
+  versions it by its content hash instead (§2): 19 of the versionless plugins live in one monorepo, and a
+  commit-based version would change all of them whenever any folder changes.
+- Manifest-less plugins are rare in the catalog, and the one entry also needs its catalog component list, which stays
+  a non-goal. The case #136 names is a hand-kept plugin: a folder with `skills/` or `commands/` that Claude Code loads
+  without a manifest. §1 reads it as `claude-code`.
+- `commandRegex` in use is unanchored and separates words with `\s+`: `crucible-loop` has
+  `(git\s+push|gh\s+pr\s+merge|gh\s+api\s+.*merge)`, the `native-droid` fixture `git\s+push` and `rm\s`. A
+  literal-prefix rule (#137's wording) maps none of them, so §4 calls a pattern simple when it is alternatives of
+  whitespace-separated words, which covers all three. Claude Code's handler `if` holds one permission rule and tests
+  each subcommand, so each alternative gets its own handler copy and the group is reported `approximated`.
 
 ## Complete, don't compete
 
@@ -77,9 +113,10 @@ MCP servers; 2 use a handler `if` and 1 a Claude-name alternation matcher; none 
 - Writing a native layout to a source, or a `forge plugin convert` command. Native input to `forge marketplace emit`
   belongs to 0003 §8's row for that command.
 - Native marketplace catalogs as sources (0003 §9). Point `path:` at the plugin directory.
-- Versionless native plugins (synthesized version) and manifest-less Claude Code plugins: #136. Custom component
-  paths, inline components other than `lspServers`, and `dependencies` (§2).
-- Mapping `commandRegex` to Claude Code's handler `if`: #137. Codex layouts: #138.
+- Custom component paths, inline components other than `lspServers`, and `dependencies` (§2). Components listed only
+  in a `strict: false` catalog entry.
+- `commandRegex` patterns that §4 does not call simple. Codex layouts: #138.
+- A root `plugin.json` without `version`: 0003 §1 still requires it.
 - Blocking duplicate installs or reading every settings level: #132 (§8 stays warn-only).
 - Loose sources: unchanged by 0006.
 
@@ -95,16 +132,24 @@ MCP servers; 2 use a handler `if` and 1 a Claude-name alternation matcher; none 
 | `.factory-plugin/plugin.json` | `droid` | `.factory-plugin/plugin.json` |
 | `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json` | `claude-code` | `.claude-plugin/plugin.json` |
 | `.codex-plugin/plugin.json` and none of the above | error `NativeLayoutUnsupported` | — |
+| none of these, no `.claude-plugin/` or `.factory-plugin/` directory, and at least one Claude Code component directory: `skills/`, `commands/`, `agents/` or `output-styles/` (part 3) | `claude-code`, manifest-less | none (§2) |
 | none of these (including a `.claude-plugin/` without `plugin.json`) | error `NoPluginManifest` | — |
 
 - A root `plugin.json` wins; each native manifest next to it warns once: `<path>: ignored, plugin.json is the
   manifest`.
 - With both native manifests the layout is `droid` (Droid never renames a package that has `.factory-plugin/`). Both
-  must carry the same `name` and `version`, else `NativeManifestConflict`.
+  must carry the same `name` and `version`, else `NativeManifestConflict`. Part 3: a `version` in only one of them is
+  a conflict, the other side shown as `missing` (`disagree on "version": "1.0.0" vs missing`); in neither, the
+  package is versionless (§2).
+- Part 3: the manifest-less row needs a component directory. A folder with only `.mcp.json`, `.lsp.json` or
+  `hooks/hooks.json`, such as a repository root named by mistake, still fails with `NoPluginManifest`; next to a
+  component directory those files are read as the package's components (§3).
 - `.codex-plugin/` and `.app.json` join the reserved names (`canonical.ts`): never shipped, one warning each,
   `<path>: Codex files are not delivered`.
 - `PluginPackage` gains `layout` and `manifestPath`. Lock entries do not change: the layout is a function of the
-  locked files. `forge plugin validate --json` gains `layout` and `manifestPath`.
+  locked files. `forge plugin validate --json` gains `layout` and `manifestPath`. Part 3: `manifestPath` is
+  `string | null`; a manifest-less package has `null` (also in `--json`), and its layout line reads
+  `layout: claude-code (no manifest), read in place`.
 
 ### 2. Native manifest
 
@@ -113,7 +158,7 @@ MCP servers; 2 use a handler `if` and 1 a Claude-name alternation matcher; none 
 | Field | Handling |
 |---|---|
 | `name` | Required; the Agent Plugins name pattern, else an error naming the manifest path |
-| `version` | Required SemVer (0003 §1: lock, variant and harness refresh depend on it), else `NativeManifestVersion` |
+| `version` | SemVer string (0003 §1: lock, variant and harness refresh depend on it), else `NativeManifestVersion`; part 3: when the key is absent, synthesized (below), while `null`, `""` and non-strings stay errors |
 | `description` | Carried |
 | Metadata (`$schema`, `displayName`, `author`, `homepage`, `repository`, `license`, `keywords`, `metadata`, listing fields) | Ignored, no message |
 | Component keys (`skills`, `commands`, `agents`, `hooks`, `mcpServers`, `lspServers`, `outputStyles`) naming only the default location (`"./skills/"`, `["./commands/"]`, `"./hooks/hooks.json"`, …) | Accepted |
@@ -128,14 +173,51 @@ looks the same as for an Agent Plugins package. Manifest-field lines use `Portab
 and `name` set to the field. Should the pass-through not fit part 1's budget, part 1 instead fails with
 `NativeUserConfig` when any file references `${user_config.` and AC-19 moves to part 2; nothing in between ships.
 
+**Synthesized versions (part 3).** A native manifest without a `version` key, and a manifest-less package, get a
+version derived from their content, so every content change is a new version in both harnesses and nothing else is:
+
+- The source version is `0.0.0+content-<h>`, `<h>` being the first 12 hex digits of the package's `contentHash`, for
+  `local` and `git` sources alike. Like a manifest version, it is a function of the locked files, so compile reuse
+  (0005 §5 keys it on `contentHash`) stays correct, and a plugin in a monorepo keeps its version when `forge plugin
+  update` moves the commit but not its folder. It is the lock entry's `version` and names the cache copy.
+- `synthesizedVersion(contentHash)` in `native.ts` (pure) computes it. The engine sets it on the package right after
+  hashing the acquired files, before compile and emit; `validate` sets it after hashing the directory. Until then the
+  manifest has no version, and the package records why it was synthesized (no `version` key, or no manifest).
+- Each harness receives a converted form, which is that harness's source version for 0005 §5: the version passed to
+  `emittedVersion` and in place when the tree is hashed for the compile suffix. Build style (Droid, and a plugin
+  harness without compile data) keeps `0.0.0+content-<h>`; prerelease style (Claude Code) moves the tag into the
+  prerelease. The exact versions:
+
+  | Harness | Compile changed no byte | Compile changed bytes |
+  |---|---|---|
+  | Droid | `0.0.0+content-<h>` | `0.0.0+content-<h>.c.<hex>` |
+  | Claude Code | `0.0.0-content-<h>` | `0.0.0-content-<h>.c-<hex>` (the compile suffix form from #160) |
+
+  A hyphen joins each tag, so an all-digit hash with a leading zero never forms an invalid numeric prerelease
+  identifier. That harness's manifest, catalog entry and cache path carry its version. `emitted[h]` now records any
+  harness version that differs from the entry's `version`, not only a compile-suffixed one, so a versionless plugin
+  always has `emitted["claude-code"]`; the lock schema does not change, and the `emitted` doc comment in `lock.ts`
+  says so.
+- Refresh: Droid reinstalls when only build metadata changes (0005 §5 spike); Claude Code loads forge's plugins in
+  place, and the new version moves the catalog entry's `source` path. Forge refreshes on any version change, not on
+  precedence; `0.0.0` only means that a manifest version above `0.0.0` added later also sorts higher. Every edit of a
+  versionless plugin moves its path and sync prunes the old tree, so a running session's hooks and MCP and LSP servers
+  point at a removed directory until `/reload-plugins` or a restart (Droid: until it reinstalls); the part 3 release
+  note says so. Lock, state and config schemas do not change.
+- A manifest-less package takes its name from its `plugins[].name`, so the name-mismatch check does not apply, and it
+  has no description or pass-through fields. `forge plugin validate <path>` uses the basename of the resolved
+  absolute path (so `validate .` works), which must match the name pattern, else the §2 name error naming the
+  directory. Both trees get a generated `.claude-plugin/plugin.json` with that name and the harness's version, as an
+  Agent Plugins package does.
+
 Messages (`<m>` is the manifest path, `<p>` an on-disk path):
 
 | Error | Text |
 |---|---|
-| `NoPluginManifest` | `no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or .claude-plugin/plugin.json (plugins without a manifest are not read yet, forge-cli#136)` |
+| `NoPluginManifest` | `no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or .claude-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one of skills/, commands/, agents/ or output-styles/` |
 | `NativeLayoutUnsupported` | `.codex-plugin/plugin.json: Codex plugin layouts are not read yet (forge-cli#138). A root plugin.json with extensions["com.openai"] is read today.` |
-| `NativeManifestConflict` | `.factory-plugin/plugin.json and .claude-plugin/plugin.json disagree on "<field>": "<a>" vs "<b>"` |
-| `NativeManifestVersion` | `<m>: "version" is missing` (or `"<v>" is not SemVer`) `. Forge locks and refreshes a plugin by its version. Add it in a fork or local copy, not upstream (Claude Code pins a plugin that declares a version until the version changes): "version": "0.1.0",` |
+| `NativeManifestConflict` | `.factory-plugin/plugin.json and .claude-plugin/plugin.json disagree on "<field>": "<a>" vs "<b>"` (part 3: a missing `version` is shown as `missing`, unquoted) |
+| `NativeManifestVersion` | `<m>: <v> is not SemVer. Forge locks and refreshes a plugin by its version: use SemVer, such as "version": "0.1.0", or remove "version" so forge synthesizes one.` (`<v>` is the value as JSON: `"1.0"`, `null`, `1`) |
 | `NativeComponentPaths` | `<m>: "<key>" points at <value>; forge reads <kind> only from <default>. Move the files there in a fork or local copy, or remove the key.` |
 | `NativeDependencies` | `<m>: "dependencies" is not supported: forge does not resolve plugin dependencies. Add each one as its own plugins: entry.` |
 | `NativeUserConfig` (fallback only) | `<p>: references ${user_config.<key>}, which Claude Code resolves from the manifest's userConfig; forge does not pass userConfig through yet.` |
@@ -216,7 +298,44 @@ Plugins and Claude-dialect files keep today's bytes):
   Droid tree keeps the original bytes. Any other file (Markdown body, script) that references one gets an
   `approximated` line naming the file; it is never rewritten;
 - removes `commandRegex` from Claude's copy and reports a warning-level line: `hook <event>/<matcher>: runs on every
-  Bash call; the script must filter or add Claude Code's if field`.
+  Bash call; the script must filter or add Claude Code's if field`. Part 3: on `PreToolUse` and `PostToolUse` a
+  simple `commandRegex` becomes handler `if` rules instead (below). One that does not compile makes Droid ignore the
+  group, so the group is not delivered to Claude Code either and is reported `dropped`: `hook <event>/<matcher>:
+  commandRegex does not compile; Droid ignores this group`. An empty one, and one on any other event, filter nothing
+  in Droid and are removed with no line.
+
+**`commandRegex` as `if` (part 3).** Droid tests `commandRegex` against the whole command of an `Execute` call.
+Claude Code's handler `if` holds one permission rule, `Bash(<pattern>)`, tested against each subcommand, where `*`
+matches any text. A `commandRegex` is simple when, without one optional outer `(…)` or `(?:…)`, it is one or more
+alternatives separated by `|`, each an optional `^`, then words, separators and wildcards, then an optional `$`:
+
+- a word is literal characters: letters, digits, `_`, `-`, `/`, `:`, `@`, `%`, `,`, `=`, `~`, and `.` or `+` escaped
+  as `\.` or `\+` (`\-` and `\/` are accepted too); the first word contains no `=`, because Claude Code strips a
+  leading `VAR=value`;
+- a separator is a space, `\s` or `\s+`; a wildcard is `.*`;
+- every alternative contains a word, and its last word does not end in `:` unless `$` follows (Claude Code reads a
+  trailing `:*` as ` *`);
+- no handler in the group already sets `if`.
+
+Each alternative becomes `Bash(<p>)`: `*` first unless anchored with `^`, then the words without their escapes, one
+space per run of adjacent separators and `*` per wildcard, then `*` last unless anchored with `$`, adjacent `*`
+merged: `git\s+push` → `Bash(*git push*)`, `git\s\s+push` → `Bash(*git push*)`, `^git ` → `Bash(git *)`,
+`^git push$` → `Bash(git push)`, `rm\s` → `Bash(*rm *)`, `gh\s+api\s+.*merge` → `Bash(*gh api *merge*)`.
+
+The group's handlers are replaced in place by their copies, handler-major: for each handler in order, one copy per
+alternative in alternative order. Each copy carries that rule as `if`, inserted right after the handler's `type` key
+with that key's indentation, and keeps its other fields unchanged; the rest of the file keeps its bytes. The group gets
+an `approximated` line: `hook <event>/<matcher>: commandRegex mapped to if <rules>; Claude Code tests each subcommand
+and runs the hook when it cannot split a command`, ending `; a command matching several patterns runs it once per
+pattern` when there are two or more alternatives.
+
+- Droid applies `commandRegex` whenever the tool is `Execute`, so under a mixed matcher such as `Execute|Edit` other
+  tools never run the group. An `if` naming `Bash` fails for them in Claude Code too, which keeps that behavior.
+- The mapping is part of the `claude` emitter, so it also runs with `compile.enabled: false`. There the matcher stays
+  `Execute` (§5 maps nothing), which Claude Code never fires, so the group stays inert as it is today.
+- Claude Code's hooks reference gives no minimum version for `if`, though it does for newer fields. A version that
+  ignored `if` would run every copy on each Bash call; §9 lists this, and the load check (AC-14) logs the Claude Code
+  version it ran.
 
 **Part 1 interim, superseded by part 2's §5 tables.** For Claude Code, a Droid-dialect tool-event hook group whose
 matcher names a Droid-only tool (`Execute`, `Create`, `ApplyPatch`, `FetchUrl`, `Task`, `LS`) is not delivered and is reported
@@ -280,8 +399,10 @@ With `compile.enabled: false` nothing is mapped and each Droid-dialect agent and
 compile manifest. 0005's rows keep holding for components without a dialect.
 
 **`COMPILER_VERSION`** (`version.ts`, "bump when compile or emit bytes change"): part 1 bumps 4 → 5 (dialect skip,
-emitter rewrites), part 2 bumps 5 → 6 (dialect tables). A lock written by the previous version recompiles on the next
-sync with the "compiler version changed" line, and the version golden is renamed.
+emitter rewrites), part 2 bumps 5 → 6 (dialect tables), and part 3 bumps it once more for §4's `commandRegex`
+mapping, 7 → 8 (v0.8.1's #160 takes it from 6 to 7 for its compile suffix form). A lock
+written by the previous version recompiles on the next sync with the "compiler version changed" line, and the version
+golden is renamed.
 
 ### 6. Codex
 
@@ -295,9 +416,15 @@ release (#138) with its own rows; until then §1 rejects it.
   path (`droids/ → Droid droids, Claude Code agents`; `mcp.json → .mcp.json`; `hooks.json → hooks/hooks.json`), then
   the portability report.
 - Part 2: `validate` ends with one summary line per harness, for example `claude-code: 5 agents (2 approximated),
-  1 hook (warning: commandRegex removed)`. A `local` path under `~/.claude/plugins/` or `~/.factory/plugins/cache/`
-  warns: `<path> is a harness's installed copy (renamed on install); point forge at the plugin's source`.
+  1 hook (warning: commandRegex removed)`. Part 3: a mapped group reads `1 hook (approximated: commandRegex mapped to
+  if)`; when one hooks file has groups handled differently, the reasons join with `; ` in the order mapped, removed,
+  dropped: `1 hook (approximated: commandRegex mapped to if; warning: commandRegex removed)`. A `local` path under
+  `~/.claude/plugins/` or
+  `~/.factory/plugins/cache/` warns: `<path> is a harness's installed copy (renamed on install); point forge at the plugin's source`.
 - `forge sync`'s plan and report show `(<layout> layout)` after each native plugin's name.
+- Part 3: `validate` shows a synthesized version as `version: 0.0.0+content-<h> (synthesized: <m> has no
+  "version")`, or `(synthesized: no manifest)`, and `--json` always has `versionSynthesized` (`true` or `false`). The
+  sync plan appends `(version synthesized from content)` to the plugin's line.
 
 ### 8. Duplicate installs
 
@@ -314,7 +441,8 @@ restart, the #129 install check, `claude plugin validate` on the Claude Code tre
 | Feature | Droid | Claude Code | What forge does |
 |---|---|---|---|
 | Skill descriptions over 199 chars | Compile shortens them (default) | Unchanged | Listed in the compile manifest; `compile.enabled: false` keeps them |
-| `commandRegex` | Filters `Execute` calls | No equivalent | Removed from Claude's copy with a warning line; `if` mapping is #137 |
+| `commandRegex` | Filters `Execute` calls | Handler `if`: one rule, tested per subcommand | Simple patterns become `if` rules, one handler copy per alternative, `approximated`; one that does not compile drops the group (Droid ignores it); others removed with a warning line. A Claude Code version that ignores `if` would run every copy on each Bash call |
+| Manifest without `version` | — | Versioned by commit SHA | Synthesized from the content hash: `0.0.0+content-<h>`, Claude Code `0.0.0-content-<h>`; each edit moves the plugin's path, so open sessions need `/reload-plugins` or a restart |
 | Handler `if` | Not supported | Filters the call | `approximated` for Droid |
 | Hook types `prompt`, `agent`, `http` | Ignored | Run | `dropped` for Droid |
 | Regex matchers | Tested against Droid names | Claude names | `approximated` |
@@ -343,6 +471,12 @@ Neither changes the lock, state or config schema.
 2. **Part 2: dialect tables and round trips.** §5 tables, part 2 bump, compile-disabled lines, §7 summary and
    installed-copy warning, the `crucible-loop` load-check case. Rows AC-8, AC-9, AC-11, AC-12, AC-14, AC-22, AC-23.
    Estimate 1,000–1,400 lines. If spec approval slips past about 2 Jan, part 2 moves to v0.8.1.
+3. **Part 3 (v0.9.0): versions and command filters.** Two PRs, both after v0.8.1's #160 (compile suffix form,
+   `COMPILER_VERSION` 7). #136: §1's manifest-less row, §2's synthesized versions and messages, §7's version lines,
+   §9's version row, fixtures `native-claude-versionless/` (a manifest without `version`) and `native-claude-bare/`
+   (no manifest; `skills/` and `commands/`); the part 3 clauses of AC-1 and AC-2; estimate 700–1,000 lines. #137:
+   §4's `commandRegex` mapping, §5's bump 7 → 8, §7's combined summary, §9's `commandRegex` row, the load-check
+   expectation; the part 3 clauses of AC-6 and AC-14; estimate 300–600 lines.
 
 Release notes, part 1 and part 2 shipped: "Forge reads Droid and Claude Code plugins in their own layouts. It
 delivers one plugin to both and lists every change per harness; with `compile.enabled: false` skill, command, agent
@@ -351,6 +485,9 @@ Known differences." Part 1 only: the same first two sentences, then "Droid agent
 tool-name mapping in this release: hook groups that name Droid-only tools are not delivered to Claude Code and are
 reported dropped, and agent tool lists are reported approximated. Mapping arrives in v0.8.1." Both: "Lock entries
 written by earlier versions recompile once (compiler version changed); Claude Code reinstalls such a plugin once."
+Part 3: "Forge reads Claude Code and Droid plugins whose manifest has no version, and Claude Code plugins with no
+manifest, versioning them by their content. After syncing an edit to such a plugin, run `/reload-plugins` in Claude
+Code or restart the session. Simple Droid `commandRegex` filters reach Claude Code as hook `if` rules."
 
 ## Acceptance contract
 
@@ -358,12 +495,12 @@ Written before implementation. The implementing agent may not edit this section.
 
 | ID | Part | Behavior that must be true | Check (type) | How to run / evidence |
 |------|---|----------------------------|--------------|-----------------------|
-| AC-1 | 1 | Detection per §1: each table row, both native manifests → `droid` (disagreeing `name` or `version` → `NativeManifestConflict`), only `.codex-plugin/` → `NativeLayoutUnsupported`, a directory with no manifest or a `.claude-plugin/` without `plugin.json` → `NoPluginManifest`, a root `plugin.json` next to a native manifest warns once per native manifest, `.codex-plugin/` and `.app.json` are not shipped and warn once each; messages match §2 | test | `native.ts` unit tests, one fixture per case |
-| AC-2 | 1 | Manifests map per §2: `name`, `version`, `description` carried; missing or non-SemVer `version` → `NativeManifestVersion` with the §2 text including the JSON line; bad name, `dependencies` and non-default component paths fail with their §2 texts; default-location keys pass; other behavior fields → `dropped` lines with `kind: 'manifest'`; metadata gives no message; a name mismatch names the manifest path | test | manifest unit tests, one manifest per case |
+| AC-1 | 1, 3 | Detection per §1: each table row, both native manifests → `droid` (disagreeing `name` or `version` → `NativeManifestConflict`; part 3: also a `version` in only one of them, shown as `missing`), only `.codex-plugin/` → `NativeLayoutUnsupported`, a `.claude-plugin/` without `plugin.json` → `NoPluginManifest`, and so does a directory with no manifest (part 3: unless it has a §1 Claude Code component directory and no `.claude-plugin/` or `.factory-plugin/` directory, when it reads as `claude-code` manifest-less with `manifestPath: null`; a directory with only `.mcp.json` still fails), a root `plugin.json` next to a native manifest warns once per native manifest, `.codex-plugin/` and `.app.json` are not shipped and warn once each; messages match §2. Part 3: `validate` on `native-claude-bare/` prints the manifest-less layout line, and `--json` has `manifestPath: null` | test + cli snapshot | `native.ts` unit tests, one fixture per case; validate text and `--json` snapshots of `native-claude-bare/` |
+| AC-2 | 1, 3 | Manifests map per §2: `name`, `version`, `description` carried; a non-SemVer `version` → `NativeManifestVersion` with the §2 text (part 3: also `null`, `""` and a number, `<v>` rendered as JSON); bad name, `dependencies` and non-default component paths fail with their §2 texts; default-location keys pass; other behavior fields → `dropped` lines with `kind: 'manifest'`; metadata gives no message; a name mismatch names the manifest path. Part 3: a manifest without a `version` key, and a manifest-less package, get §2's synthesized versions: `0.0.0+content-<h>` as the lock entry's `version`, and §2's table per harness (compile changed no byte, and changed bytes) in each tree's manifest, catalog entry and cache path, with `emitted["claude-code"]` always recorded; a manifest-less package takes its `plugins[].name` (`validate`: the basename of the resolved path, and a basename that is not a valid name fails with the §2 name error), and `native-claude-bare/`'s `skills/` and `commands/` reach both trees with a generated `.claude-plugin/plugin.json` carrying that name and the harness's version; `validate` (text, and `--json` `versionSynthesized` `true` here and `false` for a versioned package) and the sync plan print §7's version lines; after a file of a local versionless plugin changes, the next sync gives both harnesses a new version, catalog entry and cache path and prunes the old trees; for a git source in a local bare repo, a commit outside the plugin path leaves both versions, catalog entries and tree manifests unchanged, and a commit inside it changes them; `docs/plugins.md` Known differences has §9's version row | test + e2e + cli snapshot | manifest unit tests, one manifest per case; version unit tests, expected strings as data; sync e2e that edits a local plugin and reads both catalogs and trees; sync e2e from a local bare repo with commits outside and inside the plugin path; validate and sync plan snapshots; docs table check |
 | AC-3 | 1 | Every §3 row holds for both layouts (kind, name, layer, dialect per path), including `droids/` winning a name clash for Droid in a `claude-code` package, `agents/` reaching only Claude Code in a `droid` package, the root `hooks.json` fallback emitted as `hooks/hooks.json`, a non-`.md` file in `commands/` reported, not delivered, and, in each layout, a `mcp.json` declaring the Agent Plugins `$schema` next to a `.mcp.json` reported and not delivered while both trees receive `.mcp.json` (without `.mcp.json` the schema-qualified `mcp.json` is delivered); messages name on-disk paths; a `forge/` directory fails as in 0003 | test | `buildPluginPackage` tests over `native-claude` and `native-droid`, expected component lists as data |
 | AC-4 | 1 | Nothing is renamed: a native package's `contentHash` equals the skills-lock v2 hash of its directory, the cache keeps native paths, and a cache-hit sync reproduces the locked `outputs` | test + e2e | hash test against an independent hash; sync e2e twice with the cache kept |
 | AC-5 | 1 | Native MCP passes the §4 shape check and is emitted as `.mcp.json` byte-identical in the Droid tree and in the Claude Code tree (apart from §4's variable rewrite of a Droid-dialect file); each §4 `checkMcpServers` rule rejects its bad case with the on-disk path; a credential header warns; a Droid `mcp.json` with the Agent Plugins `$schema` uses the vendored schema; the tests are in the `security` suite | test | emitter goldens; validation tests listed in `scripts/registry/suites.ts` |
-| AC-6 | 1 | In the Claude Code tree of Droid-dialect files: the §4 variables (braced and bare, boundary rule) become `CLAUDE_` names in hooks, MCP and LSP JSON only; `commandRegex` is absent and the warning-level line is printed; other files referencing them get `approximated` and stay byte-identical; Agent Plugins and Claude-dialect files are unchanged | test | `claude` emitter goldens on `native-droid`; body-hash equality |
+| AC-6 | 1, 3 | In the Claude Code tree of Droid-dialect files: the §4 variables (braced and bare, boundary rule) become `CLAUDE_` names in hooks, MCP and LSP JSON only; other files referencing them get `approximated` and stay byte-identical; Agent Plugins and Claude-dialect files are unchanged; `commandRegex` is absent and the warning-level line is printed (part 3: only for a pattern §4 does not call simple on `PreToolUse` or `PostToolUse`). Part 3: a simple one becomes §4's handler copies (handler-major, `if` inserted right after `type` with its indentation), other bytes unchanged, with the §4 `approximated` line (`git\s+push` → `Bash(*git push*)`, `git\s\s+push` → `Bash(*git push*)`, `^git ` → `Bash(git *)`, `^git push$` → `Bash(git push)`, `rm\s` → `Bash(*rm *)`, a group of two handlers with a two-alternative pattern → four copies in handler-major order and the "once per pattern" ending); a character class, a quantifier other than `\s+`, an inner group, a lookaround, a last word ending in `:` without `$`, or a handler that already sets `if` gets the warning-level line; a `commandRegex` that does not compile drops the group for Claude Code with the §4 `dropped` line; an empty `commandRegex`, and one on another event, is removed with no line; `COMPILER_VERSION` is 8; `docs/plugins.md` Known differences has §9's `commandRegex` row | test | `claude` emitter goldens on `native-droid`; body-hash equality; mapping unit tests, one pattern per case, expected rules as data; docs table check |
 | AC-7 | 1 | #108: `forge plugin validate` on `crucible-loop` exits 0, prints the `layout: droid` line and never "plugin.json: missing"; `forge sync` installs it into Droid and Claude Code from a `local` path and from a `git` source with `path: plugins/crucible-loop`; with `compile.enabled: false` the Droid tree's `skills/**` and `agents/*.md` are byte-identical to the source `skills/**` and `droids/*.md`; under the defaults bodies and bundled files are byte-identical and frontmatter differs only by edits listed in the compile manifest | e2e + cli snapshot | validate snapshot; sandboxed sync e2e (local bare repo for `git`) with file comparison |
 | AC-8 | 2 | Round trip with `compile.enabled: false`: `native-claude` → `factory` emit → Droid's install renames (helper: `.claude-plugin/` → `.factory-plugin/`, `agents/` into `droids/`, `.mcp.json` → `mcp.json`) → import as `local` → `claude` emit gives skills, commands, agents, output styles, `hooks/hooks.json` and `.mcp.json` byte-identical to the source | test | round-trip test in `src/infrastructure/plugins/` |
 | AC-9 | 2 | Round trips under default compile settings, both directions (AC-8's chain, and `native-droid` → `claude` emit → import → `factory` emit → install renames): skill bodies and bundled files byte-identical, frontmatter differing only by compile-manifest edits; agent tool losses are exactly: Droid → Claude Code → Droid loses `Task`, `LS` and category `mcp`; Claude Code → Droid → Claude Code loses `Agent` and scoped `Bash(…)` entries, and `MultiEdit` comes back as `Edit` | test | round-trip test, both directions, losses as data |
@@ -371,7 +508,7 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-11 | 2 | Droid-dialect agents reach Claude Code with `tools` mapped by §5 (names, categories), Claude names kept, unmapped dropped, no tool §5 does not map from the source; all-unmapped → `invalid` `TOOLS_UNMAPPED`; non-Claude `model` → `inherit`; `disallowedTools` without `tools` → `approximated`; with both fields, denied names are removed before mapping (AC-24); agents without a dialect behave as in 0005 | test | normalize goldens on `native-droid` and `crucible-loop` |
 | AC-12 | 2 | Droid-dialect matchers reaching Claude Code are mapped per §5 by targeted edit (other bytes unchanged); a group left empty is not delivered and reported `dropped`; other regexes kept and `approximated`; with `compile.enabled: false` nothing is mapped and each Droid-dialect agent and hook gets the compile-disabled line; AC-21's interim lines are gone; matchers of non-tool events (`SessionStart` `startup\|resume`, `Notification` `idle_prompt`, `PreCompact` `manual`) reach Claude Code byte-identical with no line, even where a value is not a tool name | test + cli snapshot | normalize tests; validate and sync snapshots |
 | AC-13 | — | Removed: native input to `forge marketplace emit` is 0003 §8's row | N/A | — |
-| AC-14 | 2 | Load-check jobs with `LOAD_CHECK_FIXTURE=crucible-loop`: the Claude Code tree passes `claude plugin validate`, Claude Code lists the plugin enabled with its five agents, and its installed `hooks/hooks.json` has the `PreToolUse` matcher `Bash` and no `commandRegex`; the `native-claude` Claude Code tree, which declares `userConfig` and references `${user_config.key}`, passes `claude plugin validate`; the Droid job lists the plugin enabled when logged in, and without credentials records that it ran in fallback mode and checks the delivered tree | e2e | load-check matrix case; job log names the mode |
+| AC-14 | 2, 3 | Load-check jobs with `LOAD_CHECK_FIXTURE=crucible-loop`: the Claude Code tree passes `claude plugin validate`, Claude Code lists the plugin enabled with its five agents, and its installed `hooks/hooks.json` has the `PreToolUse` matcher `Bash` and no `commandRegex` (part 3: and that group's handler three times, with `if` `Bash(*git push*)`, `Bash(*gh pr merge*)` and `Bash(*gh api *merge*)`); the `native-claude` Claude Code tree, which declares `userConfig` and references `${user_config.key}`, passes `claude plugin validate`; the Droid job lists the plugin enabled when logged in, and without credentials records that it ran in fallback mode and checks the delivered tree | e2e | load-check matrix case; job log names the mode (part 3: and the Claude Code version) |
 | AC-15 | 1 | `docs/plugins.md` has "Native plugin sources" with §3's table, the promise sentence, the migration how-to and the "Known differences" table; `validate` and `sync` print the §7 layout lines | doc + cli snapshot | heading and table checks; report snapshots |
 | AC-16 | — | Codex layouts and their release are stated | N/A | §6 |
 | AC-17 | 1 | A component whose dialect equals the target is native: `crucible-loop`'s `droids/verifier.md` (`tools: ["Read", "Grep", "Glob", "LS", "Execute"]`) and a droid with `tools: Read, Execute, Task` reach Droid byte-identical under default compile | test | normalize test; e2e file comparison |
@@ -385,9 +522,10 @@ Written before implementation. The implementing agent may not edit this section.
 
 ## Open questions
 
-None open. Decided on #125: v0.8.0 split, compile stays on by default, versionless plugins fail with
-`NativeManifestVersion` (#136), `commandRegex` removed with a warning (#137), part-1-only release reports Droid-only
-hook groups as dropped for Claude Code, duplicate installs warn only (#128, #131).
+None open. Decided on #125: v0.8.0 split, compile stays on by default, part-1-only release reports Droid-only hook
+groups as dropped for Claude Code, duplicate installs warn only (#128, #131). v0.8.0 failed versionless plugins with
+`NativeManifestVersion` and removed every `commandRegex` with a warning; the v0.9.0 amendment replaces both (#136,
+#137).
 
 ## Sources
 
@@ -396,3 +534,4 @@ hook groups as dropped for Claude Code, duplicate installs warn only (#128, #131
 - Droid hooks (matchers, Claude Code tool names, `commandRegex`, unsupported hook types): https://docs.factory.com/harness/hooks (accessed 2026-12-16).
 - OpenAI plugin packaging: https://developers.openai.com/plugins/build/plugins (accessed 2026-12-03).
 - `anthropics/claude-plugins-official` at `03ee161` (corpus counts); #102 dogfood, #108; `crucibledx/factory-loop` `plugins/crucible-loop` at `8b13be2`.
+- Amendment: every catalog entry of `anthropics/claude-plugins-official` at `03ee161`, external sources at their pinned commits (2026-12-17). Claude Code versions and in-place loading: https://code.claude.com/docs/en/plugins/loading.md; hook `if` and its Bash matching: https://code.claude.com/docs/en/hooks.md; permission rule wildcards: https://code.claude.com/docs/en/permissions.md (accessed 2026-12-17).
