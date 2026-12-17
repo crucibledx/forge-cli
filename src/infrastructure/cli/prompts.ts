@@ -109,8 +109,38 @@ export function outro(message: string): void {
   clack.outro(message)
 }
 
-export function spinner(): ReturnType<typeof clack.spinner> {
-  return clack.spinner()
+/**
+ * clack's spinner hides the cursor and repaints its line even when stdout is not a terminal, so redirected output and
+ * CI logs would carry raw escape codes. There, only the final line is printed, as plain log output.
+ */
+export function spinner(): clack.SpinnerResult {
+  return process.stdout.isTTY ? clack.spinner() : staticSpinner()
+}
+
+function staticSpinner(): clack.SpinnerResult {
+  let message = ''
+  let active = false
+  const finish = (state: 'submit' | 'cancel' | 'error', text?: string) => {
+    if (!active) return
+    active = false
+    clack.log.message(text || message, {symbol: clack.symbol(state)})
+  }
+  return {
+    start: (text = '') => {
+      active = true
+      message = text
+    },
+    message: (text) => {
+      if (text) message = text
+    },
+    stop: (text) => finish('submit', text),
+    cancel: (text) => finish('cancel', text),
+    error: (text) => finish('error', text),
+    clear: () => {
+      active = false
+    },
+    isCancelled: false,
+  }
 }
 
 export const log = clack.log

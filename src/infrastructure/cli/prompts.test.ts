@@ -173,13 +173,54 @@ describe('prompts wrappers', () => {
   })
 
   describe('spinner', () => {
-    it('returns the clack spinner instance', async () => {
+    const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+    const setStdoutTTY = (value: boolean) => Object.defineProperty(process.stdout, 'isTTY', {value, configurable: true})
+    afterEach(() => {
+      if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY)
+      else delete (process.stdout as {isTTY?: boolean}).isTTY
+    })
+
+    it('returns the clack spinner when stdout is a terminal', async () => {
+      setStdoutTTY(true)
       const spinnerSpy = spyOn(clack, 'spinner')
 
       const {spinner} = await import('./prompts')
       spinner()
 
       expect(spinnerSpy).toHaveBeenCalledTimes(1)
+      spinnerSpy.mockRestore()
+    })
+
+    it('prints only the final line, with no cursor control, when stdout is not a terminal (#168)', async () => {
+      setStdoutTTY(false)
+      const spinnerSpy = spyOn(clack, 'spinner')
+      const written: string[] = []
+      const writeSpy = spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+        written.push(String(chunk))
+        return true
+      })
+
+      const {spinner} = await import('./prompts')
+      const s = spinner()
+      s.start('Scanning')
+      s.message('Still scanning')
+      s.stop('Scan complete')
+      s.stop('Stopped twice')
+      const failing = spinner()
+      failing.start('Checking')
+      failing.error()
+      const cleared = spinner()
+      cleared.start('Hidden')
+      cleared.clear()
+      writeSpy.mockRestore()
+
+      const output = written.join('')
+      expect(spinnerSpy).not.toHaveBeenCalled()
+      expect(output).not.toContain('\x1b[')
+      expect(output).toContain(`${clack.symbol('submit')}  Scan complete\n`)
+      expect(output).toContain(`${clack.symbol('error')}  Checking\n`)
+      for (const absent of ['Scanning', 'Still scanning', 'Stopped twice', 'Hidden'])
+        expect(output).not.toContain(absent)
       spinnerSpy.mockRestore()
     })
   })
