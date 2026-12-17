@@ -4,7 +4,7 @@ import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
 import {runPipe} from '../pipe'
-import {TAIL_BYTES} from '../process'
+import {SESSION_MS, sessionBudget, TAIL_BYTES} from '../process'
 
 const fixture = join(import.meta.dir, 'fixtures/process.ts')
 
@@ -21,6 +21,10 @@ describe('BR-09 pipe contracts (AC-16)', () => {
     expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(TAIL_BYTES)
     expect(Buffer.byteLength(result.stderr)).toBeLessThanOrEqual(TAIL_BYTES)
     expect(result.output).toBe(result.stdout)
+  })
+  it('gives each session the platform deadline, within the session ceiling', () => {
+    expect(SESSION_MS).toBe(process.platform === 'win32' ? 30_000 : 10_000)
+    expect(sessionBudget()).toBe(SESSION_MS)
   })
   it('decodes split Unicode without replacement characters', async () => {
     const result = await runPipe(dir(), [process.execPath, fixture, 'unicode'])
