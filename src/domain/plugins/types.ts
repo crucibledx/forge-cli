@@ -75,6 +75,8 @@ export const PORTABILITY_STATUSES = {
   ADAPTED: 'adapted',
   APPROXIMATED: 'approximated',
   DROPPED: 'dropped',
+  /** Delivered, with a behavior change the user must act on (spec 0006 §4: `commandRegex` removed). */
+  WARNING: 'warning',
 } as const
 export type PortabilityStatus = (typeof PORTABILITY_STATUSES)[keyof typeof PORTABILITY_STATUSES]
 

@@ -87,7 +87,7 @@ describe('plugin package model', () => {
         detail: 'rule file .claude/rules/demo--api.md (paths frontmatter kept)',
       },
     ])
-    expect(report.droid!.map((entry) => `${entry.status} ${entry.kind}`)).toEqual(['dropped lsp', 'approximated rule'])
+    expect(report.droid.map((entry) => `${entry.status} ${entry.kind}`)).toEqual(['dropped lsp', 'approximated rule'])
   })
   it.each([
     ['a flow mapping', '---\n{paths: ["src/**"]}\n---\nrule'],

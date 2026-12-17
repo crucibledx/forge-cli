@@ -146,13 +146,10 @@ describe('AC-3 path mapping (spec 0006 §3)', () => {
     expect(pkg.warnings).toEqual([])
     expect(layoutLines(pkg)).toEqual([
       'layout: droid (.factory-plugin/plugin.json), read in place',
-      'droids/ → Droid droids',
+      'droids/ → Droid droids, Claude Code agents',
+      'agents/ → Claude Code agents only',
       'mcp.json → .mcp.json',
-      'Claude Code: not delivered from a droid plugin; cross-harness conversion is coming in the next release step',
-    ])
-    expect(layoutLines(build(fixtureFiles(NATIVE_CLAUDE_DIR), 'claude-code'))).toEqual([
-      'layout: claude-code (.claude-plugin/plugin.json), read in place',
-      'Droid: not delivered from a claude-code plugin; cross-harness conversion is coming in the next release step',
+      '.lsp.json → Claude Code only',
     ])
   })
 

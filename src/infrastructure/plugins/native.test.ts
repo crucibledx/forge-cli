@@ -13,7 +13,6 @@ import {fixtureFiles, NATIVE_CLAUDE_DIR, NATIVE_DROID_DIR} from '@e2e/fixtures/p
 import {lockPlugins, pluginCacheFiles, serializePluginLock} from '.'
 import {readCachedPlugin} from './cache'
 import {checkPluginFiles} from './check'
-import {PluginValidationError} from './errors'
 import {checkNativeManifest} from './manifest'
 
 const DROID = '.factory-plugin/plugin.json'
@@ -69,20 +68,18 @@ describe('0006-AC-2 native manifests (§2)', () => {
     )
   })
 
-  it('reports other behavior fields as dropped manifest lines', () => {
+  it('reports other behavior fields as dropped manifest lines for both harnesses', () => {
     const check = droidPackage(file(CLAUDE, base))
     expect(check.errors).toEqual([])
     const dropped = checkPluginFiles([file(DROID, {...base, defaultEnabled: true})])
-    expect(portabilityReport(dropped.pkg!)).toEqual({
-      droid: [
-        {
-          kind: 'manifest',
-          name: 'defaultEnabled',
-          status: 'dropped',
-          detail: 'manifest field "defaultEnabled" is not delivered',
-        },
-      ],
-    })
+    expect(portabilityReport(dropped.pkg!)['claude-code']).toEqual([
+      {
+        kind: 'manifest',
+        name: 'defaultEnabled',
+        status: 'dropped',
+        detail: 'manifest field "defaultEnabled" is not delivered',
+      },
+    ])
   })
 })
 
@@ -188,19 +185,17 @@ describe('0006-AC-5 native MCP validation (§4, security)', () => {
 })
 
 describe('0006-AC-19 userConfig, channels and inline lspServers (§2)', () => {
-  const manifestOf = (delivered: PluginFile[]) =>
-    JSON.parse(new TextDecoder().decode(delivered.find((f) => f.path === CLAUDE)!.content))
-  const fixture = (dir: string, manifestPath: string) => {
+  it.each([
+    ['native-claude', NATIVE_CLAUDE_DIR, CLAUDE],
+    ['native-droid', NATIVE_DROID_DIR, DROID],
+  ])('%s: copied verbatim into the Claude Code manifest and dropped for Droid', (_name, dir, manifestPath) => {
     const files = fixtureFiles(dir)
     const raw = JSON.parse(new TextDecoder().decode(files.find((f) => f.path === manifestPath)!.content))
     const {pkg, errors} = checkPluginFiles(files)
     expect(errors).toEqual([])
-    return {raw, pkg: pkg!}
-  }
-
-  it('native-claude: copied verbatim into the Claude Code manifest', () => {
-    const {raw, pkg} = fixture(NATIVE_CLAUDE_DIR, CLAUDE)
-    expect(manifestOf(emitClaude(pkg).plugin)).toEqual({
+    const manifestOf = (delivered: PluginFile[]) =>
+      JSON.parse(new TextDecoder().decode(delivered.find((f) => f.path === CLAUDE)!.content))
+    expect(manifestOf(emitClaude(pkg!).plugin)).toEqual({
       name: raw.name,
       version: raw.version,
       description: raw.description,
@@ -208,23 +203,21 @@ describe('0006-AC-19 userConfig, channels and inline lspServers (§2)', () => {
       channels: raw.channels,
       lspServers: raw.lspServers,
     })
-  })
-
-  it('native-droid: left out of the Droid tree and reported as dropped lines for Droid', () => {
-    const {raw, pkg} = fixture(NATIVE_DROID_DIR, DROID)
-    expect(manifestOf(emitFactory(pkg).plugin)).toEqual({
+    expect(manifestOf(emitFactory(pkg!).plugin)).toEqual({
       name: raw.name,
       version: raw.version,
       description: raw.description,
     })
-    const droid = portabilityReport(pkg).droid!.filter((entry) => entry.kind === 'manifest')
+    const droid = portabilityReport(pkg!).droid.filter((entry) => entry.kind === 'manifest')
     expect(droid.map((entry) => `${entry.status} ${entry.name}: ${entry.detail}`)).toEqual([
       'dropped userConfig: "userConfig" is passed to Claude Code only; Droid plugins do not read it',
       'dropped channels: "channels" is passed to Claude Code only; Droid plugins do not read it',
       'dropped lspServers: "lspServers" is passed to Claude Code only; Droid plugins do not read it',
+      ...(raw.defaultEnabled ? ['dropped defaultEnabled: manifest field "defaultEnabled" is not delivered'] : []),
     ])
   })
 })
+
 describe('0006-AC-4 nothing is renamed (§3)', () => {
   const dir = useTmpDir('native-plugin-lock')
   /** skills-lock v2 framing over the directory as it is on disk, independent of the package reader. */
@@ -242,11 +235,11 @@ describe('0006-AC-4 nothing is renamed (§3)', () => {
   }
 
   it.each([
-    ['native-claude', NATIVE_CLAUDE_DIR, 'claude-code'],
-    ['native-droid', NATIVE_DROID_DIR, 'droid'],
-  ] as const)(
+    ['native-claude', NATIVE_CLAUDE_DIR],
+    ['native-droid', NATIVE_DROID_DIR],
+  ])(
     '%s: contentHash is the directory hash, the cache keeps native paths, a cache hit keeps the outputs',
-    async (name, fixture, harness) => {
+    async (name, fixture) => {
       const source = join(dir(), name)
       await cp(fixture, source, {recursive: true})
       const cacheRoot = join(dir(), '.crucible', 'plugins')
@@ -256,7 +249,7 @@ describe('0006-AC-4 nothing is renamed (§3)', () => {
           lock: previous,
           context: {root: dir(), home: dir()},
           cacheRoot,
-          defaultHarnesses: [harness],
+          defaultHarnesses: ['claude-code', 'droid'],
           deliver: {'claude-code': emitClaude, droid: emitFactory},
         })
       const first = await sync(emptyPluginLock())
@@ -279,41 +272,8 @@ describe('0006-AC-4 nothing is renamed (§3)', () => {
       const again = await sync(first.lock)
       expect(again.plugins[0].action).toBe('locked')
       expect(serializePluginLock(again.lock)).toBe(serializePluginLock(first.lock))
-      expect(hashDelivered(again.plugins[0].outputs[harness])).toBe(first.lock.plugins[0].outputs[harness])
-    },
-  )
-})
-
-describe('0006 part 1: a native plugin reaches only its own harness', () => {
-  const dir = useTmpDir('native-plugin-cross')
-  it.each([
-    ['native-droid', NATIVE_DROID_DIR, 'droid', 'claude-code'],
-    ['native-claude', NATIVE_CLAUDE_DIR, 'claude-code', 'droid'],
-  ] as const)(
-    '%s: targeting the other harness fails naming the plugin and the next step',
-    async (name, fixture, own, other) => {
-      const source = join(dir(), name)
-      await cp(fixture, source, {recursive: true})
-      const sync = (defaultHarnesses: string[]) =>
-        lockPlugins({
-          plugins: [{name, source: {type: 'local', path: source}}],
-          lock: emptyPluginLock(),
-          context: {root: dir(), home: dir()},
-          cacheRoot: join(dir(), '.crucible', 'plugins'),
-          defaultHarnesses,
-          deliver: {'claude-code': emitClaude, droid: emitFactory},
-        })
-      const error = await sync([own, other]).catch((caught: unknown) => caught)
-      expect(error).toBeInstanceOf(PluginValidationError)
-      expect((error as PluginValidationError).plugin).toBe(name)
-      expect((error as PluginValidationError).errors).toEqual([M.crossHarness(own, other)])
-      expect(M.crossHarness('droid', 'claude-code')).toBe(
-        '.factory-plugin/plugin.json: a droid plugin is delivered only to Droid in this release; delivering it to ' +
-          'Claude Code needs cross-harness conversion, which is coming in the next release step. Set ' +
-          '"harnesses: [droid]" on its plugins: entry.',
-      )
-      const [locked] = (await sync([own])).plugins
-      expect(Object.keys(locked.outputs)).toEqual([own])
+      for (const harness of ['claude-code', 'droid'] as const)
+        expect(hashDelivered(again.plugins[0].outputs[harness])).toBe(first.lock.plugins[0].outputs[harness])
     },
   )
 })

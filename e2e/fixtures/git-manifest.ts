@@ -1,4 +1,4 @@
-import {HELLO_PLUGIN_V1, HELLO_PLUGIN_V2} from './plugin-packages'
+import {CRUCIBLE_LOOP_GIT, HELLO_PLUGIN_V1, HELLO_PLUGIN_V2} from './plugin-packages'
 import {RULE_WITH_PATHS, SKILL_DEPLOY} from './sources'
 
 /** Frozen history generation and lookup share these exact branch/content mappings. */
@@ -9,4 +9,5 @@ export const gitFixtures: ReadonlyArray<readonly [string, Readonly<Record<string
   ['fixture-team', {'skills/review.md': '# Review skill'}],
   ['fixture-plugin-v1', HELLO_PLUGIN_V1],
   ['fixture-plugin-v2', HELLO_PLUGIN_V2],
+  ['fixture-crucible-loop', CRUCIBLE_LOOP_GIT],
 ]

@@ -10,6 +10,11 @@ export const COVER_ALL_EXPECTED = join(import.meta.dir, 'plugins', 'cover-all.ex
 /** Spec 0006 §3: every native path in Claude Code's layout, and the same content in Droid's. */
 export const NATIVE_CLAUDE_DIR = join(import.meta.dir, 'plugins', 'native-claude')
 export const NATIVE_DROID_DIR = join(import.meta.dir, 'plugins', 'native-droid')
+/**
+ * The plugin of #108: crucibledx/factory-loop `plugins/crucible-loop` at 8b13be2c2687 (MIT, Copyright (c) 2026
+ * Crucible DX), copied byte for byte. Prettier leaves it alone, so the bytes stay the upstream bytes.
+ */
+export const CRUCIBLE_LOOP_DIR = join(import.meta.dir, 'plugins', 'crucible-loop')
 
 /** A fixture package's files as the package reader returns them: `/` paths, sorted, with the executable bit. */
 export function fixtureFiles(dir: string): PluginFile[] {
@@ -32,3 +37,10 @@ const helloPlugin = (version: string, body: string) => ({
 /** Git fixture branches: the same plugin before and after an upstream change. */
 export const HELLO_PLUGIN_V1 = helloPlugin('1.0.0', 'Hello v1')
 export const HELLO_PLUGIN_V2 = helloPlugin('1.1.0', 'Hello v2')
+/** Git fixture branch: `crucible-loop` under `plugins/crucible-loop`, as in factory-loop. */
+export const CRUCIBLE_LOOP_GIT = Object.fromEntries(
+  fixtureFiles(CRUCIBLE_LOOP_DIR).map((file) => [
+    `plugins/crucible-loop/${file.path}`,
+    new TextDecoder().decode(file.content),
+  ]),
+)
