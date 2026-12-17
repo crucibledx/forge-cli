@@ -7,7 +7,7 @@ import {describe, expect, it} from 'bun:test'
 import {testEnvironment} from '../../../scripts/test-sandbox'
 import {spawnOwnedPipe} from '../owned-pipe'
 import {runPipe} from '../pipe'
-import {activeProcesses, disposeActiveProcesses, TAIL_BYTES, terminateTree} from '../process'
+import {activeProcesses, disposeActiveProcesses, SESSION_MS, TAIL_BYTES, terminateTree} from '../process'
 import {driveSession, runInitSession} from '../run'
 import {spawnPty} from '../spawn'
 
@@ -178,7 +178,7 @@ describe('BR-09 lifecycle contracts (AC-18)', () => {
     expect(context.command).toEqual(['<runtime>', '-e', '<inline program>'])
     expect(context.cwd).toBe('.')
     expect(context.timedOut).toBe(noisy)
-    expect(context.timeoutMs).toBe(noisy ? 2000 : 10000)
+    expect(context.timeoutMs).toBe(noisy ? 2000 : SESSION_MS)
     for (const field of ['exit', 'signal', 'seed', 'replay']) expect(context).toHaveProperty(field)
     for (const view of [error!.message, error!.stack!]) {
       expect(view).toContain(primary)
