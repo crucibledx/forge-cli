@@ -188,6 +188,28 @@ describe('renderError', () => {
     expect(logs[0]).toContain('Something failed')
   })
 
+  it('renders each detail on its own line and keeps newlines and controls inside a detail escaped', () => {
+    const logs: string[] = []
+    const spy = spyOn(console, 'log').mockImplementation((...args) => logs.push(String(args[0])))
+
+    renderer.renderError('Planning failed:', 'Retry', [
+      'a.md: denied',
+      'b.md: line\nforged ✓ line\x1b]52;c;x\x07',
+      'c.md: password=PRIVATE_DETAIL_Q',
+    ])
+    spy.mockRestore()
+
+    expect(logs).toHaveLength(5)
+    expect(logs[0]).toContain('✗')
+    expect(logs[0]).toContain('Planning failed:')
+    expect(logs[1]).toContain('    a.md: denied')
+    expect(logs[2]).toContain('b.md: line\\u000aforged ✓ line\\u001b]52;c;x\\u0007')
+    expect(logs[3]).toContain('c.md: password=')
+    expect(logs[3]).not.toContain('PRIVATE_DETAIL_Q')
+    expect(logs[4]).toContain('Retry')
+    for (const line of logs) expect(line).not.toMatch(/[\n\x07]|\x1b\]/)
+  })
+
   it('renders optional suggestion on second line', () => {
     const logs: string[] = []
     const spy = spyOn(console, 'log').mockImplementation((...args) => logs.push(String(args[0])))
