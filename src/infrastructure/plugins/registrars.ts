@@ -8,9 +8,16 @@ const DROID_SETTINGS: Readonly<Record<PluginScope, string>> = {
   user: '.factory/settings.json',
 }
 
+/** The settings file forge registers in is the one the duplicate check reads. */
+const DROID_ENABLED_IN: Readonly<Record<PluginScope, string>> = {
+  project: DROID_SETTINGS.project,
+  user: `~/${DROID_SETTINGS.user}`,
+}
+
 /** Spec 0003 §5: Droid reads a settings-declared marketplace from a local directory under the key it is declared with. */
 export const registerDroidSettings: PluginRegistrar = ({scope, marketplace, cacheRoot, plugins}) => ({
   path: DROID_SETTINGS[scope],
+  enabledIn: [DROID_ENABLED_IN[scope]],
   values: [
     {
       key: {kind: 'member', path: ['extraKnownMarketplaces', marketplace]},

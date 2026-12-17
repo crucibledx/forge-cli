@@ -17,6 +17,11 @@ export interface PluginRegistrationInput {
 export interface PluginRegistration {
   path: string
   values: KeyedValue[]
+  /**
+   * The settings files the harness merges `enabledPlugins` from in this scope, lowest precedence first, as the sync
+   * report names them: a `~/` path is relative to home, any other to the sync root.
+   */
+  enabledIn: string[]
 }
 
 /** Spec 0003 §5: file-only, runs no harness CLI. */

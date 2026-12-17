@@ -21,6 +21,7 @@ describe('registerDroidSettings', () => {
   it('writes the marketplace source and the enabled plugins into the project settings file', () => {
     expect(registerDroidSettings({scope: 'project', ...input})).toEqual({
       path: '.factory/settings.local.json',
+      enabledIn: ['.factory/settings.local.json'],
       values: [
         {
           key: {kind: 'member', path: ['extraKnownMarketplaces', 'crucible-forge-user']},
@@ -32,6 +33,8 @@ describe('registerDroidSettings', () => {
   })
 
   it('writes into the user settings file for the user scope', () => {
-    expect(registerDroidSettings({scope: 'user', ...input}).path).toBe('.factory/settings.json')
+    const registration = registerDroidSettings({scope: 'user', ...input})
+    expect(registration.path).toBe('.factory/settings.json')
+    expect(registration.enabledIn).toEqual(['~/.factory/settings.json'])
   })
 })

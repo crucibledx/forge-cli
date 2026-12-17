@@ -5,30 +5,47 @@ import {parse} from 'jsonc-parser'
 export interface DuplicatePlugin {
   plugin: string
   enabledKey: string
+  /** The settings file whose value for `enabledKey` wins, as the layer names it. */
+  file: string
+}
+
+/** One settings file a harness merges `enabledPlugins` from, and its bytes (`null` when missing). */
+export interface SettingsLayer {
+  file: string
+  content: Uint8Array | null
 }
 
 /**
- * The `enabledPlugins` keys of a harness settings file's bytes that enable one of `plugins` from a marketplace other
- * than `marketplace`, so the harness would load two copies once forge enables its own. A missing file (`null`) has
- * none, and so does an unparsable one: the keyed merge reports that file itself. The caller reads the file through
- * the confined reader, so a linked settings file or parent fails as an unsafe path before anything is read.
+ * The `enabledPlugins` keys that enable one of `plugins` from a marketplace other than `marketplace` once the harness
+ * merges `layers` (lowest precedence first, a later file's value for a key overriding an earlier one's), so the
+ * harness would load two copies once forge enables its own. A missing or unparsable layer contributes nothing: the
+ * keyed merge reports the file it writes itself. The caller reads each file through the confined reader, so a linked
+ * settings file or parent fails as an unsafe path before anything is read.
  */
 export function findDuplicatePlugins(
-  content: Uint8Array | null,
+  layers: readonly SettingsLayer[],
   plugins: readonly string[],
   marketplace: string,
 ): DuplicatePlugin[] {
-  if (content === null) return []
-  const errors: ParseError[] = []
-  const text = new TextDecoder().decode(content).replace(/^\uFEFF/, '')
-  const settings: unknown = parse(text, errors, {allowTrailingComma: true})
-  if (errors.length || !isObject(settings) || !isObject(settings.enabledPlugins)) return []
-  return Object.entries(settings.enabledPlugins).flatMap(([enabledKey, enabled]) => {
+  const effective = new Map<string, {enabled: boolean; file: string}>()
+  for (const {file, content} of layers)
+    for (const [key, enabled] of Object.entries(enabledPlugins(content)))
+      if (typeof enabled === 'boolean') effective.set(key, {enabled, file})
+  return [...effective].flatMap(([enabledKey, {enabled, file}]) => {
     const at = enabledKey.lastIndexOf('@')
     const plugin = enabledKey.slice(0, at)
     const owner = enabledKey.slice(at + 1)
-    return enabled === true && at > 0 && owner !== marketplace && plugins.includes(plugin) ? [{plugin, enabledKey}] : []
+    return enabled && at > 0 && owner !== marketplace && plugins.includes(plugin) ? [{plugin, enabledKey, file}] : []
   })
+}
+
+function enabledPlugins(content: Uint8Array | null): Record<string, unknown> {
+  if (content === null) return {}
+  const errors: ParseError[] = []
+  const text = new TextDecoder().decode(content).replace(/^\uFEFF/, '')
+  const settings: unknown = parse(text, errors, {allowTrailingComma: true})
+  if (errors.length || !isObject(settings) || !isObject(settings.enabledPlugins)) return {}
+  return settings.enabledPlugins
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
