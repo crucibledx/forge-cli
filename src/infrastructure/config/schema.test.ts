@@ -266,8 +266,11 @@ describe('ignoredConfigKeys', () => {
     for (const value of [null, 'text', [], {sync: 'manual'}]) expect(ignoredConfigKeys(value)).toEqual([])
   })
 
-  it('the reference config in docs/forge.config.yaml uses only keys forge reads', async () => {
+  it('the reference config in docs/forge.config.yaml is valid and uses only keys forge reads', async () => {
     const reference = parseYaml(await readFile(join(import.meta.dir, '../../../docs/forge.config.yaml'), 'utf8'))
+    expect(() => projectConfigSchema.parse(reference)).not.toThrow()
     expect(ignoredConfigKeys(reference)).toEqual([])
+    // The schema accepts a harness `config:` map, but nothing reads it.
+    expect(reference.harnesses.filter((harness: object) => 'config' in harness)).toEqual([])
   })
 })

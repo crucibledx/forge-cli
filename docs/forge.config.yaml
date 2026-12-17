@@ -10,51 +10,27 @@ project:
 # ── Coding harnesses ──────────────────────────────────────────────────────────────────────────────────────────
 # Owned by: bootstrap/init feature
 # Detected automatically on `forge init`, or specified manually
+# Each entry is an id and enabled; where a harness reads its files is built into forge.
 harnesses:
   - id: claude-code
     enabled: true
-    config:
-      skills_dir: .claude/skills
-      settings:
-        permissions:
-          allow:
-            - "Bash(npm run *)"
-            - "Bash(git *)"
-            - "Bash(docker *)"
-          deny:
-            - "Read(.env)"
-            - "Read(.env.*)"
 
   - id: cursor
     enabled: true
-    config:
-      rules_dir: .cursor/rules
 
   - id: windsurf
     enabled: true
-    config:
-      skills_dir: .windsurf/skills
-      workflows_dir: .windsurf/workflows
-      rules_dir: .windsurf/rules
 
   - id: copilot
     enabled: false             # detected, consciously skipped
-    config:
-      instructions_file: .github/copilot-instructions.md
 
   - id: cline
     enabled: false
-    config:
-      rules_dir: .clinerules
 
 # ── Sources ─────────────────────────────────────────────────────
 # Owned by: sync feature
-# Where to pull shared skills/workflows from
+# Where to pull shared skills/workflows from: `git` or `local`
 sources:
-  - name: company-wide
-    type: CDN
-    url: https://cdn.company.com/shared-ai-resources/
-
   - name: team-backend
     type: git
     url: git@ssh.dev.azure.com:v3/acme/eng/backend-team-ai.git
@@ -67,7 +43,7 @@ sources:
   - name: local-overrides
     type: local
     path: ~/my-personal-ai-configs/
-    # Local sources are always highest priority in merge
+    # Listed last, so with last-wins it overrides the sources above
 
 
 # ── Sync behavior ───────────────────────────────────────────────
