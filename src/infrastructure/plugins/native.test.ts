@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {readdirSync, readFileSync, statSync} from 'node:fs'
-import {cp, mkdir, writeFile} from 'node:fs/promises'
+import {cp, mkdir, symlink, writeFile} from 'node:fs/promises'
 import {basename, join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -14,6 +14,7 @@ import {lockPlugins, pluginCacheFiles, serializePluginLock} from '.'
 import {readCachedPlugin} from './cache'
 import {checkPluginFiles} from './check'
 import {checkNativeManifest} from './manifest'
+import {installedCopyCheck} from './source'
 
 const DROID = '.factory-plugin/plugin.json'
 const CLAUDE = '.claude-plugin/plugin.json'
@@ -304,4 +305,23 @@ describe('0006-AC-4 nothing is renamed (§3)', () => {
         expect(hashDelivered(again.plugins[0].outputs[harness])).toBe(first.lock.plugins[0].outputs[harness])
     },
   )
+})
+
+describe('0006-AC-23 installed-copy check', () => {
+  const dir = useTmpDir('installed-copy')
+  it('compares real paths, so a cache root that is a symlink still matches', async () => {
+    const home = join(dir(), 'home')
+    const elsewhere = join(dir(), 'droid-cache')
+    await mkdir(join(elsewhere, 'market', 'demo'), {recursive: true})
+    await mkdir(join(home, '.factory', 'plugins'), {recursive: true})
+    await symlink(elsewhere, join(home, '.factory', 'plugins', 'cache'), 'junction')
+    await mkdir(join(dir(), 'source'), {recursive: true})
+
+    const warned = M.installedCopy('shown')
+    expect(await installedCopyCheck('shown', join(elsewhere, 'market', 'demo'), home)).toBe(warned)
+    expect(await installedCopyCheck('shown', join(home, '.factory', 'plugins', 'cache', 'market', 'demo'), home)).toBe(
+      warned,
+    )
+    expect(await installedCopyCheck('shown', join(dir(), 'source'), home)).toBeUndefined()
+  })
 })

@@ -117,11 +117,13 @@ function mappedMatcher(matcher: string, table: DialectTable): string | null | un
   const names = matcher.split(/[|,\s]+/).filter(Boolean)
   const {matchers, matcherPrefixes = [], matcherAdditions = {}} = table
   if (matchers) {
-    const mapped = new Set(
-      names.flatMap((name) => (matcherPrefixes.some((prefix) => name.startsWith(prefix)) ? [name] : matchers[name])),
-    )
-    mapped.delete(undefined as never)
-    const to = [...mapped].join('|')
+    const covering = (name: string) =>
+      matcherPrefixes.some((prefix) => name.startsWith(prefix))
+        ? [name]
+        : Object.hasOwn(matchers, name)
+          ? matchers[name]
+          : []
+    const to = [...new Set(names.flatMap(covering))].join('|')
     return !to ? null : to === matcher ? undefined : to
   }
   const added = Object.entries(matcherAdditions)
@@ -157,28 +159,31 @@ export function planMatchers(document: unknown, table: DialectTable): MatcherPla
 }
 
 /**
- * Applies matcher plans to a hooks file. A rewritten matcher is a targeted edit of that JSON string; removing a group
- * cannot keep the bytes around it, so then the document is written out again.
+ * Applies matcher plans to a hooks file by targeted edits only, so every byte outside a rewritten matcher or a removed
+ * group is kept. An event whose groups are all removed is removed with them.
  */
 export function applyMatcherPlans(text: string, plans: readonly MatcherPlan[]): string {
-  if (plans.every((plan) => plan.to !== null))
-    return plans.reduce((out, plan) => applyEdits(out, modify(out, [...plan.path, 'matcher'], plan.to, {})), text)
-  const document: unknown = JSON.parse(text)
-  const {events} = eventMap(document)!
-  const removed = new Set<unknown>()
+  const edit = (out: string, path: Array<string | number>, value: unknown) =>
+    applyEdits(out, modify(out, path, value, {}))
+  let out = text
+  const removals = new Map<string, {path: Array<string | number>; indices: number[]}>()
   for (const {path, to} of plans) {
-    const [event, index] = path.slice(-2) as [string, number]
-    const group = (events[event] as Record<string, unknown>[])[index]
-    if (to === null) removed.add(group)
-    else group.matcher = to
+    if (to !== null) out = edit(out, [...path, 'matcher'], to)
+    else {
+      const event = path.slice(0, -1)
+      const entry = removals.get(String(event.at(-1))) ?? {path: event, indices: []}
+      entry.indices.push(path.at(-1) as number)
+      removals.set(String(event.at(-1)), entry)
+    }
   }
-  for (const [event, groups] of Object.entries(events)) {
-    if (!Array.isArray(groups)) continue
-    const kept = groups.filter((group) => !removed.has(group))
-    if (!kept.length && groups.length) delete events[event]
-    else events[event] = kept
+  if (!removals.size) return out
+  const {events} = eventMap(JSON.parse(text))!
+  for (const [event, {path, indices}] of removals) {
+    if (indices.length === (events[event] as unknown[]).length) out = edit(out, path, undefined)
+    // From the last index back, so each remaining index still names its group.
+    else for (const index of indices.sort((a, b) => b - a)) out = edit(out, [...path, index], undefined)
   }
-  return JSON.stringify(document, null, 2) + '\n'
+  return out
 }
 
 /**

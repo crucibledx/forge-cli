@@ -2,7 +2,7 @@ import {realpath, stat} from 'node:fs/promises'
 import {resolve} from 'node:path'
 
 import type {PluginConfig, PluginFile} from '@domain/plugins'
-import {installedCopyWarning, lockedSource} from '@domain/plugins'
+import {installedCopyRoots, installedCopyWarning, lockedSource} from '@domain/plugins'
 import {redact} from '@domain/redact'
 
 import {PluginSourceError} from './errors'
@@ -21,10 +21,17 @@ export interface AcquiredPlugin {
   warnings?: string[]
 }
 
-/** Spec 0006 §7's installed-copy warning, comparing real paths so a symlinked home or working directory still matches. */
+/**
+ * Spec 0006 §7's installed-copy warning, comparing real paths so a symlinked home, cache directory or working
+ * directory still matches. A root that does not exist is taken under the real home.
+ */
 export async function installedCopyCheck(shown: string, dir: string, home: string): Promise<string | undefined> {
-  const real = (path: string) => realpath(path).catch(() => path)
-  return installedCopyWarning(shown, await real(dir), await real(home))
+  const real = (path: string) => realpath(path).catch(() => undefined)
+  const underRealHome = installedCopyRoots((await real(home)) ?? home)
+  const roots = await Promise.all(
+    installedCopyRoots(home).map(async (root, index) => (await real(root)) ?? underRealHome[index]),
+  )
+  return installedCopyWarning(shown, (await real(dir)) ?? dir, roots)
 }
 
 /** Fetch a plugin's package files; git sources resolve `ref`, or fetch the `locked` commit when given. */

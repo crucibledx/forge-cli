@@ -84,10 +84,16 @@ const INSTALLED_COPY_ROOTS = [
   ['.factory', 'plugins', 'cache'],
 ]
 
-/** A warning when `dir`, a local plugin path shown to the user as `shown`, is a harness's installed copy. */
-export function installedCopyWarning(shown: string, dir: string, home: string): string | undefined {
-  const inside = INSTALLED_COPY_ROOTS.some((parts) => {
-    const path = relative(join(home, ...parts), dir)
+/** The directories under `home` that hold the harnesses' installed plugin copies. */
+export const installedCopyRoots = (home: string) => INSTALLED_COPY_ROOTS.map((parts) => join(home, ...parts))
+
+/**
+ * A warning when `dir`, a local plugin path shown to the user as `shown`, is inside one of `roots`
+ * ({@link installedCopyRoots}); compare both in the same canonical form.
+ */
+export function installedCopyWarning(shown: string, dir: string, roots: readonly string[]): string | undefined {
+  const inside = roots.some((root) => {
+    const path = relative(root, dir)
     return !path.startsWith('..') && !isAbsolute(path)
   })
   return inside ? M.installedCopy(shown) : undefined

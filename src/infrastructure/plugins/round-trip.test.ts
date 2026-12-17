@@ -41,11 +41,13 @@ const imported = (files: PluginFile[]): PluginPackage => {
 /** One hop: deliver `pkg` to `harness` (compile on or off, as sync does), install it there, and import the result. */
 function hop(pkg: PluginPackage, harness: PluginHarnessId, compiled: boolean) {
   let delivered = pkg
-  let diagnostics: string[] = []
+  let diagnostics: Array<[string, string]> = []
   if (compiled) {
     const result = compile({packages: [pkg], harness, scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
     delivered = result.packages[0].pkg
-    diagnostics = result.components.filter((row) => row.diagnostics.length).map((row) => row.id)
+    diagnostics = result.components.flatMap((row) =>
+      row.diagnostics.map((diagnostic): [string, string] => [row.id.split('/').at(-1)!, diagnostic.code]),
+    )
   }
   let tree = PLUGIN_EMITTERS[EMITTERS[harness]](delivered)
   if (compiled && delivered !== pkg)
@@ -78,14 +80,28 @@ const DROID_AGENT = file(
     'tools: [Read, Grep, Glob, LS, Create, Edit, Execute, WebSearch, FetchUrl, TodoWrite, Task, mcp]\n' +
     '---\n\nUse them.\n',
 )
-const claudeSource = () => source(NATIVE_CLAUDE_DIR, [CLAUDE_AGENT], /^(droids\/|mcp\.json$)/)
-const droidSource = () => source(NATIVE_DROID_DIR, [DROID_AGENT], /^agents\//)
+/** Skills compile must edit for Droid: one with no name or description, one over Droid's 199-character cap. */
+const LONG_DESCRIPTION = `Summarize ${'every open change in the workspace, '.repeat(7)}then stop.`
+const EDITED_SKILLS = [
+  file('skills/tidy/SKILL.md', '---\nlicense: MIT\n---\n\nTidy the workspace before a commit.\n\nThen commit.\n'),
+  file('skills/long/SKILL.md', `---\nname: long\ndescription: ${LONG_DESCRIPTION}\nlicense: MIT\n---\n\nSummarize.\n`),
+]
+const claudeSource = () => source(NATIVE_CLAUDE_DIR, [CLAUDE_AGENT, ...EDITED_SKILLS], /^(droids\/|mcp\.json$)/)
+const droidSource = () => source(NATIVE_DROID_DIR, [DROID_AGENT, ...EDITED_SKILLS], /^agents\//)
+/** The frontmatter field each compile-manifest edit code changes. */
+const FRONTMATTER_EDITS: Readonly<Record<string, string>> = {
+  'name-added': 'name',
+  'description-added': 'description',
+  'description-minified': 'description',
+  'description-shrunk': 'description',
+}
 
 /** An agent's `tools`, a list or a comma string (the fixtures' scoped entries hold no comma). */
 const frontmatterTools = (text: string | undefined): string[] => {
   const tools = splitFrontmatter(encoder.encode(text ?? '')).data.tools
   return (Array.isArray(tools) ? tools.map(String) : String(tools ?? '').split(',')).map((tool) => tool.trim())
 }
+const frontmatterData = (text: string) => splitFrontmatter(encoder.encode(text)).data as Record<string, unknown>
 const split = (text: string) => {
   const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)
   return match ? {frontmatter: match[0], body: text.slice(match[0].length)} : {frontmatter: '', body: text}
@@ -138,24 +154,47 @@ describe('AC-9 round trips under default compile settings (spec 0006)', () => {
     ],
   ]
   it.each(cases)(
-    '%s keeps skills and loses exactly the listed agent tools',
+    '%s keeps skills, edits frontmatter only as the compile manifests report, and loses exactly the listed agent tools',
     (_name, files, first, second, agent, losses) => {
       const input = files()
       const there = hop(imported(input), first, true)
       const back = hop(there.pkg, second, true)
       const backPath = (path: string) =>
         INSTALL_RENAMES[second].reduce((out, [from, to]) => out.replace(from, to), path)
-      const edited = new Set([...there.diagnostics, ...back.diagnostics].map((id) => id.split('/').at(-1)))
+      /** The frontmatter fields the two hops' compile manifests say they edited in `skill`. */
+      const reported = (skill: string) =>
+        [
+          ...new Set(
+            [...there.diagnostics, ...back.diagnostics].flatMap(([name, code]) =>
+              name === skill && FRONTMATTER_EDITS[code] ? [FRONTMATTER_EDITS[code]] : [],
+            ),
+          ),
+        ].sort()
+      const skills: Record<string, Record<string, unknown>> = {}
 
       for (const each of input.filter((candidate) => candidate.path.startsWith('skills/'))) {
         const original = decoder.decode(each.content)
-        const delivered = textOf(back.installed, each.path)
+        const delivered = textOf(back.installed, each.path)!
         if (!each.path.endsWith('/SKILL.md')) expect([each.path, delivered]).toEqual([each.path, original])
         else {
-          expect([each.path, split(delivered!).body]).toEqual([each.path, split(original).body])
-          if (delivered !== original) expect(edited).toContain(each.path.split('/')[1])
+          expect([each.path, split(delivered).body]).toEqual([each.path, split(original).body])
+          const [before, now] = [frontmatterData(original), frontmatterData(delivered)]
+          const changed = [...new Set([...Object.keys(before), ...Object.keys(now)])]
+            .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(now[key]))
+            .sort()
+          expect([each.path, changed]).toEqual([each.path, reported(each.path.split('/')[1])])
+          skills[each.path] = now
         }
       }
+      expect(skills['skills/tidy/SKILL.md']).toEqual({
+        license: 'MIT',
+        name: 'tidy',
+        description: 'Tidy the workspace before a commit.',
+      })
+      const {description, ...rest} = skills['skills/long/SKILL.md']
+      expect(rest).toEqual({name: 'long', license: 'MIT'})
+      expect([...String(description)].length).toBeLessThanOrEqual(199)
+      expect(LONG_DESCRIPTION.startsWith(String(description).replace(/…$/, ''))).toBe(true)
 
       const before = frontmatterTools(textOf(input, agent))
       const after = frontmatterTools(textOf(back.installed, backPath(agent.replace(/^(agents|droids)\//, 'agents/'))))

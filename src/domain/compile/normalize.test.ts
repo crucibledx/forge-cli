@@ -612,6 +612,30 @@ describe('AC-12 Droid-dialect matchers reaching Claude Code (spec 0006 §5)', ()
     ])
   })
 
+  it('removes a dropped group by a targeted edit too, keeping every other byte', () => {
+    const source =
+      '{"hooks": {\r\n\t"PreToolUse": [{"matcher": "LS", "hooks": []}, ' +
+      '{"matcher": "Execute", "hooks": [{"type": "command", "command": "echo \\u0041"}]}],\r\n' +
+      '\t"PostToolUse": [ {"matcher": "LS", "hooks": []} ],\r\n' +
+      '\t"SessionStart": [{"matcher": "startup|resume", "hooks": []}]\r\n}}\r\n'
+    expect(hooksText(claude(source))).toBe(
+      source
+        .replace('{"matcher": "LS", "hooks": []}, ', '')
+        .replace('"Execute"', '"Bash"')
+        .replace('\t"PostToolUse": [ {"matcher": "LS", "hooks": []} ],\r\n', ''),
+    )
+  })
+
+  it('maps only names the dialect table lists, never inherited object keys', () => {
+    const out = claude(hooksDocument({PreToolUse: ['__proto__', 'constructor|Execute', 'toString']}))
+    expect(JSON.parse(hooksText(out))).toEqual(JSON.parse(hooksDocument({PreToolUse: ['Bash']})))
+    expect(messages(out)).toEqual([
+      'hook PreToolUse/__proto__: no listed tool has a claude-code counterpart; group not delivered',
+      'hook PreToolUse/constructor|Execute: matcher mapped to Bash',
+      'hook PreToolUse/toString: no listed tool has a claude-code counterpart; group not delivered',
+    ])
+  })
+
   it('keeps regex and match-all matchers, and non-tool events byte-identical even where a value is a tool name', () => {
     const source = hooksDocument({PreToolUse: ['^Exec.*', '*', ''], ...NON_TOOL_EVENTS})
     const out = claude(source)
