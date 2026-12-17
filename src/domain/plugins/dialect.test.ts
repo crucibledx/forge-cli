@@ -16,9 +16,9 @@ const fixture = (dir: string, layout: PluginLayout) => {
   const files = fixtureFiles(dir)
   return {source: texts(files), pkg: buildPluginPackage(manifest, files, layout)}
 }
-const report = (dir: string, layout: PluginLayout) =>
+const report = (dir: string, layout: PluginLayout, options?: {compile?: boolean}) =>
   Object.fromEntries(
-    Object.entries(portabilityReport(fixture(dir, layout).pkg)).map(([harness, entries]) => [
+    Object.entries(portabilityReport(fixture(dir, layout).pkg, options)).map(([harness, entries]) => [
       harness,
       entries.map((e) => `${e.status} ${e.kind} ${e.name}: ${e.detail}`),
     ]),
@@ -51,10 +51,16 @@ describe('AC-6 Droid-dialect files in the Claude Code tree (spec 0006 §4)', () 
     )
   })
 
-  it('rewrites hooks.json: Droid-only tool groups and commandRegex removed, variables renamed, wrapper added', () => {
+  it('rewrites hooks.json: commandRegex removed, variables renamed, wrapper added, matchers left to compile', () => {
     expect(JSON.parse(claude['hooks/hooks.json'])).toEqual({
       hooks: {
-        PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command', command: '$CLAUDE_PLUGIN_ROOT/hooks/guard.sh'}]}],
+        PreToolUse: [
+          {
+            matcher: 'Execute',
+            hooks: [{type: 'command', command: `${braced('CLAUDE_PLUGIN_ROOT')}/hooks/guard.sh`, timeout: 15}],
+          },
+          {matcher: 'Bash', hooks: [{type: 'command', command: '$CLAUDE_PLUGIN_ROOT/hooks/guard.sh'}]},
+        ],
         SessionStart: [
           {
             matcher: 'startup|resume',
@@ -93,36 +99,88 @@ describe('AC-6 Droid-dialect files in the Claude Code tree (spec 0006 §4)', () 
 })
 
 describe('portability lines for native dialects (spec 0006 §4)', () => {
-  it('AC-21: Droid-dialect hooks and agents reaching Claude Code before tool-name mapping', () => {
+  const commandLine = `approximated command greet: commands/greet.md references ${braced('DROID_PLUGIN_ROOT')}, which Claude Code does not set; not rewritten`
+  const wrapperLine =
+    'adapted hook hooks: hooks.json event map wrapped in {"hooks": …}, the only shape Claude Code loads'
+  const regexLines = [
+    "warning hook PreToolUse/Execute: runs on every Bash call; the script must filter or add Claude Code's if field",
+    "warning hook PreToolUse/Bash: runs on every Bash call; the script must filter or add Claude Code's if field",
+    'approximated hook SubagentStop/worker: Droid ignores this matcher, Claude Code tests it against the agent type, so this hook may run for fewer subagents',
+  ]
+  const variableLine =
+    'approximated hook hooks: hooks/guard.sh references $DROID_PROJECT_DIR, which Claude Code does not set; not rewritten'
+
+  it('AC-11, AC-12: Droid-dialect agents and hooks reaching Claude Code name what the tool mapping drops', () => {
     expect(report(NATIVE_DROID_DIR, 'droid')).toEqual({
       'claude-code': [
-        'approximated agent reviewer: tool names not mapped: Read, Grep, Glob, LS, Execute',
-        'approximated agent worker: tool names not mapped: Read, Execute, Task',
-        `approximated command greet: commands/greet.md references ${braced('DROID_PLUGIN_ROOT')}, which Claude Code does not set; not rewritten`,
-        'adapted hook hooks: hooks.json event map wrapped in {"hooks": …}, the only shape Claude Code loads',
-        'dropped hook PreToolUse/Execute: tool-name mapping arrives with forge-cli#115 part 2',
-        "warning hook PreToolUse/Bash: runs on every Bash call; the script must filter or add Claude Code's if field",
-        'approximated hook SubagentStop/worker: Droid ignores this matcher, Claude Code tests it against the agent type, so this hook may run for fewer subagents',
-        'approximated hook hooks: hooks/guard.sh references $DROID_PROJECT_DIR, which Claude Code does not set; not rewritten',
+        'approximated agent reviewer: dropped LS: no Claude Code counterpart',
+        'approximated agent worker: dropped Task: no Claude Code counterpart',
+        commandLine,
+        wrapperLine,
+        ...regexLines,
+        variableLine,
       ],
       droid: [],
     })
   })
 
-  it('AC-20: Claude-dialect hooks reaching Droid unchanged', () => {
+  it('AC-12: with compile disabled nothing is mapped, and each Droid-dialect agent and hook says so', () => {
+    expect(report(NATIVE_DROID_DIR, 'droid', {compile: false})).toEqual({
+      'claude-code': [
+        'approximated agent reviewer: tool names not mapped (compile is disabled)',
+        'approximated agent worker: tool names not mapped (compile is disabled)',
+        commandLine,
+        wrapperLine,
+        ...regexLines,
+        'approximated hook hooks: tool names not mapped (compile is disabled)',
+        variableLine,
+      ],
+      droid: [],
+    })
+  })
+
+  it('AC-11, AC-12: names a dropped group or agent, a kept regex, and a deny list without tools', () => {
+    const file = (path: string, text: string) => ({path, content: new TextEncoder().encode(text)})
+    const hooks = {
+      PreToolUse: [
+        {matcher: 'LS', hooks: [{type: 'command', command: 'x'}]},
+        {matcher: '^Exec.*', hooks: [{type: 'command', command: 'x'}]},
+      ],
+      SessionStart: [{matcher: 'startup|resume', hooks: [{type: 'command', command: 'x'}]}],
+    }
+    const pkg = buildPluginPackage(
+      manifest,
+      [
+        file('droids/deny.md', '---\nname: deny\ndescription: D.\ndisallowedTools: Execute, LS\n---\nBody\n'),
+        file('droids/dead.md', '---\nname: dead\ndescription: D.\ntools: [LS, Task]\n---\nBody\n'),
+        file('hooks/hooks.json', JSON.stringify({hooks})),
+      ],
+      'droid',
+    )
+    expect(portabilityReport(pkg)['claude-code'].map((e) => `${e.status} ${e.kind} ${e.name}: ${e.detail}`)).toEqual([
+      'dropped agent dead: no listed tool has a Claude Code counterpart, so the agent is not delivered',
+      'approximated agent deny: disallowedTools Execute, LS delivered as written, as Claude Code tool names',
+      'dropped hook PreToolUse/LS: no listed tool has a Claude Code counterpart, so the group is not delivered',
+      'approximated hook PreToolUse/^Exec.*: regex matcher kept as written; Claude Code tests it against Claude Code tool names',
+    ])
+  })
+  it('AC-20, AC-22: Claude-dialect hooks reaching Droid unchanged by the emitter; compile adds ApplyPatch', () => {
     const {source, pkg} = fixture(NATIVE_CLAUDE_DIR, 'claude-code')
     expect(texts(emitFactory(pkg).plugin)['hooks/hooks.json']).toBe(source['hooks/hooks.json'])
-    expect(report(NATIVE_CLAUDE_DIR, 'claude-code')).toEqual({
+    const applyPatchLine =
+      'approximated hook PreToolUse/Write|Edit: Droid does not alias ApplyPatch to Edit, so this hook skips ApplyPatch edits'
+    const lines = [
+      'approximated hook PreToolUse/^Bash$: Droid tests a regex matcher against Droid tool names only, so it never matches Bash',
+      'approximated hook PreToolUse/^Bash$: Droid does not support the handler "if" field, so this hook runs on every matching call',
+      'dropped hook PreToolUse/Read: Droid ignores hook handlers of type "prompt"',
+      'approximated hook SubagentStop/reviewer: Droid ignores the matcher, so this hook runs after every subagent',
+      'dropped hook PermissionRequest: Droid does not run PermissionRequest hooks',
+      'dropped lsp lsp: Droid plugins do not load LSP servers',
+    ]
+    expect(report(NATIVE_CLAUDE_DIR, 'claude-code')).toEqual({'claude-code': [], droid: lines})
+    expect(report(NATIVE_CLAUDE_DIR, 'claude-code', {compile: false})).toEqual({
       'claude-code': [],
-      droid: [
-        'approximated hook PreToolUse/Write|Edit: Droid does not alias ApplyPatch to Edit, so this hook skips ApplyPatch edits',
-        'approximated hook PreToolUse/^Bash$: Droid tests a regex matcher against Droid tool names only, so it never matches Bash',
-        'approximated hook PreToolUse/^Bash$: Droid does not support the handler "if" field, so this hook runs on every matching call',
-        'dropped hook PreToolUse/Read: Droid ignores hook handlers of type "prompt"',
-        'approximated hook SubagentStop/reviewer: Droid ignores the matcher, so this hook runs after every subagent',
-        'dropped hook PermissionRequest: Droid does not run PermissionRequest hooks',
-        'dropped lsp lsp: Droid plugins do not load LSP servers',
-      ],
+      droid: [applyPatchLine, ...lines],
     })
   })
 })

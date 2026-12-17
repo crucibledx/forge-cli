@@ -102,6 +102,8 @@ export interface PluginReport {
   harnessInstalled: Partial<Record<PluginHarnessId, string[]>>
   /** Plugins this sync enables that the harness settings file already enables from another marketplace. */
   duplicates: DuplicateNote[]
+  /** `compile.enabled`: compile maps tool names in components written for the other harness (spec 0006 §5). */
+  compiled: boolean
 }
 
 export interface DuplicateNote {
@@ -442,6 +444,7 @@ export async function planPlugins(input: {
       priorityHints,
       harnessInstalled,
       duplicates,
+      compiled: compileConfig.enabled,
     },
   }
 }
@@ -549,7 +552,7 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     const {name, version} = plugin.entry
     const layout = plugin.pkg.layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? '' : ` ${M.layout(plugin.pkg.layout)}`
     renderer.render(`  ${name}${layout} ${version}: ${ACTIONS[plugin.action](plugin.reason)}`)
-    const portability = portabilityReport(plugin.pkg)
+    const portability = portabilityReport(plugin.pkg, {compile: report.compiled})
     for (const harness of Object.keys(plugin.outputs)) {
       const definition = getHarness(harness)
       renderer.render(`    ${definition.name}: ${M.installed(`${name}@${report.marketplace}`)}`)

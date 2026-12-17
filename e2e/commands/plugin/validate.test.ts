@@ -38,6 +38,10 @@ describe('forge plugin validate', () => {
       errors: [],
       warnings: [],
       portability: await Bun.file(COVER_ALL_EXPECTED).json(),
+      summary: [
+        'claude-code: 1 skill, 2 rules (2 adapted), 1 command, 1 agent, 1 hook, 1 MCP config, 1 LSP config, 1 output style, 1 settings file (1 dropped)',
+        'droid: 1 skill, 2 rules (1 adapted, 1 approximated), 1 command, 1 agent, 1 hook, 1 MCP config, 1 LSP config (1 dropped), 1 output style, 1 settings file (1 dropped)',
+      ],
     })
   })
   it('AC-1 fails on a missing $schema and a non-semver version, naming each', async () => {

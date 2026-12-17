@@ -50,20 +50,79 @@ function manifestEntries(manifest: PluginManifest, harness: PluginHarnessId): Po
   ]
 }
 
-export function portabilityReport(pkg: PluginPackage): Record<PluginHarnessId, PortabilityEntry[]> {
+/** The report lines for one component delivered to `harness`. */
+function componentEntries(
+  pkg: PluginPackage,
+  harness: PluginHarnessId,
+  component: PluginComponent,
+  compile: boolean,
+): PortabilityEntry[] {
+  const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
+  return [
+    ...(entry ? [{kind: component.kind, name: component.name, ...entry}] : []),
+    ...dialectEntries(component, harness, compile).map((line) => ({kind: component.kind, ...line})),
+  ]
+}
+
+/** `compile` says whether compile runs (the default), which maps tool names in components written for the other harness. */
+interface ReportOptions {
+  compile?: boolean
+}
+
+/** Spec 0003 §2 and spec 0006 §4–§5: per harness, what is not delivered natively. */
+export function portabilityReport(
+  pkg: PluginPackage,
+  {compile = true}: ReportOptions = {},
+): Record<PluginHarnessId, PortabilityEntry[]> {
   return Object.fromEntries(
     PLUGIN_HARNESS_IDS.map((harness) => [
       harness,
       [
         ...manifestEntries(pkg.manifest, harness),
-        ...pkg.components[harness].flatMap((component) => {
-          const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
-          return [
-            ...(entry ? [{kind: component.kind, name: component.name, ...entry}] : []),
-            ...dialectEntries(component, harness).map((line) => ({kind: component.kind, ...line})),
-          ]
-        }),
+        ...pkg.components[harness].flatMap((component) => componentEntries(pkg, harness, component, compile)),
       ],
     ]),
   ) as Record<PluginHarnessId, PortabilityEntry[]>
+}
+
+const KIND_NOUNS: Readonly<Record<ComponentKind, readonly [string, string]>> = {
+  [K.SKILL]: ['skill', 'skills'],
+  [K.RULE]: ['rule', 'rules'],
+  [K.COMMAND]: ['command', 'commands'],
+  [K.AGENT]: ['agent', 'agents'],
+  [K.HOOK]: ['hook', 'hooks'],
+  [K.MCP]: ['MCP config', 'MCP configs'],
+  [K.LSP]: ['LSP config', 'LSP configs'],
+  [K.OUTPUT_STYLE]: ['output style', 'output styles'],
+  [K.SETTING]: ['settings file', 'settings files'],
+}
+const counted = (count: number, [one, many]: readonly [string, string]) => `${count} ${count === 1 ? one : many}`
+
+/**
+ * Spec 0006 §7: one line per harness, `<harness>: <n> <kind> (<n> <status>, …), …`, counting the components of each
+ * kind and how many of them have a report line of each status.
+ */
+export function portabilitySummary(
+  pkg: PluginPackage,
+  {compile = true}: ReportOptions = {},
+): Record<PluginHarnessId, string> {
+  return Object.fromEntries(
+    PLUGIN_HARNESS_IDS.map((harness) => {
+      const parts = Object.values(K).flatMap((kind) => {
+        const components = pkg.components[harness].filter((component) => component.kind === kind)
+        if (!components.length) return []
+        const statuses = components.map(
+          (component) => new Set(componentEntries(pkg, harness, component, compile).map((entry) => entry.status)),
+        )
+        const counts = Object.values(S).flatMap((status) => {
+          const count = statuses.filter((set) => set.has(status)).length
+          return count ? [`${count} ${status}`] : []
+        })
+        return [counted(components.length, KIND_NOUNS[kind]) + (counts.length ? ` (${counts.join(', ')})` : '')]
+      })
+      const manifest = manifestEntries(pkg.manifest, harness).length
+      if (manifest) parts.push(`${counted(manifest, ['manifest field', 'manifest fields'])} dropped`)
+      return [harness, `${harness}: ${parts.join(', ') || 'nothing delivered'}`]
+    }),
+  ) as Record<PluginHarnessId, string>
 }

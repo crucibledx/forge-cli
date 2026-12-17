@@ -1,8 +1,8 @@
-import {stat} from 'node:fs/promises'
+import {realpath, stat} from 'node:fs/promises'
 import {resolve} from 'node:path'
 
 import type {PluginConfig, PluginFile} from '@domain/plugins'
-import {lockedSource} from '@domain/plugins'
+import {installedCopyRoots, installedCopyWarning, lockedSource} from '@domain/plugins'
 import {redact} from '@domain/redact'
 
 import {PluginSourceError} from './errors'
@@ -18,6 +18,20 @@ export interface PluginSourceContext {
 export interface AcquiredPlugin {
   files: PluginFile[]
   resolved?: string
+  warnings?: string[]
+}
+
+/**
+ * Spec 0006 §7's installed-copy warning, comparing real paths so a symlinked home, cache directory or working
+ * directory still matches. A root that does not exist is taken under the real home.
+ */
+export async function installedCopyCheck(shown: string, dir: string, home: string): Promise<string | undefined> {
+  const real = (path: string) => realpath(path).catch(() => undefined)
+  const underRealHome = installedCopyRoots((await real(home)) ?? home)
+  const roots = await Promise.all(
+    installedCopyRoots(home).map(async (root, index) => (await real(root)) ?? underRealHome[index]),
+  )
+  return installedCopyWarning(shown, (await real(dir)) ?? dir, roots)
 }
 
 /** Fetch a plugin's package files; git sources resolve `ref`, or fetch the `locked` commit when given. */
@@ -32,7 +46,8 @@ export async function acquirePluginSource(
       const dir = resolve(context.root, source.path.replace(/^~(?=$|[/\\])/, context.home))
       if (!(await stat(dir).catch(() => null))?.isDirectory())
         throw new PluginSourceError(plugin.name, `local path does not exist or is not a directory: ${source.path}`)
-      return {files: await readPluginFiles(dir)}
+      const warning = await installedCopyCheck(source.path, dir, context.home)
+      return {files: await readPluginFiles(dir), ...(warning && {warnings: [warning]})}
     }
     if (source.type === 'generated')
       throw new PluginSourceError(plugin.name, 'generated plugins cannot be installed from config')

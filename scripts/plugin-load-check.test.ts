@@ -6,11 +6,15 @@ import {describe, expect, it} from 'bun:test'
 
 import {
   catalogDropped,
+  claudeInitAgents,
   claudeInitPlugins,
+  crucibleLoopHookChecks,
   droidListed,
   droidListShows,
   fixtureRules,
+  FIXTURES,
   layoutChecks,
+  lockedVersion,
   selectJobs,
   sessionChecks,
   settingsChecks,
@@ -46,7 +50,17 @@ const failing = (checks: {check: string; ok: boolean}[]) => checks.filter((item)
 
 describe('plugin load check (spec 0004)', () => {
   it('0004-AC-1 runs one job per harness and scope, selectable from the CI matrix env', () => {
-    expect(selectJobs({})).toEqual([...pluginLoadCheckJobs])
+    const coverAll = pluginLoadCheckJobs.filter((job) => !('fixture' in job))
+    expect(coverAll).toHaveLength(4)
+    expect(selectJobs({})).toEqual(coverAll)
+    expect(selectJobs({LOAD_CHECK_FIXTURE: ''})).toEqual(coverAll)
+    expect(selectJobs({LOAD_CHECK_FIXTURE: 'broken-manifest-path'})).toEqual(coverAll)
+    expect(selectJobs({LOAD_CHECK_FIXTURE: 'crucible-loop', LOAD_CHECK_HARNESS: 'droid'})).toEqual([
+      {harness: 'droid', scope: 'project', fixture: 'crucible-loop'},
+    ])
+    expect(() => selectJobs({LOAD_CHECK_FIXTURE: 'crucible-loop', LOAD_CHECK_SCOPE: 'user'})).toThrow(
+      'No load-check job',
+    )
     expect(selectJobs({LOAD_CHECK_HARNESS: 'droid', LOAD_CHECK_SCOPE: 'project'})).toEqual([
       {harness: 'droid', scope: 'project'},
     ])
@@ -154,5 +168,30 @@ describe('plugin load check (spec 0004)', () => {
       api: 'Validate every request body with a schema.',
       style: 'Write comments that explain why, not what.',
     })
+  })
+  it('0006-AC-14 checks the crucible-loop hook each harness receives, the session agents and the emitted version', () => {
+    const group = (extra: object) => ({hooks: {PreToolUse: [{hooks: [], ...extra}]}})
+    expect(failing(crucibleLoopHookChecks(group({matcher: 'Bash'}), 'claude-code', 'h'))).toEqual([])
+    expect(failing(crucibleLoopHookChecks(group({matcher: 'Execute'}), 'claude-code', 'h'))).toEqual([
+      'h has the PreToolUse matcher Bash',
+    ])
+    expect(failing(crucibleLoopHookChecks(group({matcher: 'Bash', commandRegex: 'x'}), 'claude-code', 'h'))).toEqual([
+      'h has no commandRegex',
+    ])
+    expect(failing(crucibleLoopHookChecks(group({matcher: 'Execute', commandRegex: 'x'}), 'droid', 'h'))).toEqual([])
+    expect(failing(crucibleLoopHookChecks({PreToolUse: []}, 'claude-code', 'h'))).toEqual(['h is a wrapped hooks file'])
+    const bare = {PreToolUse: [{hooks: [], matcher: 'Execute', commandRegex: 'x'}]}
+    expect(failing(crucibleLoopHookChecks(bare, 'droid', 'h'))).toEqual([])
+    expect(failing(crucibleLoopHookChecks('nope', 'droid', 'h'))).toEqual(['h is a wrapped hooks file'])
+
+    const init = {type: 'system', subtype: 'init', plugins: [], agents: ['Explore', 'p:b', 'p:a', 'other:c']}
+    expect(claudeInitAgents([init], 'p')).toEqual(['a', 'b'])
+    expect(claudeInitAgents([{type: 'result'}], 'p')).toEqual([])
+    expect(FIXTURES['crucible-loop'].agents).toHaveLength(5)
+
+    const lock = {plugins: [{name: 'p', version: '0.1.0', emitted: {'claude-code': '0.1.0-c.1234abcd'}}]}
+    expect(lockedVersion(lock, 'p', 'claude-code')).toBe('0.1.0-c.1234abcd')
+    expect(lockedVersion(lock, 'p', 'droid')).toBe('0.1.0')
+    expect(lockedVersion(lock, 'q', 'droid')).toBeUndefined()
   })
 })
