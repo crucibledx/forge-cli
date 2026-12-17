@@ -129,8 +129,14 @@ describe('forge sync plugin commit order', () => {
     await writePlugin(join(root, 'src', 'hello'), 'hello', '1.0.1')
     await writePlugin(join(root, 'src', 'greet'), 'greet', '1.0.1')
     const steps = await sync()
+    for (const [catalog, harness] of [
+      [CATALOGS[0], 'droid'],
+      [CATALOGS[1], 'claude-code'],
+    ])
+      expect((await catalogSources(root, catalog)).sort()).toEqual(
+        ['greet', 'hello'].map((name) => `${CACHE}/${name}/1.0.1/${harness}/`),
+      )
     await expectCatalogOrder(root, steps, {settingsWritten: false})
-    for (const catalog of CATALOGS) expect(await catalogSources(root, catalog)).not.toContain(`${CACHE}/hello/1.0.0/`)
     const deletes = steps.flatMap((step, index) =>
       step.op === 'delete' && /\/(hello|greet)\/1\.0\.0\//.test(step.path) ? [index] : [],
     )
