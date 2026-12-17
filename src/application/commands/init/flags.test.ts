@@ -39,6 +39,8 @@ describe('parseSourceFlag', () => {
 
   it.each([
     'https://github.com/org/ai-configs.git',
+    'http://git.internal/org/ai-configs.git',
+    'git://github.com/org/ai-configs.git',
     'ssh://git@github.com/org/ai-configs.git',
     'file:///srv/git/ai-configs.git',
     'git@github.com:org/ai-configs.git',
@@ -46,10 +48,16 @@ describe('parseSourceFlag', () => {
     expect(parseSourceFlag(url)).toEqual({name: 'default', type: 'git', url, branch: 'main'})
   })
 
-  it.each(['', './does-not-exist', 'org/ai-configs', '--upload-pack=x', '-c x@y:z'])(
-    'rejects %p as neither a directory nor a git URL',
-    (value) => {
-      expect(() => parseSourceFlag(value)).toThrow(CommandError)
-    },
-  )
+  it.each([
+    '',
+    './does-not-exist',
+    'org/ai-configs',
+    '--upload-pack=x',
+    '-c x@y:z',
+    'nonsense://host/repo',
+    'ext::sh -c touch% /tmp/x',
+    'ftp://host/repo.git',
+  ])('rejects %p as neither a directory nor a git URL', (value) => {
+    expect(() => parseSourceFlag(value)).toThrow(CommandError)
+  })
 })

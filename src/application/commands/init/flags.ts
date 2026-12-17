@@ -20,8 +20,8 @@ export function parseHarnessFlag(value: string, all: readonly HarnessDefinition[
   return ids.map((id) => ({id, enabled: true}))
 }
 
-/** URL schemes git clones from, and the scp-like `user@host:path` form. */
-const GIT_URL = /^(?:[a-z][a-z0-9+.-]*:\/\/|[^\s/@:]+@[^\s/:]+:)/i
+/** The URL schemes git clones over, and the scp-like `user@host:path` form. */
+const GIT_URL = /^(?:(?:https?|ssh|git|file):\/\/|[^\s/@:]+@[^\s/:]+:)/i
 
 /**
  * `--source <url-or-path>`: an existing directory is a local source, anything else must look like a git URL. A git

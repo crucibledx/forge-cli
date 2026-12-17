@@ -9,6 +9,7 @@ import {join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
 
+import {STATE_PATH} from '@domain/config/paths'
 import {buildConfigYaml, writeConfig, writeSourceTree} from '@e2e/fixtures'
 import {
   configFilePath,
@@ -43,7 +44,7 @@ describe('forge init without prompts', () => {
       expect(config.sources).toEqual([{name: 'default', type: 'git', url: GIT_URL, branch: 'main'}])
       expect(config.sync).toBeUndefined()
       expect(config.telemetry).toBeUndefined()
-      expect(existsSync(join(dir, '.crucible', 'state.json'))).toBe(false)
+      expect(existsSync(join(dir, STATE_PATH))).toBe(false)
     },
     TIMEOUT_MS,
   )
@@ -60,9 +61,12 @@ describe('forge init without prompts', () => {
       const init = await runInit(proj, ['--yes', '--harness', 'claude-code', '--source', source])
       expect(init.exitCode).toBe(0)
       expect((await readConfig(proj)).sources).toEqual([{name: 'default', type: 'local', path: source}])
+      expect(existsSync(join(proj, STATE_PATH))).toBe(false)
+      expect(existsSync(join(proj, '.claude/skills/deploy/SKILL.md'))).toBe(false)
 
       const sync = await runCommand(proj, 'sync')
       expect(sync.exitCode).toBe(0)
+      expect(existsSync(join(proj, STATE_PATH))).toBe(true)
       expect(existsSync(join(proj, '.claude/skills/deploy/SKILL.md'))).toBe(true)
     },
     TIMEOUT_MS,
