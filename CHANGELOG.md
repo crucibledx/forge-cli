@@ -5,30 +5,46 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## Unreleased
+## [0.8.0] — 2026-12-17
+
+Plugin release: forge installs plugins into Droid and Claude Code, both Agent Plugins packages and plugins in either
+harness's own layout, compiles them for each harness, and adds the Droid harness. See
+[Plugin delivery](https://github.com/crucibledx/forge-cli/blob/main/docs/plugins.md) and
+[Compile](https://github.com/crucibledx/forge-cli/blob/main/docs/compile.md).
 
 ### Added
 
 - **Droid** — built-in `droid` harness: detected from `.factory/` (project) and `~/.factory/` (global); skills sync to `.factory/skills/`, workflows to `.factory/commands/` and agents to `.factory/droids/`. Droid has no rules directory, so `forge sync` reports source rules as not delivered to Droid.
 - **Agents** — a canonical `agents/` source folder syncs subagents to `.claude/agents/` (Claude Code) and custom droids to `.factory/droids/` (Droid), or to the same folders under `~` with `--global`. A pre-structured `.factory/droids/` folder is delivered as-is.
 - **Harness components** — each harness definition lists the component kinds it can load (skills, rules, commands, subagents, hooks, MCP servers, output styles) and where, with a closed format registry. See `docs/how-to-add-harness.md`.
+- **Plugins** — `plugins:` entries in the forge config install [Agent Plugins 1.0](https://agent-plugins.org) packages from `local` and `git` sources into Droid and Claude Code. `forge sync` resolves each to a locked content hash or commit, emits one tree per harness and installs it through a local marketplace per scope; rules reach Claude Code as rule files and Droid through a generated `SessionStart` hook, and a bare `hooks.json` event map gets the `{"hooks": ...}` wrapper Claude Code needs.
+- **`forge plugin validate`** — validates a plugin package and prints what each harness gets (adapted, approximated or dropped), ending with one summary line per harness; `--json` for scripts.
+- **Native plugin sources** — plugins in Droid's (`.factory-plugin/`) or Claude Code's (`.claude-plugin/`) own layout are read in place and delivered to both harnesses, with every change forge makes listed per harness. `crucible-loop` validates and installs from a `local` path or a `git` source with `path:`.
+- **Tool names across harnesses** — agent `tools` and hook matchers are mapped between Droid and Claude Code names (for example `Execute` and `Bash`, `Create` and `Write`) by targeted edits; a tool with no counterpart is dropped and reported, never widened. A local plugin path inside a harness's installed copy gets a warning to point forge at the source instead.
+- **Compile** — `forge sync` compiles the plugins it delivers for each harness and scope before installing them: link, normalize (Droid fills a missing skill `name` or `description` and maps models and tools), dedupe, and listing budgets with description minify and deferral. Configure it under `compile:`; `enabled: false` installs the plugins uncompiled.
+- **`forge compile`** — shows what `forge sync` would compile, without writing: status counts, listing costs and diagnostics per harness. `--json` prints the compile manifest, `--check` exits 1 when the lock would change, `--explain <id>` traces one component.
+- **Droid install check** — after `forge sync` and in its dry run, forge reports for each plugin delivered to Droid whether Droid has installed it, and what to do if not.
+- **Duplicate plugin check** — `forge sync` and its dry run fail before any write when Claude Code (user, project or local settings) or Droid (any settings level) already enables a plugin of the same name from another marketplace, and name the `enabledPlugins` key to set to `false`. `--force` enables forge's copy anyway, with a warning.
+- **Keyed settings merge** — shared JSON/JSONC settings files get keyed merges: forge edits only the keys it owns (state v3 `ownedKeys`), keeps comments, formatting and your keys, and blocks when you edited one of its keys. `forge sync --force` overwrites them and lists each overridden key. An older forge refuses v3 state instead of misreading it.
+- **Setup without prompts** — `forge init --yes --harness <ids> --source <url-or-path>` sets forge up from a script or an agent, and `forge uninstall --yes` removes it without asking.
 
 ### Changed
 
 - **Assistants are now harnesses** — "AI assistants" are called coding harnesses in the CLI, config, reports and docs. The config key is `harnesses:`; `assistants:` is still read through v0.x and removed at v1.0. A config with both keys fails to load and asks you to keep one. The first forge write converts a canonical top-level `assistants:` key line in place, as a rename-only edit that keeps your comments; quoted or otherwise non-standard spellings are left as they are and reported. Sync reports record `harnesses`; `forge health` still reads older reports with `assistants`.
 - **Downgrade note** — a converted config (only `harnesses:`) is rejected by forge 0.7 and earlier, whose schema requires `assistants:`. Rename the key back by hand before downgrading.
-- **Extensions** — forge's own unbuilt extension point is now named "extension" (`io/extension`, `ExtensionRequest`/`ExtensionResponse`), so "plugin" means a harness plugin from here on. The reserved `plugins: []` example key in `docs/forge.config.yaml` is now `extensions: []`.
+- **Extensions** — forge's own unbuilt extension point is now named "extension" (`io/extension`, `ExtensionRequest`/`ExtensionResponse`), so "plugin" means a harness plugin from here on.
+- **Unread config keys** — `forge sync` and `forge health` warn about config keys forge does not read, including keys inside `harnesses[]` and `sources[]` entries. The reference `docs/forge.config.yaml` documents only keys forge reads; `targets:` is gone from it.
+- **Package description** — npm and Homebrew describe forge as "One source of truth for every AI tool your team uses".
 
 ### Fixed
 
 - **Silently dropped source files** — `forge sync` names the source files in a folder that no enabled harness has a location for (for example `droids/` or `.factory/agents/`) instead of skipping them without a word. Files at the source root and folders of harnesses you have not enabled are left out.
-- **Claude Code plugin hooks** — a plugin whose `hooks.json` is a bare event map (`{"PreToolUse": [...]}`) now gets the `{"hooks": ...}` wrapper in its Claude Code copy, which Claude Code needs to load it; the portability report lists the change. The Droid copy keeps the original shape, and a file that already has the wrapper is unchanged. The compiler version moves to 4, so the next `forge sync` rewrites a plugin installed with the bare map.
-- **Duplicate plugin copies** — `forge sync` and its dry run warn when the harness settings file already enables a plugin forge is about to enable from another marketplace (for example `crucible-loop@factory-loop` next to `crucible-loop@crucible-forge-user`), and name the `enabledPlugins` key to set to `false` so the harness loads only forge's copy.
+- **Git sources pinned to a tag or commit** — a tag-pinned source syncs again from the warm cache instead of failing after the first sync; a source pinned to a commit SHA syncs on its first run, also from a relative local url; setup verification accepts tags and SHAs, and checks that the remote has the SHA.
+- **Option-like git values** — a git source `url` or `branch`, or a plugin lock `url` or `ref`, that starts with `-` is refused before git runs, and every git call ends option parsing before configured values.
+- **Config edits on sync** — `forge sync` changes only `lastSync` in `forge.config.yaml`, keeping comments, key order and style, instead of rewriting the file.
 - **Prompts without a terminal** — `forge init`, `forge config`, `forge source`, `forge scheduler` and `forge uninstall` no longer hang when stdin is not a terminal (an agent, a provisioning script, CI, `</dev/null`). The first prompt fails right away with exit code 1, names the question it could not ask and says how to set forge up without prompts. Nothing is written.
 - **Repeated upstream updates** — `forge sync` no longer backs up a file forge installed and nobody changed since, so the second upstream change to a file no longer fails with "Different backup already exists". Local edits, untracked files and legacy baselines are still backed up before an overwrite, and a different existing `.bak` still blocks the plan for them.
-
----
-
+- **Multi-line errors** — errors that list several diagnostics print one per line, instead of a literal `\u000a`.
 ## [0.7.0] — 2026-11-25
 
 Hardening release: sync now fails closed, keeps what it cannot prove it owns, and recovers or names what it could not
