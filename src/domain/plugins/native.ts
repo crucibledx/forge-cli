@@ -1,13 +1,7 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
-import {
-  FORGE_NAMESPACE,
-  PLUGIN_HARNESS_IDS,
-  PLUGIN_HARNESSES as H,
-  PLUGIN_LAYOUTS as L,
-  VENDOR_NAMESPACES,
-} from './types'
+import {FORGE_NAMESPACE, PLUGIN_HARNESSES as H, PLUGIN_LAYOUTS as L, VENDOR_NAMESPACES} from './types'
 
 export const MANIFEST_PATHS: Readonly<Record<PluginLayout, string>> = {
   [L.AGENT_PLUGINS]: 'plugin.json',
@@ -267,20 +261,54 @@ const delivers = (pkg: PluginPackage, harness: PluginHarnessId, path: string) =>
     component.files.some((file) => file.path === path || file.path.startsWith(`${path}/`)),
   )
 
+const HARNESS_NAMES: Readonly<Record<PluginHarnessId, string>> = {[H.DROID]: 'Droid', [H.CLAUDE_CODE]: 'Claude Code'}
+
+/**
+ * The paths a native layout remaps, per layout: an agent directory names what each harness makes of it, a file the
+ * path it is emitted as. A path read the same way as in the layout's own harness gets no line.
+ */
+interface Remap {
+  path: string
+  /** An agent directory: the harnesses in the order its line names what each makes of it. */
+  agents?: readonly PluginHarnessId[]
+  /** The path a file is emitted as. */
+  target?: string
+}
+const REMAPS: Readonly<Record<PluginHarnessId, readonly Remap[]>> = {
+  [H.DROID]: [
+    {path: 'droids', agents: [H.DROID, H.CLAUDE_CODE]},
+    {path: 'agents', agents: [H.CLAUDE_CODE, H.DROID]},
+    {path: 'mcp.json', target: '.mcp.json'},
+    {path: '.mcp.json'},
+    {path: '.lsp.json'},
+  ],
+  [H.CLAUDE_CODE]: [
+    {path: 'droids', agents: [H.DROID, H.CLAUDE_CODE]},
+    {path: 'mcp.json', target: '.mcp.json'},
+  ],
+}
+const AGENT_NAMES: Readonly<Record<PluginHarnessId, string>> = {
+  [H.DROID]: 'Droid droids',
+  [H.CLAUDE_CODE]: 'Claude Code agents',
+}
+
+/** One remap line, naming the harnesses whose resolved components carry the path. */
+function remapLine({path, agents, target}: Remap, recipients: PluginHarnessId[]) {
+  const only = recipients.length === 1 ? ` ${HARNESS_NAMES[recipients[0]]} only` : ''
+  if (agents) return `${path}/ → ${recipients.map((harness) => AGENT_NAMES[harness]).join(', ')}${only && ' only'}`
+  if (target) return `${path} → ${target}${only && `,${only}`}`
+  return `${path} →${only || ' Droid and Claude Code'}`
+}
+
 /** Spec 0006 §7: `forge plugin validate`'s layout line and one line per path a native layout remaps. */
 export function layoutLines(pkg: PluginPackage): string[] {
   if (pkg.layout === L.AGENT_PLUGINS) return []
   const lines = [`layout: ${pkg.layout} (${pkg.manifestPath}), read in place`]
-  const remaps: Array<[string, string | null, string | null]> = [
-    ['droids', 'droids/ → Droid droids, Claude Code agents', 'droids/ → Droid droids only'],
-    ['agents', 'agents/ → Claude Code agents only', null],
-    ['mcp.json', 'mcp.json → .mcp.json', 'mcp.json → .mcp.json, Droid only'],
-    ['.mcp.json', '.mcp.json → Claude Code only', null],
-    ['.lsp.json', '.lsp.json → Claude Code only', null],
-  ]
-  for (const [path, droid, claude] of remaps) {
-    const line = pkg.layout === L.DROID ? droid : claude
-    if (line && PLUGIN_HARNESS_IDS.some((harness) => delivers(pkg, harness, path))) lines.push(line)
+  for (const remap of REMAPS[pkg.layout]) {
+    const recipients = (remap.agents ?? [H.DROID, H.CLAUDE_CODE]).filter((harness) =>
+      delivers(pkg, harness, remap.path),
+    )
+    if (recipients.length) lines.push(remapLine(remap, recipients))
   }
   const rootHooks = pkg.files.some((file) => file.path === DROID_ROOT_HOOKS)
   if (pkg.layout === L.DROID && rootHooks && !pkg.files.some((file) => file.path === 'hooks/hooks.json'))

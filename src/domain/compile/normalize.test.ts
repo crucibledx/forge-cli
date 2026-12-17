@@ -391,6 +391,22 @@ describe('AC-24 deny lists before mapping (spec 0006 §5)', () => {
     ])
   })
 
+  it('makes an agent invalid when its denied tools cannot be removed by a targeted edit', () => {
+    const text = agent('tools: &t [Read, Grep]\ndisallowedTools: Read\nmetadata: {originalTools: *t}')
+    const out = droid(unit('agent', 'a', text))
+    expect(out).toMatchObject({status: COMPILE_STATUSES.INVALID, emit: false})
+    expect(out.diagnostics.at(-1)).toEqual({
+      code: D.TOOLS_UNMAPPED,
+      severity: 'error',
+      message:
+        'disallowedTools Read cannot be removed from tools without changing other frontmatter bytes; delivered as ' +
+        'is, the agent would be granted them',
+    })
+    const allowed = droid(unit('agent', 'a', agent('tools: &t [Read, Bash]\nmetadata: {originalTools: *t}')))
+    expect(allowed).toMatchObject({status: COMPILE_STATUSES.LISTED, emit: true})
+    expect(codes(allowed)).toContain(D.FRONTMATTER_INVALID)
+  })
+
   it('warns that a deny list without tools is not enforced, and leaves the file alone', () => {
     const text = agent('disallowedTools: Bash, WebFetch')
     const out = droid(unit('agent', 'a', text))

@@ -213,6 +213,12 @@ describe('AC-3 path mapping (spec 0006 §3)', () => {
         expect(list).toEqual(['mcp mcp dev.crucibledx.forge claude-code .mcp.json'])
       const alone = build([manifestFile, file('mcp.json', SCHEMA_MCP)], layout)
       for (const list of Object.values(views(alone))) expect(list).toEqual(['mcp mcp dev.crucibledx.forge - mcp.json'])
+      // The layout lines name the harnesses the resolved components reach, not the layout's usual recipients.
+      const layoutLine = `layout: ${layout} (${manifestFile.path}), read in place`
+      expect(layoutLines(pkg)).toEqual(
+        layout === 'droid' ? [layoutLine, '.mcp.json → Droid and Claude Code'] : [layoutLine],
+      )
+      expect(layoutLines(alone)).toEqual([layoutLine, 'mcp.json → .mcp.json'])
       // Agent Plugins MCP: the emitter drops the $schema the Claude Code .mcp.json does not describe.
       const text = new TextDecoder().decode(emitClaude(alone).plugin.find((f) => f.path === '.mcp.json')!.content)
       expect(JSON.parse(text)).toEqual({mcpServers: {}})
