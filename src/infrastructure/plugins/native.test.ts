@@ -69,6 +69,14 @@ describe('0006-AC-2 native manifests (§2)', () => {
     )
   })
 
+  it('reads a field named like an inherited Object property as an unknown field, not a component key', () => {
+    const raw = {...base, constructor: 'custom', toString: 1}
+    expect(checkNativeManifest(DROID, raw)).toEqual({
+      manifest: {...base, forge: {}, droppedFields: ['constructor', 'toString']},
+      errors: [],
+    })
+  })
+
   it('reports other behavior fields as dropped manifest lines', () => {
     const check = droidPackage(file(CLAUDE, base))
     expect(check.errors).toEqual([])
@@ -177,6 +185,26 @@ describe('0006-AC-5 native MCP validation (§4, security)', () => {
     expect(check.errors).toEqual([])
     expect(check.warnings).toEqual([
       'mcp.json/mcpServers/remote/headers/Authorization: carries credentials; headers are visible package data',
+    ])
+  })
+
+  it('fails a native file and an explicit layer folder file that define the same component, whatever is valid', () => {
+    const schemaMcp = {$schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json', mcpServers: {}}
+    const check = droidPackage(
+      file('dev.crucibledx.forge/mcp.json', schemaMcp),
+      file('mcp.json', {mcpServers: {s: {url: 'http://example.com/mcp'}}}),
+    )
+    expect(check.pkg).toBeUndefined()
+    expect(check.errors).toEqual([
+      'mcp.json: defines the mcp "mcp" that dev.crucibledx.forge/mcp.json already defines; keep one of them',
+    ])
+    const hooks = droidPackage(
+      file('dev.crucibledx.forge/hooks/hooks.json', {hooks: {}}),
+      file('hooks/hooks.json', {}),
+      file('hooks/guard.sh', 'exit 0'),
+    )
+    expect(hooks.errors).toEqual([
+      'hooks/hooks.json: defines the hook "hooks" that dev.crucibledx.forge/hooks already defines; keep one of them',
     ])
   })
 

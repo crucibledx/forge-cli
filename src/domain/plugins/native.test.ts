@@ -183,6 +183,17 @@ describe('AC-3 path mapping (spec 0006 §3)', () => {
       expect(droid[emitted]).toEqual(source[original])
   })
 
+  it.each(['droid', 'claude-code'] as const)(
+    'in a %s package, paths named like inherited Object properties are assets, not components',
+    (layout) => {
+      const files = [file('constructor'), file('constructor/x.md'), file('toString/y.md')]
+      for (const pkg of [build(files, layout), buildPluginPackage(manifest, files)]) {
+        expect(Object.values(views(pkg)).flat()).toEqual([])
+        expect(pkg.warnings).toEqual([])
+      }
+    },
+  )
+
   it("reads Droid's root hooks.json when hooks/hooks.json is absent and emits it as hooks/hooks.json", () => {
     const hooks = '{"SessionStart": []}'
     const pkg = build([file('.factory-plugin/plugin.json'), file('hooks.json', hooks)], 'droid')

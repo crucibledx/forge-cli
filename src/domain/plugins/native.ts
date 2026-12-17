@@ -75,6 +75,8 @@ export const NATIVE_MESSAGES = {
   nameMismatch: (manifest: string, name: string) => `${manifest}: name "${name}" does not match the configured name`,
   notDelivered: (path: string, layout: PluginLayout) => `${path}: not read from a ${layout} plugin (not delivered)`,
   schemaMcp: 'mcp.json: not delivered; Droid loads .mcp.json when mcp.json declares the Agent Plugins $schema',
+  collision: (path: string, other: string, kind: string, name: string) =>
+    `${path}: defines the ${kind} "${name}" that ${other} already defines; keep one of them`,
   otherHarness: (layout: PluginHarnessId) =>
     `${HARNESS_NAMES[otherThan(layout)]}: not delivered from a ${layout} plugin; cross-harness conversion is coming ` +
     'in the next release step',
@@ -172,7 +174,7 @@ export function parseNativeManifest(
   if (typeof version !== 'string' || !rules.semver.test(version)) errors.push(M.version(path, version))
   for (const [key, value] of Object.entries(raw)) {
     if (['name', 'version', 'description'].includes(key) || METADATA.has(key)) continue
-    const component = COMPONENT_KEYS[key]
+    const component = Object.hasOwn(COMPONENT_KEYS, key) ? COMPONENT_KEYS[key] : undefined
     if (PASS_THROUGH.has(key) || (key === 'lspServers' && isObject(value))) passThrough[key] = value
     else if (component && !atDefault(value, component.defaults))
       errors.push(M.componentPaths(path, key, value, component.kind, `./${component.defaults[0]}`))
@@ -245,7 +247,7 @@ export function nativeSlot(
     ...(dialect ? {dialect} : {}),
   })
   if (top === 'skills' && parts.length >= 3) return {kind: K.SKILL, name: second, root: `skills/${second}`, origin: ''}
-  if (MARKDOWN_KINDS[top] && markdown) return file(MARKDOWN_KINDS[top], FORGE_NAMESPACE, layout)
+  if (Object.hasOwn(MARKDOWN_KINDS, top) && markdown) return file(MARKDOWN_KINDS[top], FORGE_NAMESPACE, layout)
   if (top === 'hooks' && parts.length > 1)
     return {kind: K.HOOK, name: 'hooks', root: 'hooks', origin: FORGE_NAMESPACE, dialect: layout}
   if (path === DROID_ROOT_HOOKS && layout === H.DROID)
