@@ -4,7 +4,7 @@ import type {LocalConflictStrategy, SourceConflictStrategy} from '@domain/config
 import {LOCAL_CONFLICT_STRATEGIES, SOURCE_CONFLICT_STRATEGIES} from '@domain/config/types'
 import {getHarnessIds} from '@domain/harnesses'
 import {isValidCron} from '@domain/scheduler'
-import {sourceConfigSchema} from '@infrastructure/source'
+import {sourceConfigSchema, sourceSchemaKeys} from '@infrastructure/source'
 
 import {pluginsConfigSchema} from '../plugins/config-schema'
 import {compileConfigSchema} from './compile-schema'
@@ -87,21 +87,37 @@ const NESTED_SECTIONS = {project: projectMetadataObject, sync: syncConfigObject,
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** A harness entry's `config:` map is accepted, so configs copied from the old reference still load, but never read. */
+const HARNESS_KEYS_READ = ['id', 'enabled']
+
 /**
- * Keys the config schema drops without an error, as dotted paths: unknown top-level keys and unknown keys inside
- * `project`, `sync` and `telemetry`. Forge never reads them, so a user relying on one needs to be told.
+ * Keys the config schema drops without an error, as dotted paths: unknown top-level keys, unknown keys inside
+ * `project`, `sync` and `telemetry`, and unread keys of each `harnesses[i]` and `sources[i]` entry. Forge never reads
+ * them, so a user relying on one needs to be told. An entry the schema rejects (no record, unknown source type) is
+ * left to the parse error.
  */
 export function ignoredConfigKeys(raw: unknown): string[] {
   if (!isRecord(raw)) return []
   const ignored = Object.keys(raw).filter((key) => !Object.hasOwn(projectConfigObject.shape, key))
-  for (const [section, schema] of Object.entries(NESTED_SECTIONS)) {
-    const value = raw[section]
+  const unread = (path: string, value: unknown, read: (key: string) => boolean) => {
     if (isRecord(value))
       ignored.push(
         ...Object.keys(value)
-          .filter((key) => !Object.hasOwn(schema.shape, key))
-          .map((key) => `${section}.${key}`),
+          .filter((key) => !read(key))
+          .map((key) => `${path}.${key}`),
       )
   }
+  for (const [section, schema] of Object.entries(NESTED_SECTIONS))
+    unread(section, raw[section], (key) => Object.hasOwn(schema.shape, key))
+  for (const list of ['harnesses', 'assistants'])
+    entries(raw[list]).forEach((entry, i) => unread(`${list}[${i}]`, entry, (key) => HARNESS_KEYS_READ.includes(key)))
+  const unreadSource = (path: string, entry: unknown) => {
+    const keys = isRecord(entry) ? sourceSchemaKeys(entry.type) : undefined
+    if (keys) unread(path, entry, (key) => keys.includes(key))
+  }
+  entries(raw.sources).forEach((entry, i) => unreadSource(`sources[${i}]`, entry))
+  unreadSource('source', raw.source)
   return ignored
 }
+
+const entries = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])

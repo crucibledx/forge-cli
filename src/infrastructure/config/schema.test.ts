@@ -266,11 +266,49 @@ describe('ignoredConfigKeys', () => {
     for (const value of [null, 'text', [], {sync: 'manual'}]) expect(ignoredConfigKeys(value)).toEqual([])
   })
 
+  it('names unread keys of harnesses[] and sources[] entries, the harness config map included', () => {
+    const raw = {
+      version: '1',
+      harnesses: [
+        {id: 'cursor', enabled: true},
+        {id: 'droid', enabled: true, config: {skills_dir: '.factory/skills'}, enable: false},
+      ],
+      sources: [
+        {name: 'team', type: 'git', url: 'git@github.com:org/repo.git', branche: 'dev'},
+        {name: 'mine', type: 'local', path: '/tmp', includes: ['skills/**']},
+        {name: 'cdn', type: 'cdn', url: 'https://x'},
+        'not an entry',
+      ],
+    }
+    expect(ignoredConfigKeys(raw)).toEqual([
+      'harnesses[1].config',
+      'harnesses[1].enable',
+      'sources[0].branche',
+      'sources[1].includes',
+    ])
+    const alias = {version: '1', assistants: [{id: 'cursor', enabled: true, config: {}}]}
+    expect(ignoredConfigKeys(alias)).toEqual(['assistants[0].config'])
+    const single = {version: '1', harnesses: [], source: {name: 't', type: 'local', path: '/tmp', branch: 'x'}}
+    expect(ignoredConfigKeys(single)).toEqual(['source.branch'])
+  })
+
+  it('reports nothing for every key the git and local source schemas read', () => {
+    const filters = {layout: 'auto', include: ['skills/**'], exclude: ['**/draft-*'], map: 'skills'}
+    const raw = {
+      version: '1',
+      harnesses: [{id: 'cursor', enabled: false}],
+      sources: [
+        {name: 'team', type: 'git', url: 'git@github.com:org/repo.git', branch: 'main', path: 'ai', ...filters},
+        {name: 'mine', type: 'local', path: '/tmp', ...filters},
+      ],
+    }
+    expect(() => projectConfigSchema.parse(raw)).not.toThrow()
+    expect(ignoredConfigKeys(raw)).toEqual([])
+  })
+
   it('the reference config in docs/forge.config.yaml is valid and uses only keys forge reads', async () => {
     const reference = parseYaml(await readFile(join(import.meta.dir, '../../../docs/forge.config.yaml'), 'utf8'))
     expect(() => projectConfigSchema.parse(reference)).not.toThrow()
     expect(ignoredConfigKeys(reference)).toEqual([])
-    // The schema accepts a harness `config:` map, but nothing reads it.
-    expect(reference.harnesses.filter((harness: object) => 'config' in harness)).toEqual([])
   })
 })
