@@ -12,7 +12,7 @@ import {deleteSourceFiles} from '../shared/source.cleanup'
 import {CommandError} from '../types'
 import {UNINSTALL_MESSAGES as M} from './messages'
 
-export async function runUninstall(): Promise<void> {
+export async function runUninstall(options: {yes?: boolean} = {}): Promise<void> {
   const logger = createFileLogger()
   const projectRoot = io.resolveProjectRoot()
   const config = await loadProjectConfig(projectRoot)
@@ -26,10 +26,12 @@ export async function runUninstall(): Promise<void> {
 
   prompts.intro(M.intro)
 
-  const confirmed = await prompts.confirm({
-    message: M.confirm,
-    initialValue: false,
-  })
+  const confirmed =
+    options.yes ||
+    (await prompts.confirm({
+      message: M.confirm,
+      initialValue: false,
+    }))
   if (!confirmed) {
     prompts.outro(M.cancelled)
     return

@@ -8,9 +8,9 @@ import pc from 'picocolors'
 export class NonInteractiveError extends Error {
   constructor(question: string) {
     super(
-      `Cannot ask "${question}": stdin is not a terminal. Run this command in an interactive terminal; it has no ` +
-        'flags to answer its prompts yet. To set forge up from a script, write .crucible/forge.config.yaml and run ' +
-        '"forge sync".',
+      `Cannot ask "${question}": stdin is not a terminal. Run this command in an interactive terminal. To set forge ` +
+        'up from a script, run "forge init --yes" (with --harness and --source) or write .crucible/forge.config.yaml, ' +
+        'then run "forge sync"; "forge uninstall --yes" removes it without asking.',
     )
     this.name = 'NonInteractiveError'
   }
