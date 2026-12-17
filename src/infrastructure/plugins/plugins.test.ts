@@ -446,6 +446,11 @@ describe('lock v2 (spec 0005 §2)', () => {
     expect(() => parsePluginLock(lockOf({}, [{...entry, emitted: {droid: 'not semver'}}]), 'forge.lock')).toThrow(
       PluginLockError,
     )
+    // Only forge 0.8.0's `c.<8 digits>` compile tag is tolerated, not other leading-zero identifiers.
+    for (const bad of ['1.0.0-01234567', '1.0.0-c.0123456', '1.0.0-c.01234567.x', '1.0.0-c.0123456a.01'])
+      expect(() => parsePluginLock(lockOf({}, [{...entry, emitted: {'claude-code': bad}}]), 'forge.lock')).toThrow(
+        PluginLockError,
+      )
     // The compile entry is a closed union: an enabled entry must carry the inputs hash, a disabled one must not.
     expect(() => parsePluginLock(lockOf({compile: {droid: {enabled: true, compiler: 1}}}), 'forge.lock')).toThrow(
       PluginLockError,
@@ -458,6 +463,15 @@ describe('lock v2 (spec 0005 §2)', () => {
     ).toThrow(PluginLockError)
   })
 
+  it('reads a forge 0.8.0 Claude Code emitted version whose all-digit compile tag has a leading zero', () => {
+    const legacy = {'claude-code': '1.0.0-c.01234567', droid: '1.0.0+c.01234567'}
+    expect(parsePluginLock(lockOf({}, [{...entry, emitted: legacy}]), 'forge.lock').plugins[0].emitted).toEqual(legacy)
+    const withPrerelease = {'claude-code': '1.0.0-rc.1.c.00000000+vendor.1'}
+    expect(parsePluginLock(lockOf({}, [{...entry, emitted: withPrerelease}]), 'forge.lock').plugins[0].emitted).toEqual(
+      withPrerelease,
+    )
+  })
+
   it('upgrades a v1 lock to v2 on the next write, entries untouched', () => {
     const v1 = parsePluginLock(JSON.stringify({version: 1, plugins: [entry], variants: {}}), 'forge.lock')
     expect(v1.version).toBe(2)
@@ -468,7 +482,7 @@ describe('lock v2 (spec 0005 §2)', () => {
   it('buildPluginLock canonicalizes compile entries and emitted maps', async () => {
     const {buildPluginLock} = await import('@domain/plugins')
     const lock = buildPluginLock(
-      [{...entry, emitted: {droid: '1.0.0+c.0123abcd', 'claude-code': '1.0.0-c.0123abcd'}}],
+      [{...entry, emitted: {droid: '1.0.0+c.0123abcd', 'claude-code': '1.0.0-c-0123abcd'}}],
       {droid: {enabled: true, inputs: 'sha256:' + 'c'.repeat(64), compiler: 1}},
     )
     const serialized = serializePluginLock(lock)

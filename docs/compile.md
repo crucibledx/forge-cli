@@ -50,9 +50,11 @@ patterns over whole component ids; an id both match is kept, with a `keep-over-d
   A harness no longer compiled has its manifest pruned, and `forge uninstall` removes the manifests with the rest of
   the project state.
 - **Emitted versions**, when a compile changes a plugin's bytes for a harness (a pass edited or left out one of its
-  components): the emitted `plugin.json` version, catalog entry and cache path gain `c.<hex>` (first 8 hex of the
-  output hash, computed with the source version in place) as build identifiers (`1.2.3` → `1.2.3+c.<hex>`, Droid) or
-  prerelease identifiers (`1.2.3` → `1.2.3-c.<hex>`, Claude Code, which keeps source build metadata). The lock
+  components): the emitted `plugin.json` version, catalog entry and cache path gain a tag built from `<hex>` (first 8
+  hex of the output hash, computed with the source version in place): build identifiers `c.<hex>` (`1.2.3` →
+  `1.2.3+c.<hex>`, Droid) or the prerelease identifier `c-<hex>` (`1.2.3` → `1.2.3-c-<hex>`, Claude Code, which keeps
+  source build metadata; one identifier, so an all-digit `<hex>` with a leading zero stays valid SemVer). Locks written
+  by forge 0.8.0 with `-c.<hex>` stay readable and are recompiled on the next sync. The lock
   records `emitted[<harness>]` per plugin; cache pruning keeps every source and emitted version the lock names.
   Variant lines keep the source `<name>@<version>`.
 
