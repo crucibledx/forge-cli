@@ -40,22 +40,41 @@ export const projectConfigExists: ProjectConfigExistsFunction = (projectRoot) =>
 /**
  * Removes the given paths (relative to the project root, or home for the user scope), then every directory above them
  * that this leaves empty. Returns what is left in those directories, such as the machine-wide logs and reports under
- * `~/.crucible/forge/` or files another tool keeps in `.crucible/`.
+ * `~/.crucible/forge/`, and the directories it could not list, which may still hold files.
  */
-export async function removeForgeFiles(projectRoot: string, paths: string[]): Promise<string[]> {
-  for (const path of paths) await rm(join(projectRoot, path), {recursive: true, force: true})
+export async function removeForgeFiles(
+  projectRoot: string,
+  paths: string[],
+): Promise<{left: string[]; unreadable: string[]}> {
+  const confinement = await createConfinement(projectRoot)
+  // Every path is checked, each ancestor included, before anything is removed: a symlink below the root would send
+  // the recursive removal into the directory it points at.
+  const targets = await Promise.all(paths.map((path) => confinement.resolve(path)))
+  for (const target of targets) await rm(target, {recursive: true, force: true})
   const dirs = new Set<string>()
   for (const path of paths) for (let dir = dirname(path); dir !== '.'; dir = dirname(dir)) dirs.add(dir)
   // Deepest first, so a directory is checked after its subdirectories.
   const ordered = [...dirs].sort((a, b) => b.length - a.length)
+  const unreadable = new Map<string, string>()
+  const list = async (dir: string): Promise<string[] | null> => {
+    try {
+      return await readdir(join(confinement.root, dir))
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT') unreadable.set(portable(dir), code ?? String(error))
+      return null
+    }
+  }
   for (const dir of ordered) {
-    const entries = await readdir(join(projectRoot, dir)).catch(() => null)
-    if (entries?.length === 0) await rmdir(join(projectRoot, dir))
+    const entries = await list(dir)
+    if (entries?.length === 0) await rmdir(join(confinement.root, dir))
   }
   const left: string[] = []
   for (const dir of ordered) {
-    const entries = (await readdir(join(projectRoot, dir)).catch(() => null)) ?? []
-    for (const entry of entries) if (!dirs.has(join(dir, entry))) left.push(join(dir, entry).replaceAll('\\', '/'))
+    const entries = (await list(dir)) ?? []
+    for (const entry of entries) if (!dirs.has(join(dir, entry))) left.push(portable(join(dir, entry)))
   }
-  return left.sort()
+  return {left: left.sort(), unreadable: [...unreadable].map(([dir, code]) => `${dir} (${code})`).sort()}
 }
+
+const portable = (path: string) => path.replaceAll('\\', '/')

@@ -3,7 +3,7 @@
  */
 
 import {existsSync} from 'node:fs'
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
 
 import {snapshot} from '@test-helpers/snapshot'
@@ -127,6 +127,40 @@ describe('forge uninstall', () => {
       },
       TIMEOUT_MS,
     )
+
+  it(
+    'refuses a symlink in the middle of a forge path before prompting or changing anything, leaving its target alone',
+    async () => {
+      const dir = join(getDir(), 'project')
+      const outside = join(getDir(), 'outside')
+      await writeConfig(dir, buildConfigYaml({assistants: ['cursor']}))
+      for (const file of ['plugins/p/1.0.0/a.md', 'forge.lock', 'compile/manifest.json', 'logs/keep.jsonl']) {
+        await mkdir(dirname(join(outside, file)), {recursive: true})
+        await writeFile(join(outside, file), 'sentinel')
+      }
+      await symlink(outside, join(dir, '.crucible', 'forge'), process.platform === 'win32' ? 'junction' : 'dir')
+      const synced = join(dir, '.claude', 'rules', 'deploy.md')
+      await mkdir(dirname(synced), {recursive: true})
+      await writeFile(synced, '# Deploy')
+      await writeFile(
+        join(dir, STATE_PATH),
+        JSON.stringify({
+          lastSync: '',
+          files: {'.claude/rules/deploy.md': {hash: hashContent('# Deploy'), sourceName: 'default'}},
+        }),
+      )
+      const before = await snapshot(outside)
+
+      const result = await runCommand(dir, 'uninstall', ['--yes'])
+
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain('symlink/reparse point below root')
+      expect(await snapshot(outside)).toEqual(before)
+      expect(existsSync(configFilePath(dir))).toBe(true)
+      expect(existsSync(synced)).toBe(true)
+    },
+    TIMEOUT_MS,
+  )
 })
 
 describe('forge uninstall keeps what was there before forge (#163)', () => {

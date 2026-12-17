@@ -1,3 +1,8 @@
+import {existsSync, mkdtempSync} from 'node:fs'
+import {mkdir, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
 import {beforeEach, describe, expect, it, mock} from 'bun:test'
 
 import type {SyncState} from '@domain/sync/state'
@@ -15,7 +20,7 @@ let mockConfig: unknown = {
   ],
 }
 
-const mockSyncState: SyncState = {
+const defaultSyncState: SyncState = {
   lastSync: '2026-06-10T08:00:00.000Z',
   files: {
     '.claude/rules/deploy.md': {hash: 'abc', sourceName: 'team-rules'},
@@ -23,6 +28,9 @@ const mockSyncState: SyncState = {
     '.claude/rules/lint.md': {hash: 'ghi', sourceName: 'org-standards'},
   },
 }
+let mockSyncState = defaultSyncState
+// File cleanup resolves paths inside a real project root.
+const projectRoot = mkdtempSync(join(tmpdir(), 'source-handler-'))
 
 const track =
   (method: string) =>
@@ -65,8 +73,8 @@ mock.module('@infrastructure/config', () => ({
 
 mock.module('@infrastructure/io', () => ({
   default: {
-    resolveProjectRoot: () => '/tmp/project',
-    buildContext: async () => ({projectRoot: '/tmp/project', projectConfig: mockConfig, globalConfig: null}),
+    resolveProjectRoot: () => projectRoot,
+    buildContext: async () => ({projectRoot, projectConfig: mockConfig, globalConfig: null}),
   },
 }))
 
@@ -95,6 +103,7 @@ const {runSourceList, runSourceAdd, runSourceEdit, runSourceRemove} = await impo
 beforeEach(() => {
   rendererCalls = []
   stateError = undefined
+  mockSyncState = defaultSyncState
   selectMock.mockClear()
   confirmMock.mockClear()
   writeProjectConfigMock.mockClear()
@@ -166,5 +175,44 @@ describe('runSourceRemove', () => {
     expect(writeProjectConfigMock).toHaveBeenCalled()
     expect(writeSyncStateMock).toHaveBeenCalled()
     expect(rendererCalls.some((c) => c.method === 'renderSuccess')).toBe(true)
+  })
+
+  it('stops tracking adopted files of a source that has nothing to delete', async () => {
+    mockSyncState = {
+      lastSync: '2026-06-10T08:00:00.000Z',
+      files: {
+        '.factory/droids/mine.md': {hash: 'jkl', sourceName: 'team-rules', preexisting: true},
+        '.claude/rules/lint.md': {hash: 'ghi', sourceName: 'org-standards'},
+      },
+    }
+    await runSourceRemove()
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(writeSyncStateMock).toHaveBeenCalledWith(projectRoot, {
+      lastSync: '2026-06-10T08:00:00.000Z',
+      files: {'.claude/rules/lint.md': {hash: 'ghi', sourceName: 'org-standards'}},
+    })
+    expect(writeProjectConfigMock).toHaveBeenCalled()
+  })
+
+  it('stops tracking adopted files but keeps created ones tracked and on disk when cleanup is declined', async () => {
+    mockSyncState = {
+      lastSync: '',
+      files: {
+        '.claude/rules/deploy.md': {hash: 'abc', sourceName: 'team-rules'},
+        '.factory/droids/mine.md': {hash: 'jkl', sourceName: 'team-rules', preexisting: true},
+      },
+    }
+    await mkdir(join(projectRoot, '.claude', 'rules'), {recursive: true})
+    await writeFile(join(projectRoot, '.claude', 'rules', 'deploy.md'), '# Deploy')
+    confirmMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+
+    await runSourceRemove()
+
+    expect(writeSyncStateMock).toHaveBeenCalledWith(projectRoot, {
+      lastSync: '',
+      files: {'.claude/rules/deploy.md': {hash: 'abc', sourceName: 'team-rules'}},
+    })
+    expect(existsSync(join(projectRoot, '.claude', 'rules', 'deploy.md'))).toBe(true)
   })
 })

@@ -1,5 +1,5 @@
 import {existsSync, readFileSync} from 'node:fs'
-import {mkdir, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, symlink, writeFile} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -141,7 +141,7 @@ describe('removeForgeFiles', () => {
       '.crucible/sync-state.json',
       '.crucible/forge/plugins/p/1.0.0/a.md',
     ])
-    expect(await removeForgeFiles(root, paths)).toEqual([])
+    expect(await removeForgeFiles(root, paths)).toEqual({left: [], unreadable: []})
     expect(existsSync(join(root, '.crucible'))).toBe(false)
   })
 
@@ -153,7 +153,10 @@ describe('removeForgeFiles', () => {
       '.crucible/forge/logs/forge-2026-12-17.jsonl',
       '.crucible/other-tool.json',
     ])
-    expect(await removeForgeFiles(root, paths)).toEqual(['.crucible/forge/logs', '.crucible/other-tool.json'])
+    expect(await removeForgeFiles(root, paths)).toEqual({
+      left: ['.crucible/forge/logs', '.crucible/other-tool.json'],
+      unreadable: [],
+    })
     expect(existsSync(join(root, '.crucible/forge.config.yaml'))).toBe(false)
     expect(existsSync(join(root, '.crucible/forge/forge.lock'))).toBe(false)
     expect(readFileSync(join(root, '.crucible/forge/logs/forge-2026-12-17.jsonl'), 'utf8')).toBe('x')
@@ -162,6 +165,37 @@ describe('removeForgeFiles', () => {
 
   it('does nothing when .crucible is missing', async () => {
     const root = getDir()
-    expect(await removeForgeFiles(root, paths)).toEqual([])
+    expect(await removeForgeFiles(root, paths)).toEqual({left: [], unreadable: []})
   })
+
+  it('refuses a symlink in the middle of a path before removing anything, leaving its target alone', async () => {
+    const root = join(getDir(), 'project')
+    const outside = join(getDir(), 'outside')
+    await seed(root, ['.crucible/forge.config.yaml', '.crucible/sync-state.json'])
+    await seed(outside, ['plugins/p/1.0.0/a.md', 'forge.lock', 'logs/keep.jsonl'])
+    await symlink(outside, join(root, '.crucible', 'forge'), process.platform === 'win32' ? 'junction' : 'dir')
+
+    await expect(removeForgeFiles(root, paths)).rejects.toThrow('symlink/reparse point below root')
+
+    for (const file of ['plugins/p/1.0.0/a.md', 'forge.lock', 'logs/keep.jsonl'])
+      expect(readFileSync(join(outside, file), 'utf8')).toBe('x')
+    expect(existsSync(join(root, '.crucible/forge.config.yaml'))).toBe(true)
+    expect(existsSync(join(root, '.crucible/sync-state.json'))).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'names a directory it cannot list instead of treating it as empty',
+    async () => {
+      const root = getDir()
+      await seed(root, ['.crucible/forge.config.yaml', '.crucible/other-tool.json'])
+      await chmod(join(root, '.crucible'), 0o300)
+      try {
+        expect(await removeForgeFiles(root, paths)).toEqual({left: [], unreadable: ['.crucible (EACCES)']})
+        expect(existsSync(join(root, '.crucible/forge.config.yaml'))).toBe(false)
+      } finally {
+        await chmod(join(root, '.crucible'), 0o700)
+      }
+      expect(readFileSync(join(root, '.crucible/other-tool.json'), 'utf8')).toBe('x')
+    },
+  )
 })

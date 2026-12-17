@@ -11,12 +11,15 @@ export const UNINSTALL_MESSAGES = {
   schedulerNotInstalled: 'Scheduler: not installed (skipped).',
   syncedFilesRemoved: (count: number) => `Removed ${count} synced file(s).`,
   syncedFilesNone: 'No synced files to remove.',
+  syncedFilesFailed: (count: number) => `Could not remove ${count} synced file(s); they are still on disk.`,
   preexistingKept: (paths: string[]) =>
     `Kept ${paths.length} synced file(s) that were there before forge first synced them: ${paths.join(', ')}`,
   ownedKeysRemoved: (count: number) => `Removed forge-owned keys from ${count} settings file(s).`,
   ownedKeyKept: (key: string) => `Kept ${key}: it was changed outside forge.`,
   configRemoved: "Removed forge's config, state and plugin cache.",
   crucibleKept: (paths: string[]) => `Kept files forge does not remove on uninstall: ${paths.join(', ')}`,
+  crucibleUnreadable: (dirs: string[]) =>
+    `Could not list ${dirs.join(', ')} to check what is left; it may still hold files forge did not remove.`,
   done: 'Forge has been uninstalled from this project.',
   cancelled: 'Uninstall cancelled.',
 } as const

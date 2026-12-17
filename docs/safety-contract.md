@@ -59,11 +59,12 @@ path; a credential header warns.
 - Disabled harnesses retain their files and state. Stale locally edited and legacy-unknown targets obey the same
   conflict policy as updates. Untracked files and generated backups are not discovered for cleanup.
 - A target that already exists when sync first tracks it is recorded `preexisting: true` (state v3, written only
-  when true). Forge never deletes such a file: `forge uninstall` and `forge source remove` keep it, and a sync whose
-  source drops it reports it `(removed from source; kept, it existed before forge)` and stops tracking it.
-  `forge uninstall` removes forge's config, state, plugin locks, caches and compile manifests under `.crucible`,
-  and the directory only once it is empty; machine-wide logs, reports and telemetry under `~/.crucible/forge/` and
-  other files stay.
+  when true). Forge never deletes such a file: `forge uninstall` and `forge source remove` keep it and stop tracking
+  it, and a sync whose source drops it reports it `(removed from source; kept, it existed before forge)` and stops
+  tracking it. `forge uninstall` removes forge's config, state, plugin locks, caches and compile manifests under
+  `.crucible`, and the directory only once it is empty; machine-wide logs, reports and telemetry under
+  `~/.crucible/forge/` and other files stay, and a directory it cannot list is named rather than reported empty.
+  Before the prompt it refuses any path to remove that leads through a symlink or reparse point below the root.
 - Different existing backups, target/backup/metadata collisions, file ancestors, and separator/case/Unicode-NFC
   aliases block the complete plan on every OS. Move the conflicting file deliberately before retrying a dry-run.
   Conservative Unicode case folding also rejects native sigma/final-sigma and expanding case equivalents.

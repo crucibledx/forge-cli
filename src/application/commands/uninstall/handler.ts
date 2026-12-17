@@ -4,6 +4,7 @@ import {isKeyedEntry} from '@domain/sync/state'
 import * as prompts from '@infrastructure/cli/prompts'
 import * as renderer from '@infrastructure/cli/renderer'
 import {loadProjectConfig, loadSyncState, removeForgeFiles} from '@infrastructure/config'
+import {createConfinement} from '@infrastructure/fs/confinement'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
 import {COMPILE_MANIFEST_DIRS, PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS} from '@infrastructure/plugins'
@@ -37,6 +38,9 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   // Unreadable or ambiguous tracked state must refuse before the prompt and before any scheduler or file change.
   const syncState = await loadSyncState(projectRoot)
   await planOwnedKeyRemoval(projectRoot, syncState)
+  // So must a path to remove that leads through a symlink below the project root: the removal would land outside it.
+  const confinement = await createConfinement(projectRoot)
+  for (const path of [...FORGE_PATHS, ...createdFiles(syncState)]) await confinement.resolve(path)
 
   prompts.intro(M.intro)
 
@@ -65,9 +69,10 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   await removeSyncedFiles(projectRoot, syncState)
 
   // 4. Remove forge's own files under .crucible, and the directory once nothing else is in it
-  const left = await removeForgeFiles(projectRoot, FORGE_PATHS)
+  const {left, unreadable} = await removeForgeFiles(projectRoot, FORGE_PATHS)
   renderer.renderSuccess(M.configRemoved)
   if (left.length) renderer.renderDim(M.crucibleKept(left))
+  if (unreadable.length) renderer.renderWarning(M.crucibleUnreadable(unreadable))
 
   logger.info('uninstall completed', {projectRoot})
   prompts.outro(M.done)
@@ -90,15 +95,22 @@ async function uninstallScheduler(projectRoot: string): Promise<void> {
   }
 }
 
+const createdFiles = (syncState: SyncState): string[] =>
+  Object.entries(syncState.files)
+    .filter(([, entry]) => !isKeyedEntry(entry) && !entry.preexisting)
+    .map(([path]) => path)
+
 async function removeSyncedFiles(projectRoot: string, syncState: SyncState): Promise<void> {
-  const files = Object.entries(syncState.files).filter(([, entry]) => !isKeyedEntry(entry))
-  const created = files.filter(([, entry]) => !entry.preexisting).map(([path]) => path)
-  const kept = files.filter(([, entry]) => entry.preexisting).map(([path]) => path)
+  const created = createdFiles(syncState)
+  const kept = Object.entries(syncState.files)
+    .filter(([, entry]) => !isKeyedEntry(entry) && entry.preexisting)
+    .map(([path]) => path)
 
   if (created.length === 0) renderer.renderDim(M.syncedFilesNone)
   else {
-    const {cleaned} = await deleteSourceFiles(projectRoot, created)
+    const {cleaned, errors} = await deleteSourceFiles(projectRoot, created)
     renderer.renderSuccess(M.syncedFilesRemoved(cleaned))
+    if (errors) renderer.renderWarning(M.syncedFilesFailed(errors))
   }
   if (kept.length) renderer.renderDim(M.preexistingKept(kept.sort()))
 }

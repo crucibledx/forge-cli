@@ -5,6 +5,7 @@
 import {beforeEach, describe, expect, it, mock} from 'bun:test'
 
 import type {ProjectConfig, Source} from '@domain/config/types'
+import type {SyncState} from '@domain/sync/state'
 
 import {SOURCE_MESSAGES as M} from './source'
 
@@ -12,6 +13,8 @@ import {SOURCE_MESSAGES as M} from './source'
 
 let promptResponses: Record<string, unknown> = {}
 let mockSourceByType: Record<string, Source> = {}
+let syncState: SyncState = {lastSync: '', files: {}}
+let writtenStates: SyncState[] = []
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
@@ -35,8 +38,10 @@ mock.module('@infrastructure/cli/renderer', () => ({
 }))
 
 mock.module('@infrastructure/config', () => ({
-  loadSyncState: async () => ({lastSync: '', files: {}}),
-  writeSyncState: async () => {},
+  loadSyncState: async () => syncState,
+  writeSyncState: async (_root: string, state: SyncState) => {
+    writtenStates.push(state)
+  },
 }))
 
 mock.module('@infrastructure/cli/prompts', () => ({
@@ -59,6 +64,8 @@ mock.module('@infrastructure/cli/prompts', () => ({
 beforeEach(() => {
   promptResponses = {}
   mockSourceByType = {}
+  syncState = {lastSync: '', files: {}}
+  writtenStates = []
 })
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -134,5 +141,44 @@ describe('sourceSection', () => {
     const {sourceSection} = await import('./source')
     const result = await sourceSection.edit(config, '/fake')
     expect(result.harnesses).toEqual(config.harnesses)
+  })
+
+  describe('removing a source with files that were there before forge', () => {
+    const config: ProjectConfig = {...baseConfig, sources: [{name: 'default', type: 'git', url: 'u', branch: 'main'}]}
+    const remove = (cleanAnswer?: boolean) => {
+      promptResponses = {
+        [M.action]: ['remove', 'done'],
+        [M.removeWhich]: 'default',
+        [M.confirmRemove('default')]: true,
+        ...(cleanAnswer === undefined ? {} : {[M.cleanFiles(1)]: cleanAnswer}),
+      }
+    }
+
+    it('stops tracking them when the source has nothing to delete', async () => {
+      syncState = {
+        lastSync: '',
+        files: {'.factory/droids/mine.md': {hash: 'a', sourceName: 'default', preexisting: true}},
+      }
+      remove()
+      const {sourceSection} = await import('./source')
+      await sourceSection.edit(config, '/fake')
+      expect(writtenStates).toEqual([{lastSync: '', files: {}}])
+    })
+
+    it('stops tracking them and keeps created files tracked when cleanup is declined', async () => {
+      syncState = {
+        lastSync: '',
+        files: {
+          '.claude/rules/deploy.md': {hash: 'b', sourceName: 'default'},
+          '.factory/droids/mine.md': {hash: 'a', sourceName: 'default', preexisting: true},
+        },
+      }
+      remove(false)
+      const {sourceSection} = await import('./source')
+      await sourceSection.edit(config, '/fake')
+      expect(writtenStates).toEqual([
+        {lastSync: '', files: {'.claude/rules/deploy.md': {hash: 'b', sourceName: 'default'}}},
+      ])
+    })
   })
 })
