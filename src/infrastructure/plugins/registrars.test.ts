@@ -6,7 +6,11 @@ import {PLUGIN_REGISTRARS, registerDroidSettings} from './registrars'
 
 describe('AC-18 droid plugin capability', () => {
   it('declares the factory emitter and the droid-settings registrar', () => {
-    expect(droid.plugin).toEqual({emit: 'factory', register: 'droid-settings', installNote: 'installs on next start'})
+    expect(droid.plugin).toEqual({
+      emit: 'factory',
+      register: 'droid-settings',
+      installNote: 'reads it from settings; sync checks whether Droid installed it',
+    })
     expect(PLUGIN_REGISTRARS['droid-settings']).toBe(registerDroidSettings)
   })
 })
