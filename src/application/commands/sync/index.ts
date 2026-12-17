@@ -13,7 +13,8 @@ export const syncCommand: SyncCommandDefinition = {
     {flags: '--silent', description: 'Suppress all output (for scheduled runs)', defaultValue: false},
     {
       flags: '--force',
-      description: 'Overwrite forge-owned files and settings keys that were changed outside forge',
+      description:
+        'Overwrite forge-owned files and settings keys that were changed outside forge, and enable plugins another marketplace already enables',
       defaultValue: false,
     },
   ],

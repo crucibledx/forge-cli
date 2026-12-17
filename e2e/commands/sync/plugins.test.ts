@@ -330,33 +330,102 @@ describe('forge sync — Droid plugin delivery', () => {
     expect(output).toContain('Plugins (user scope, marketplace crucible-forge-user)')
   })
 
-  it('warns when the settings file already enables the plugin from another marketplace (#109)', async () => {
+  it('blocks enabling a plugin another marketplace already enables unless --force, then warns (#109, #132)', async () => {
+    const home = getDir()
+    const plugin = join(home, 'plugin')
+    await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
+    await writeConfig(home, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
+    await mkdir(join(home, '.factory'), {recursive: true})
+    const userSettings = '{"enabledPlugins": {"hello@factory-loop": true}}\n'
+    await writeFile(join(home, '.factory/settings.json'), userSettings)
+    const already =
+      'Droid already enables plugin "hello" from another marketplace ("hello@factory-loop" in ~/.factory/settings.json); '
+    const fix = `To keep only forge's copy, set enabledPlugins["hello@factory-loop"] to false in ~/.factory/settings.json.`
+    const blocked = `${already}enabling forge's "hello@crucible-forge-user" as well would make Droid load two copies. ${fix}`
+    const warning = `${already}with forge's "hello@crucible-forge-user" as well, Droid loads two copies. ${fix}`
+    const sync = (...args: string[]) => runCommand(home, '--global', ['sync', ...args], {HOME: home})
+    const flat = (output: string) => output.replace(/\s+/g, ' ')
+
+    for (const args of [['--dry-run'], []]) {
+      const {exitCode, output} = await sync(...args)
+      expect(exitCode).toBe(1)
+      expect(flat(output)).toContain(blocked)
+      expect(flat(output)).toContain('or run `forge sync --force`')
+    }
+    expect(await readFile(join(home, '.factory/settings.json'), 'utf8')).toBe(userSettings)
+    expect(existsSync(join(home, '.crucible/forge/forge.lock'))).toBe(false)
+
+    for (const args of [['--force', '--dry-run'], ['--force']]) {
+      const {exitCode, output} = await sync(...args)
+      expect(exitCode).toBe(0)
+      expect(flat(output)).toContain(warning)
+    }
+    const settings = await readJson(join(home, '.factory/settings.json'))
+    expect(settings.enabledPlugins).toEqual({'hello@factory-loop': true, 'hello@crucible-forge-user': true})
+
+    // Forge's copy is enabled now, so a later sync (a scheduled one included) has nothing new to enable: warn only.
+    const later = await sync()
+    expect(later.exitCode).toBe(0)
+    expect(flat(later.output)).toContain(warning)
+
+    settings.enabledPlugins['hello@factory-loop'] = false
+    await writeFile(join(home, '.factory/settings.json'), JSON.stringify(settings, null, 2))
+    const after = await sync('--dry-run')
+    expect(after.exitCode).toBe(0)
+    expect(after.output).not.toContain('already enables plugin')
+  })
+
+  it("lets a user sync through when Droid's local settings keep forge's copy off (#132)", async () => {
     const home = getDir()
     const plugin = join(home, 'plugin')
     await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
     await writeConfig(home, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
     await mkdir(join(home, '.factory'), {recursive: true})
     await writeFile(join(home, '.factory/settings.json'), '{"enabledPlugins": {"hello@factory-loop": true}}\n')
-    const warning =
-      'Droid already enables plugin "hello" from another marketplace ("hello@factory-loop" in ~/.factory/settings.json); ' +
-      `with forge's "hello@crucible-forge-user" as well, Droid loads two copies. To keep only forge's copy, set ` +
-      'enabledPlugins["hello@factory-loop"] to false in ~/.factory/settings.json.'
+    const local = '{"enabledPlugins": {"hello@crucible-forge-user": false}}\n'
+    await writeFile(join(home, '.factory/settings.local.json'), local)
 
-    const preview = await runCommand(home, '--global', ['sync', '--dry-run'], {HOME: home})
-    expect(preview.exitCode).toBe(0)
-    expect(preview.output.replace(/\s+/g, ' ')).toContain(warning)
-
-    const {exitCode, output} = await runCommand(home, '--global', ['sync'], {HOME: home})
-    expect(exitCode).toBe(0)
-    expect(output.replace(/\s+/g, ' ')).toContain(warning)
+    // forge writes its key into settings.json; settings.local.json wins, so Droid still loads one copy.
+    for (const args of [['--dry-run'], [], []]) {
+      const {exitCode, output} = await runCommand(home, '--global', ['sync', ...args], {HOME: home})
+      expect(exitCode).toBe(0)
+      expect(output).not.toContain('already enables plugin')
+    }
     const settings = await readJson(join(home, '.factory/settings.json'))
     expect(settings.enabledPlugins).toEqual({'hello@factory-loop': true, 'hello@crucible-forge-user': true})
+    expect(await readFile(join(home, '.factory/settings.local.json'), 'utf8')).toBe(local)
+  })
 
-    settings.enabledPlugins['hello@factory-loop'] = false
-    await writeFile(join(home, '.factory/settings.json'), JSON.stringify(settings, null, 2))
-    const after = await runCommand(home, '--global', ['sync', '--dry-run'], {HOME: home})
-    expect(after.exitCode).toBe(0)
-    expect(after.output).not.toContain('already enables plugin')
+  it('checks Droid user and project settings, local over shared and project over user, in a project sync (#132)', async () => {
+    const dir = getDir()
+    const home = join(dir, 'home')
+    const proj = join(dir, 'proj')
+    const plugin = join(dir, 'plugin')
+    await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
+    await writeConfig(proj, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
+    await mkdir(join(home, '.factory'), {recursive: true})
+    await writeFile(join(home, '.factory/settings.json'), '{"enabledPlugins": {"hello@factory-loop": false}}\n')
+    await writeFile(join(home, '.factory/settings.local.json'), '{"enabledPlugins": {"hello@factory-loop": true}}\n')
+    const sync = () => runCommand(proj, 'sync', ['--dry-run'], {HOME: home})
+
+    const user = await sync()
+    expect(user.exitCode).toBe(1)
+    expect(user.output.replace(/\s+/g, ' ')).toContain('("hello@factory-loop" in ~/.factory/settings.local.json)')
+
+    await mkdir(join(proj, '.factory'), {recursive: true})
+    await writeFile(join(proj, '.factory/settings.json'), '{"enabledPlugins": {"hello@factory-loop": false}}\n')
+    const overridden = await sync()
+    expect(overridden.exitCode).toBe(0)
+    expect(overridden.output).not.toContain('already enables plugin')
+
+    await writeFile(
+      join(proj, '.factory/settings.json'),
+      '{"enabledPlugins": {"other@x": true, "hello@factory-loop": true}}\n',
+    )
+    const project = await sync()
+    expect(project.exitCode).toBe(1)
+    expect(project.output.replace(/\s+/g, ' ')).toContain('("hello@factory-loop" in .factory/settings.json)')
+    expect(existsSync(join(proj, '.factory/settings.local.json'))).toBe(false)
   })
 
   it.skipIf(process.platform === 'win32').each(['settings file', '.factory folder'])(

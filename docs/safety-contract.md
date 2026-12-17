@@ -31,9 +31,10 @@ BR-11 amends this contract with new rows instead of re-scoping BR-02..06. Its ac
   itself), replaced whole, appended when new, and never matched by index. Duplicate or missing identities in an owned
   array, and an unparseable file, block the plan with a named error.
 - **Drift.** An owned key whose value no longer matches its recorded hash, or a user value at a forge-owned key,
-  blocks the whole plan. `forge sync --force` overwrites drifted forge-owned files and keys, and nothing else; it wins
-  over `local_conflict_strategy` for the run, the plan lists every override, and `backup: true` keeps a `.bak` of a
-  file whose keys it overrode. `--dry-run` lists the same overrides without writing.
+  blocks the whole plan. `forge sync --force` overwrites drifted forge-owned files and keys; its only other effect is
+  letting sync enable a plugin another marketplace already enables (`docs/plugins.md`). It wins over
+  `local_conflict_strategy` for the run, the plan lists every override, and `backup: true` keeps a `.bak` of a file
+  whose keys it overrode. `--dry-run` lists the same overrides without writing.
 - **Cleanup removes owned keys only.** Keys forge no longer declares are removed regardless of `keep_local`; the
   shared file stays. `forge uninstall` removes owned keys and keeps keys changed outside forge, with a warning.
 - **State persistence.** State v3 entries for keyed files carry `ownedKeys` (key path → sha256 of the canonical

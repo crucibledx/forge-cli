@@ -73,6 +73,23 @@ describe('forge compile writes nothing (AC-7)', () => {
     expect(await snapshot(dir)).toEqual(synced)
   })
 
+  it('reports a plugin another marketplace already enables instead of refusing, as only sync enables it', async () => {
+    const {dir, home, compile} = await setup(['droid'])
+    await mkdir(join(home, '.factory'), {recursive: true})
+    await writeFile(join(home, '.factory/settings.json'), '{"enabledPlugins": {"hello@factory-loop": true}}\n')
+    const before = await snapshot(dir)
+    const refusal = 'would make Droid load two copies'
+    for (const args of [[], ['--json'], ['--explain', 'hello/skill/hello']]) {
+      const {exitCode, output} = await compile(...args)
+      expect([args, exitCode, output]).toEqual([args, 0, expect.not.stringContaining(refusal)])
+    }
+    // Nothing is locked yet, so --check fails for that reason alone.
+    const check = await compile('--check')
+    expect(check.output).toContain('hello: not in the lock yet')
+    expect(check.output).not.toContain(refusal)
+    expect(await snapshot(dir)).toEqual(before)
+  })
+
   it('resolves an uncached git source into temporary storage only', async () => {
     const dir = getDir()
     const proj = join(dir, 'proj')

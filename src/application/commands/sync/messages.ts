@@ -19,6 +19,21 @@ export const priorityHintLines = (harness: string, plugins: ReadonlyArray<{plugi
   `  priority: [${plugins.map(({plugin}) => plugin).join(', ')}]   # under compile:`,
 ]
 
+interface DuplicateMessage {
+  harness: string
+  plugin: string
+  enabledKey: string
+  forgeKey: string
+  file: string
+  otherHarnesses: readonly string[]
+}
+
+const duplicateFix = (d: DuplicateMessage) =>
+  `To keep only forge's copy, set enabledPlugins["${d.enabledKey}"] to false in ${d.file}` +
+  (d.otherHarnesses.length
+    ? `; to keep only the other copy, set harnesses: [${d.otherHarnesses.join(', ')}] on plugin "${d.plugin}" in the forge config.`
+    : '.')
+
 export const SYNC_MESSAGES = {
   errors: {
     ...SHARED_MESSAGES.errors,
@@ -76,20 +91,14 @@ export const SYNC_MESSAGES = {
     notInManifest: (plugin: string, harness: string) =>
       `${plugin} does not list ${harness} in its forge.harnesses; not delivered`,
     removed: 'removed',
-    duplicateEnabled: (d: {
-      harness: string
-      plugin: string
-      enabledKey: string
-      forgeKey: string
-      file: string
-      otherHarnesses: readonly string[]
-    }) =>
+    duplicateEnabled: (d: DuplicateMessage) =>
       `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
-      `with forge's "${d.forgeKey}" as well, ${d.harness} loads two copies. To keep only forge's copy, set ` +
-      `enabledPlugins["${d.enabledKey}"] to false in ${d.file}` +
-      (d.otherHarnesses.length
-        ? `; to keep only the other copy, set harnesses: [${d.otherHarnesses.join(', ')}] on plugin "${d.plugin}" in the forge config.`
-        : '.'),
+      `with forge's "${d.forgeKey}" as well, ${d.harness} loads two copies. ${duplicateFix(d)}`,
+    duplicateBlocked: (d: DuplicateMessage) =>
+      `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
+      `enabling forge's "${d.forgeKey}" as well would make ${d.harness} load two copies. ${duplicateFix(d)}`,
+    duplicateBlockedHint:
+      "Apply one of those fixes and sync again, or run `forge sync --force` to enable forge's copy next to the other one.",
     nodeRequired: (plugins: string) =>
       `the generated Droid rules hook of ${plugins} spawns "node", but node is not on PATH on this machine`,
     nodeRequiredHint:

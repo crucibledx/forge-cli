@@ -144,7 +144,7 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 | `forge init`              | Interactive wizard — detect tools, configure sources (Unreleased: `--yes`)        |
 | `forge sync`              | Fetch, transform, and place files for each harness                                |
 | `forge sync --dry-run`    | Preview all changes without writing                                               |
-| `forge sync --force`      | Unreleased: overwrite forge-owned files and keys edited locally                   |
+| `forge sync --force`      | Unreleased: overwrite edited forge-owned files and keys; allow duplicate plugins  |
 | `forge status`            | Show drift between last sync and filesystem                                       |
 | `forge health`            | SLI dashboard — sync frequency, drift, reachability                               |
 | `forge config`            | Interactive config editor                                                         |
