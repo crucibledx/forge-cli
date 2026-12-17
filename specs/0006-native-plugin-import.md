@@ -416,9 +416,10 @@ release (#138) with its own rows; until then §1 rejects it.
   path (`droids/ → Droid droids, Claude Code agents`; `mcp.json → .mcp.json`; `hooks.json → hooks/hooks.json`), then
   the portability report.
 - Part 2: `validate` ends with one summary line per harness, for example `claude-code: 5 agents (2 approximated),
-  1 hook (approximated: commandRegex mapped to if)`. Part 3: when one hooks file has groups handled differently, the
-  reasons join with `; ` in the order mapped, removed, dropped: `1 hook (approximated: commandRegex mapped to if;
-  warning: commandRegex removed)`. A `local` path under `~/.claude/plugins/` or
+  1 hook (warning: commandRegex removed)`. Part 3: a mapped group reads `1 hook (approximated: commandRegex mapped to
+  if)`; when one hooks file has groups handled differently, the reasons join with `; ` in the order mapped, removed,
+  dropped: `1 hook (approximated: commandRegex mapped to if; warning: commandRegex removed)`. A `local` path under
+  `~/.claude/plugins/` or
   `~/.factory/plugins/cache/` warns: `<path> is a harness's installed copy (renamed on install); point forge at the plugin's source`.
 - `forge sync`'s plan and report show `(<layout> layout)` after each native plugin's name.
 - Part 3: `validate` shows a synthesized version as `version: 0.0.0+content-<h> (synthesized: <m> has no
