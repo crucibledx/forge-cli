@@ -5,7 +5,7 @@
  */
 
 import {existsSync} from 'node:fs'
-import {chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile} from 'node:fs/promises'
+import {chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile} from 'node:fs/promises'
 import {delimiter, join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -29,6 +29,19 @@ const getDir = useTmpDir('forge-sync-plugins')
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const readJson = async (path: string): Promise<any> => JSON.parse(await readFile(path, 'utf8'))
+
+/**
+ * Backdates a file and returns a probe of its bytes and mtime. The backdated mtime makes "not rewritten"
+ * observable on filesystems whose mtime resolution is coarser than the time between two syncs.
+ */
+const freeze = async (path: string) => {
+  const past = new Date('2020-01-01T00:00:00Z')
+  await utimes(path, past, past)
+  const probe = async () => ({bytes: await readFile(path, 'utf8'), mtimeMs: (await stat(path)).mtimeMs})
+  const before = await probe()
+  expect(before.mtimeMs).toBe(past.getTime())
+  return {before, probe}
+}
 
 const pluginsBlock = (...entries: string[]) => `plugins:\n${entries.join('\n')}\n`
 const localPlugin = (path: string, extra = '') =>
@@ -672,6 +685,11 @@ describe('forge sync — Droid plugin delivery', () => {
     const homeCatalog = await readJson(join(home, '.crucible/forge/plugins/.factory-plugin/marketplace.json'))
     expect(homeCatalog.name).toBe('crucible-forge-user')
 
+    // An unchanged second user-scope sync writes nothing to ~/.factory/settings.json.
+    const userSettings = await freeze(join(home, '.factory/settings.json'))
+    expect((await runCommand(projA, '--global', ['sync'], {HOME: home})).exitCode).toBe(0)
+    expect(await userSettings.probe()).toEqual(userSettings.before)
+
     // Removing one project's plugin leaves the other project's and the user scope's keys untouched.
     await writeConfig(projA, buildConfigYaml({assistants: ['droid'], localSource: {path: join(projA, 'src')}}))
     expect((await runSync(projA)).exitCode).toBe(0)
@@ -732,11 +750,13 @@ describe('forge sync — compile (spec 0005 §1, §2, §5)', () => {
       await readFile(join(plugin, 'skills', 'hello', 'SKILL.md'), 'utf8'),
     )
 
-    // A second sync is a no-op: no compile lines, no writes.
+    // A second sync is a no-op: no compile lines, no writes. The keyed merge leaves the settings file alone.
+    const settings = await freeze(join(proj, '.factory', 'settings.local.json'))
     const second = await runSync(proj)
     expect(second.exitCode).toBe(0)
     expect(second.output).not.toContain('compiles plugins')
     expect(second.output).not.toContain('recompiled')
+    expect(await settings.probe()).toEqual(settings.before)
   })
 
   it('shows the v0.8 upgrade line once, then never again', async () => {
