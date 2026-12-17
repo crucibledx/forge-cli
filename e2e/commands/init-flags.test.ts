@@ -1,0 +1,138 @@
+/**
+ * E2E tests for `forge init` and `forge uninstall` without prompts (#133): stdin is not a terminal in `runCommand`,
+ * so any prompt these flags leave unanswered fails the run.
+ */
+
+import {existsSync} from 'node:fs'
+import {mkdir} from 'node:fs/promises'
+import {join} from 'node:path'
+
+import {describe, expect, it} from 'bun:test'
+
+import {buildConfigYaml, writeConfig, writeSourceTree} from '@e2e/fixtures'
+import {
+  configFilePath,
+  crucibleDirPath,
+  INIT_MESSAGES as M,
+  readConfig,
+  readConfigRaw,
+  runCommand,
+  runInit,
+  TIMEOUT_MS,
+  UNINSTALL_MESSAGES as UM,
+  useTmpDir,
+} from '@e2e/framework'
+
+const getDir = useTmpDir('forge-init-flags')
+const GIT_URL = 'git@github.com:org/ai-configs.git'
+
+describe('forge init without prompts', () => {
+  it(
+    'writes the config from --harness and --source with --yes, asking nothing and not syncing',
+    async () => {
+      const dir = getDir()
+      const {exitCode, output} = await runInit(dir, ['--yes', '--harness', 'droid,claude-code', '--source', GIT_URL])
+      expect(exitCode).toBe(0)
+      expect(output).toContain('Harnesses: droid, claude-code')
+      expect(output).toContain(M.outro)
+      const config = await readConfig(dir)
+      expect(config.harnesses).toEqual([
+        {id: 'droid', enabled: true},
+        {id: 'claude-code', enabled: true},
+      ])
+      expect(config.sources).toEqual([{name: 'default', type: 'git', url: GIT_URL, branch: 'main'}])
+      expect(config.sync).toBeUndefined()
+      expect(config.telemetry).toBeUndefined()
+      expect(existsSync(join(dir, '.crucible', 'state.json'))).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'sets up a local source that forge sync then delivers',
+    async () => {
+      const dir = getDir()
+      const proj = join(dir, 'proj')
+      const source = join(dir, 'shared')
+      await mkdir(proj, {recursive: true})
+      await writeSourceTree(source, {skills: {deploy: {'SKILL.md': '---\nname: deploy\n---\n\n# Deploy\n'}}})
+
+      const init = await runInit(proj, ['--yes', '--harness', 'claude-code', '--source', source])
+      expect(init.exitCode).toBe(0)
+      expect((await readConfig(proj)).sources).toEqual([{name: 'default', type: 'local', path: source}])
+
+      const sync = await runCommand(proj, 'sync')
+      expect(sync.exitCode).toBe(0)
+      expect(existsSync(join(proj, '.claude/skills/deploy/SKILL.md'))).toBe(true)
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'enables the detected harnesses with --yes alone and adds no source',
+    async () => {
+      const dir = getDir()
+      await mkdir(join(dir, '.cursor'), {recursive: true})
+      await Bun.write(join(dir, '.cursor', 'rule.mdc'), 'rule')
+      const {exitCode, output} = await runInit(dir, ['--yes'])
+      expect(exitCode).toBe(0)
+      expect(output).toContain(M.outroNoSource)
+      const config = await readConfig(dir)
+      expect(config.harnesses).toEqual([{id: 'cursor', enabled: true}])
+      expect(config.sources).toEqual([])
+    },
+    TIMEOUT_MS,
+  )
+
+  it.each([
+    [['--yes'], M.flags.noHarness],
+    [['--yes', '--harness', 'droid,nope'], M.flags.unknownHarness('nope')],
+    [['--yes', '--harness', 'droid', '--source', 'org/ai-configs'], M.flags.badSource('org/ai-configs')],
+    [['--harness', 'droid'], `Cannot ask "${M.source.addSource}": stdin is not a terminal`],
+  ])(
+    'fails with %p and writes no config',
+    async (args, message) => {
+      const dir = getDir()
+      const {exitCode, output} = await runInit(dir, args)
+      expect(exitCode).toBe(1)
+      expect(output.replace(/\s+/g, ' ')).toContain(message)
+      expect(existsSync(configFilePath(dir))).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'keeps an existing config unless --force is given',
+    async () => {
+      const dir = getDir()
+      await writeConfig(dir, buildConfigYaml({assistants: ['cursor']}))
+      const before = await readConfigRaw(dir)
+      const args = ['--yes', '--harness', 'droid']
+
+      const kept = await runInit(dir, args)
+      expect(kept.exitCode).toBe(0)
+      expect(kept.output).toContain(M.configExists)
+      expect(await readConfigRaw(dir)).toBe(before)
+
+      expect((await runInit(dir, [...args, '--force'])).exitCode).toBe(0)
+      expect((await readConfig(dir)).harnesses).toEqual([{id: 'droid', enabled: true}])
+    },
+    TIMEOUT_MS,
+  )
+})
+
+describe('forge uninstall --yes', () => {
+  it(
+    'removes forge without asking',
+    async () => {
+      const dir = getDir()
+      await writeConfig(dir, buildConfigYaml({assistants: ['cursor']}))
+      const {exitCode, output} = await runCommand(dir, 'uninstall', ['--yes'])
+      expect(exitCode).toBe(0)
+      expect(output).not.toContain(UM.confirm)
+      expect(output).toContain(UM.done)
+      expect(existsSync(crucibleDirPath(dir))).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
+})
