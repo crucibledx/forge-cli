@@ -2,7 +2,7 @@ import {parse as parseYaml} from 'yaml'
 
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {MANIFEST_PATHS, nativeContext, nativeSlot} from './native'
+import {MANIFEST_PATHS, NATIVE_MESSAGES, nativeContext, nativeSlot} from './native'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
 import {FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, PLUGIN_LAYOUTS, VENDOR_NAMESPACES} from './types'
 
@@ -32,10 +32,11 @@ interface Slot {
 function classify(rel: string): Slot | undefined {
   const parts = rel.split('/')
   const [top, second] = parts
-  if (parts.length === 1) return SINGLE_FILES[top] && {kind: SINGLE_FILES[top], name: SINGLE_FILES[top], root: top}
+  if (parts.length === 1)
+    return Object.hasOwn(SINGLE_FILES, top) ? {kind: SINGLE_FILES[top], name: SINGLE_FILES[top], root: top} : undefined
   if (top === 'skills' && parts.length >= 3) return {kind: K.SKILL, name: second, root: `skills/${second}`}
   if (top === 'hooks') return {kind: K.HOOK, name: 'hooks', root: 'hooks'}
-  const kind = MARKDOWN_DIRS[top]
+  const kind = Object.hasOwn(MARKDOWN_DIRS, top) ? MARKDOWN_DIRS[top] : undefined
   if (kind && parts.length === 2 && second.endsWith('.md')) return {kind, name: second.slice(0, -3), root: rel}
 }
 
@@ -51,18 +52,28 @@ function isPathScoped(content: Uint8Array): boolean {
   }
 }
 
+/**
+ * Components per layer. A native file can map to a component an explicit layer folder already defines (`mcp.json`
+ * and `dev.crucibledx.forge/mcp.json`); that is an error in `errors`, and only the first root's files are kept.
+ */
 function groupLayers(
   files: PluginFile[],
   warnings: string[],
   layout: PluginLayout,
+  errors: string[] = [],
 ): Map<string, Map<string, PluginComponent>> {
   const misplaced = new Set<string>()
+  const collided = new Set<string>()
   const layers = new Map<string, Map<string, PluginComponent>>()
-  const add = (origin: string, slot: Slot, root: string, file: PluginFile) => {
+  const add = (origin: string, slot: Slot, root: string, file: PluginFile, diskPath = file.path) => {
     const layer = layers.get(origin) ?? layers.set(origin, new Map()).get(origin)!
     const key = `${slot.kind}:${slot.name}`
     const component = layer.get(key) ?? layer.set(key, {...slot, origin, root, files: []}).get(key)!
-    component.files.push(file)
+    if (component.root === root) component.files.push(file)
+    else if (!collided.has(`${component.root}\0${root}`)) {
+      collided.add(`${component.root}\0${root}`)
+      errors.push(NATIVE_MESSAGES.collision(diskPath, component.root, slot.kind, slot.name))
+    }
   }
   const native = layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? undefined : {layout, context: nativeContext(files)}
   for (const file of files) {
@@ -73,7 +84,7 @@ function groupLayers(
       if (typeof mapped === 'string') warnings.push(mapped)
       else if (mapped) {
         const {origin: layer, path, ...slot} = mapped
-        add(layer, slot, slot.root, path ? {...file, path} : file)
+        add(layer, slot, slot.root, path ? {...file, path} : file, file.path)
       }
       continue
     }
@@ -100,12 +111,16 @@ function groupLayers(
   return layers
 }
 
-/** Every component of every layer, including those each harness's view overrides. */
+/**
+ * Every component of every layer, including those each harness's view overrides. Files that define a component a
+ * second time, from another root of the same layer, are reported in `errors`.
+ */
 export function layerComponents(
   files: PluginFile[],
   layout: PluginLayout = PLUGIN_LAYOUTS.AGENT_PLUGINS,
+  errors: string[] = [],
 ): PluginComponent[] {
-  return [...groupLayers(files, [], layout).values()].flatMap((layer) => [...layer.values()])
+  return [...groupLayers(files, [], layout, errors).values()].flatMap((layer) => [...layer.values()])
 }
 
 /**

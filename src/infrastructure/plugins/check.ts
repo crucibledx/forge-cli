@@ -89,7 +89,7 @@ export function checkPluginFiles(files: PluginFile[]): PluginCheck {
   for (const file of files)
     if (file.path.startsWith('forge/'))
       errors.push(`${file.path}: the forge/ directory is reserved for forge-generated plugin files`)
-  for (const component of layerComponents(files, layout)) {
+  for (const component of layerComponents(files, layout, errors)) {
     const suffix = JSON_FILES[component.kind]
     if (suffix === undefined) continue
     const file = component.files.find((candidate) => candidate.path === component.root + suffix)!
