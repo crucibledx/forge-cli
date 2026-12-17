@@ -366,7 +366,7 @@ jobs:
 
           cat > forge.rb <<FORMULA
           class Forge < Formula
-            desc "AI development environment setup & config sync CLI"
+            desc "One source of truth for every AI tool your team uses"
             homepage "https://github.com/${REPO}"
             version "${VERSION}"
             license "MIT"
