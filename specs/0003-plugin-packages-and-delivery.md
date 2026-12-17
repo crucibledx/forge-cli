@@ -269,8 +269,10 @@ harnesses:
   `{"version": 1, "droid": "<absolute path>", "plugins": {"<name>": "<outputs.droid hash>"}}`: what forge last
   activated and the `droid` it used. It records what Droid did after the commit, so it lives outside the transaction
   and outside state. Forge writes it atomically (temporary file, then rename) after each successful command:
-  `install` and `update` set the plugin's entry, `uninstall` deletes it. A missing record, or one that is unreadable
-  or has another `version`, reads as empty; an unreadable one also warns. The dry run reads it.
+  `install` and `update` set the plugin's entry, `uninstall` deletes it. Forge deletes the record itself only once it
+  has no entries and no teardown command is pending (see "Leaving `cli`"), so a failed or skipped command keeps it and
+  the next sync retries. A missing record, or one that is unreadable or has another `version`, reads as empty; an
+  unreadable one also warns. The dry run reads it.
 - **Finding `droid`.** Through the PATHEXT-aware resolver in `src/infrastructure/fs/executable.ts`; when `PATH` has
   none (for example in a scheduled run, whose `PATH` lacks the user's shell setup), the record's `droid` if it is
   still an executable file. Forge spawns the resolved path with an argument list (no shell) and stdin closed. On
@@ -282,12 +284,20 @@ harnesses:
   records `known_marketplaces/*.json` (`{name, entry: {source: {source, path}}}`) and the install records
   (`{pluginId, entry: {scope}}`), counting only installs whose `entry.scope` is `user`. Paths compare after resolving
   symlinks on both sides. Each command has a 120-second timeout; after the first timeout forge skips the remaining
-  commands with one warning.
+  commands with one warning. Droid's commands can write or delete one settings key each: the marketplace commands
+  `extraKnownMarketplaces["crucible-forge-user"]`, and `install`, `update` and `uninstall` of a plugin
+  `enabledPlugins["<name>@crucible-forge-user"]`. **Ownership check:** forge runs a command only when that key in
+  `~/.factory/settings.json` is absent or still holds the value whose hash state records. A key changed outside forge
+  (for example `enabledPlugins[<id>]` set to `false`, which `forge uninstall` keeps and warns about, §5 Registrars)
+  belongs to the user. Forge skips the command and warns, naming the key, exactly as keyed cleanup does. The planner
+  gets the kept keys from the owned-key removal plan and the current values of the keys still present.
+  With no plugin delivered to Droid at user scope, steps 1 and 2 do not run, and step 3 runs on its own.
   1. `droid plugin marketplace add <root>` when Droid has no marketplace `crucible-forge-user`. When Droid has it
      from another path, `droid plugin marketplace remove crucible-forge-user` runs first. Droid deletes forge's key
      while removing and `add` writes the same value back; a forge-owned key that is missing is re-added by the next
-     sync and is not drift (§6). A failed `remove` or `add` skips steps 2 and 3. Forge re-reads the install records
-     after this step, because the effect of `marketplace remove` on existing installs was not probed.
+     sync and is not drift (§6). A failed `remove` or `add` skips step 2 but not step 3: Droid's `uninstall` needs no
+     registered marketplace (§11). Forge re-reads the install records after this step, because the effect of
+     `marketplace remove` on existing installs was not probed.
   2. `droid plugin install <name>@crucible-forge-user --scope user` for each delivered plugin Droid has not
      installed, and `droid plugin update <name>@crucible-forge-user --scope user` for each installed one whose
      `outputs.droid` hash differs from the record's. Droid records its own version id (for example `mxrx6vx1`), not
@@ -298,13 +308,20 @@ harnesses:
      `harnesses`). It runs after forge removed its keys, which already disables the plugin for Droid; Droid's
      uninstall then drops its own copy and leaves the settings file alone. Forge never runs `marketplace remove` once
      its key is gone, because Droid refuses it then.
-- **Leaving `cli`.** When a committed user sync finds a record while the setting is `settings` (or the key is gone),
-  forge runs `uninstall` for each plugin Droid records as installed from `crucible-forge-user` and deletes the record.
-  Forge's keys are still present then, so Droid's `uninstall` deletes `enabledPlugins[<id>]`. Forge then runs
-  `droid plugin marketplace remove crucible-forge-user`, because Droid keeps a marketplace's first path and would not
-  follow the key to the cache root, and re-applies both keys in a second transaction that writes only those keys; if
-  it fails, forge warns and the next sync re-adds them. Disabling Droid runs nothing: a disabled harness keeps its
-  files and state (`docs/safety-contract.md`), so the record, the root and Droid's copy stay.
+- **Leaving `cli`.** A committed user sync that finds a record while the setting is `settings` (or the key is gone)
+  runs the teardown, decided from Droid's registry each time:
+  - `uninstall` for each plugin Droid records as installed from `crucible-forge-user`;
+  - then `droid plugin marketplace remove crucible-forge-user` when Droid's record for that marketplace still points
+    at the Droid-only root, because Droid keeps a marketplace's first path and would not follow the key to the cache
+    root.
+
+  Forge's keys are still present then and hold forge's values (drift would have blocked the sync), so both commands
+  pass the ownership check, and Droid deletes `enabledPlugins[<id>]` and the marketplace key. Forge re-applies both keys
+  in a second transaction that writes only those keys; if that fails, forge warns and the next sync re-adds them. The
+  record is deleted only after every teardown command succeeded. After a failed, timed-out or skipped command it stays,
+  with its `droid` path, and the next sync in `settings` mode runs the teardown again for whatever Droid still
+  records. Disabling Droid runs nothing: a disabled harness keeps its files and state (`docs/safety-contract.md`), so
+  the record, the root and Droid's copy stay.
 - **Duplicate marketplace.** The #125 workaround, `droid plugin marketplace add ~/.crucible/forge/plugins`, registers
   forge's cache under the name `plugins` and installs a second copy. In both modes, the #129 check warns once for each
   Droid marketplace record of another name whose path resolves to the cache root or the Droid-only root, with the
@@ -317,8 +334,10 @@ harnesses:
   step would run under the Droid plugin lines. With `cli`, Droid's `installNote` reads "forge installs it with the
   droid CLI after sync", and the #129 hint (`src/application/commands/sync/messages.ts`) says to run
   `forge sync --global` again to retry the activation. `forge uninstall --global` removes forge's keys, then runs
-  step 3 for every plugin Droid records from `crucible-forge-user`, then removes the root and the record, which join
-  its `FORGE_PATHS`. The §7 `plugin add`, `remove` and `update` commands end their `--global` runs with the same step;
+  step 3 for every plugin Droid records from `crucible-forge-user` (with the ownership check, so a kept key skips its
+  plugin's `uninstall`), then removes the root and the record, which join its `FORGE_PATHS`. No later sync can retry
+  a command that failed or was skipped there, so uninstall prints each one as a command to run by hand, with the key
+  that blocked it. The §7 `plugin add`, `remove` and `update` commands end their `--global` runs with the same step;
   in `--json` mode its warnings join the result's `warnings`.
 - **Safety contract.** These commands are the one place where a harness program edits forge-owned keys outside
   forge's transaction: they run after the commit and cannot be rolled back, and Droid reformats the settings object
@@ -539,9 +558,9 @@ v0.8.0 is the first four steps; the rest lands as v0.8.x before v0.9 work starts
 | AC-26 | v0.9.0 | `plugin_activation` (`settings` or `cli`) loads on the user config's `droid` entry and is not reported as unread; on another harness or in a project config, loading fails with a named error saying where the key is valid | test | schema and config loader unit tests |
 | AC-27 | v0.9.0 | With `settings` or the key absent, no harness CLI runs even with `droid` on `PATH`; a project `forge sync` runs none even when the user config has `cli` | e2e | AC-9 runs and a project sync with a recording fake `droid` that must record nothing |
 | AC-28 | v0.9.0 | With `cli`, `forge sync --global` writes the Droid-only root in its transaction (catalog name `crucible-forge-user` and owner, entries `./<name>/<emitted>` with `<emitted>` from `emitted.droid` or `version`, trees byte-identical to the cache's Droid trees, `outputs` and `variants` unchanged), points the Droid marketplace key at it, and leaves both cache catalogs and Claude Code's keys as in `settings` mode; an injected apply failure rolls the root back with the rest and runs no `droid` command; the root goes when the last user plugin delivered to Droid goes and when the setting returns to `settings`, with the key back at the cache root | e2e | root e2e with an injected apply failure, last-plugin removal and a mode switch |
-| AC-29 | v0.9.0 | Step 1 runs `marketplace add` when Droid has no `crucible-forge-user`, `remove` then `add` when Droid has it from another path, and neither when its path resolves to the root (a symlinked root counts as equal); a failed `remove` or `add` runs no plugin command; install records are re-read after step 1 | e2e | fake `droid` on `PATH` that records argv and edits registry fixtures, including a `remove` that deletes an install record |
+| AC-29 | v0.9.0 | Step 1 runs `marketplace add` when Droid has no `crucible-forge-user`, `remove` then `add` when Droid has it from another path, and neither when its path resolves to the root (a symlinked root counts as equal); a failed `remove` or `add` skips `install` and `update` but still runs step 3's `uninstall`; with no plugin delivered to Droid, no marketplace command runs, including when Droid has an install record from `crucible-forge-user` but no marketplace record, and step 3's `uninstall` still runs; install records are re-read after step 1 | e2e | fake `droid` on `PATH` that records argv and edits registry fixtures, including a `remove` that deletes an install record |
 | AC-30 | v0.9.0 | Step 2 runs `install` for each delivered plugin without a user-scope install record (a project-scope record does not count) and `update` for each whose `outputs.droid` differs from the record, or for every installed one when the record is missing, unreadable (with a warning) or of another version; the record matches its schema, is replaced by rename after each successful command, and loses the entry on `uninstall`; every command is an argument list with no shell and stdin closed | test + e2e | planner unit tests per registry and record state; fake `droid` that asserts closed stdin |
-| AC-31 | v0.9.0 | Step 3 runs `uninstall` for each plugin Droid records from `crucible-forge-user` that the sync no longer delivers to Droid (removed, or Droid left its `harnesses`), after the keys are gone, and never `marketplace remove` then; switching to `settings` runs `uninstall` for each, then `marketplace remove`, re-applies both keys in a second transaction and deletes the record; disabling Droid runs nothing and keeps the record and root; `forge uninstall --global` removes the keys, runs `uninstall` for each plugin Droid records from `crucible-forge-user`, then removes the root and the record | e2e | removal, harness-narrowing, mode-switch, disable and uninstall runs with the fake `droid` |
+| AC-31 | v0.9.0 | Step 3 runs `uninstall` for each plugin Droid records from `crucible-forge-user` that the sync no longer delivers to Droid (removed, or Droid left its `harnesses`), after the keys are gone, and never `marketplace remove` then; switching to `settings` runs `uninstall` for each, then `marketplace remove`, re-applies both keys in a second transaction and deletes the record; when an `uninstall` or the `marketplace remove` fails or times out, the record stays, and the next `settings` sync runs only the commands still needed and then deletes it; disabling Droid runs nothing and keeps the record and root; `forge uninstall --global` removes the keys, runs `uninstall` for each plugin Droid records from `crucible-forge-user`, then removes the root and the record, printing each failed or skipped command to run by hand. Ownership check: a command whose settings key is absent or holds forge's recorded value runs; one whose key was changed outside forge (`enabledPlugins[<id>]` set to `false` before `forge uninstall --global`) is skipped with a warning naming the key, and the key keeps its bytes | e2e | removal, harness-narrowing, mode-switch, disable and uninstall runs with the fake `droid`, which deletes the keys the way Droid does; failing `uninstall` and failing `marketplace remove` runs, each followed by a retry sync; an uninstall run with a user-edited `enabledPlugins` key |
 | AC-32 | v0.9.0 | A missing `droid`, a version below 1.27.0 or unparseable, a `.cmd` resolution on Windows, a non-zero exit and a timeout each print one warning (command, exit code or "timed out", first stderr line), keep the committed files and exit 0; after the first timeout the remaining commands are skipped; the next sync retries; with no `droid` on `PATH`, the record's `droid` is used | e2e | fake `droid` modes (absent, old version, exit 1, sleeping past a shortened timeout, `.cmd` on native-windows) |
 | AC-33 | v0.9.0 | The dry run runs no command and lists the commands the step would run; with `cli`, Droid's `installNote` and the #129 hint use the `cli` wording; in both modes, a Droid marketplace record of another name whose path resolves to forge's cache root or Droid-only root gets one warning with `droid plugin marketplace remove <name>` | cli snapshot | dry-run and #129 output snapshots with seeded registries |
 | AC-34 | v0.9.0 | A settings object the fake `droid` reformats while keeping forge's values is not drift on the next sync; `check:contracts` passes with the BR-12 row | e2e + contract | reformatting fake `droid`; `bun run check:contracts` |
