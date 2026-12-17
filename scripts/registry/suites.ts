@@ -46,6 +46,7 @@ export const testSuites = {
     'scripts/validation-process.test.ts',
     'src/infrastructure/source/git/arguments.test.ts',
     'e2e/commands/sync/git.test.ts',
+    'src/infrastructure/plugins/native.test.ts',
   ],
   platform: [
     'scripts/dotenv-isolation.test.ts',

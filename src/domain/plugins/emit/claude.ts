@@ -18,7 +18,11 @@ export function emitClaude(pkg: PluginPackage): DeliveredFiles {
   const components = pkg.components[PLUGIN_HARNESSES.CLAUDE_CODE]
   const lsp = components
     .filter((component) => component.kind === K.LSP)
-    .map((component) => textFile('.lsp.json', mapPluginVariables(decoder.decode(component.files[0].content))))
+    .map((component) =>
+      component.dialect
+        ? {...component.files[0], path: '.lsp.json'}
+        : textFile('.lsp.json', mapPluginVariables(decoder.decode(component.files[0].content))),
+    )
   const claudeRules = components
     .filter((component) => component.kind === K.RULE)
     .map((rule): PluginFile => ({

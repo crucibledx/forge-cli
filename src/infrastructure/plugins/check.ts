@@ -1,11 +1,20 @@
 import {stat} from 'node:fs/promises'
 
 import {COMPONENT_KINDS as K} from '@domain/harnesses/types'
-import type {PluginFile, PluginPackage} from '@domain/plugins'
-import {buildPluginPackage, layerComponents} from '@domain/plugins'
+import type {PluginFile, PluginLayout, PluginManifest, PluginPackage} from '@domain/plugins'
+import {
+  buildPluginPackage,
+  DROID_ROOT_HOOKS,
+  layerComponents,
+  MANIFEST_PATHS,
+  manifestConflict,
+  PLUGIN_LAYOUTS,
+  readPluginLayout,
+} from '@domain/plugins'
 
 import {readPluginFiles} from './files'
-import {checkManifest, checkMcpConfig} from './manifest'
+import {checkManifest, checkMcpConfig, checkNativeManifest} from './manifest'
+import {checkNativeMcp} from './mcp'
 
 export interface PluginCheck {
   pkg?: PluginPackage
@@ -15,11 +24,11 @@ export interface PluginCheck {
 
 const JSON_FILES: Partial<Record<string, string>> = {[K.MCP]: '', [K.LSP]: '', [K.SETTING]: '', [K.HOOK]: '/hooks.json'}
 
-function parseJson(file: PluginFile): {value?: unknown; error?: string} {
+function parseJson(file: PluginFile, path = file.path): {value?: unknown; error?: string} {
   try {
     return {value: JSON.parse(new TextDecoder().decode(file.content))}
   } catch (error) {
-    return {error: `${file.path}: not valid JSON (${error instanceof Error ? error.message : String(error)})`}
+    return {error: `${path}: not valid JSON (${error instanceof Error ? error.message : String(error)})`}
   }
 }
 
@@ -40,28 +49,59 @@ function checkHooksConfig(path: string, value: unknown): string[] {
     .map(([event]) => `${path}: hook event "${event}" must be an array`)
 }
 
-/** Static validation of package files: the manifest, then every JSON component in any layer. */
+function readManifest(files: PluginFile[], path: string): {value?: unknown; error?: string} {
+  return parseJson(files.find((file) => file.path === path)!)
+}
+
+/** Spec 0006 §1–§2: the layout, then its manifest; both native manifests must agree on name and version. */
+function checkLayoutManifest(files: PluginFile[]): {
+  manifest?: PluginManifest
+  layout?: PluginLayout
+  errors: string[]
+  warnings: string[]
+} {
+  const detected = readPluginLayout(files.map((file) => file.path))
+  if ('error' in detected) return {errors: [detected.error], warnings: []}
+  const {layout, manifestPath} = detected
+  const raw = readManifest(files, manifestPath)
+  if (raw.error) return {errors: [raw.error], warnings: detected.warnings}
+  if (layout === PLUGIN_LAYOUTS.AGENT_PLUGINS) {
+    const check = checkManifest(raw.value)
+    return {...check, layout, warnings: [...detected.warnings, ...check.warnings]}
+  }
+  const check = checkNativeManifest(manifestPath, raw.value)
+  const claude = MANIFEST_PATHS[PLUGIN_LAYOUTS.CLAUDE_CODE]
+  if (check.manifest && layout === PLUGIN_LAYOUTS.DROID && files.some((file) => file.path === claude)) {
+    const other = readManifest(files, claude)
+    const conflict = other.error ?? manifestConflict(raw.value, other.value)
+    if (conflict) return {errors: [conflict], warnings: detected.warnings}
+  }
+  return {...check, layout, warnings: detected.warnings}
+}
+
+/** Static validation of package files: the layout and manifest, then every JSON component in any layer. */
 export function checkPluginFiles(files: PluginFile[]): PluginCheck {
-  const manifestFile = files.find((file) => file.path === 'plugin.json')
-  if (!manifestFile) return {errors: ['plugin.json: missing at the package root'], warnings: []}
-  const raw = parseJson(manifestFile)
-  if (raw.error) return {errors: [raw.error], warnings: []}
-  const {manifest, errors, warnings} = checkManifest(raw.value)
-  if (!manifest) return {errors, warnings}
-  const pkg = buildPluginPackage(manifest, files)
+  const {manifest, layout, errors, warnings} = checkLayoutManifest(files)
+  if (!manifest || !layout) return {errors, warnings}
+  const pkg = buildPluginPackage(manifest, files, layout)
   // The emitters generate forge/rules.md and forge/print-rules.cjs at the package root; a packaged file there
   // would collide with them (duplicate emitted paths).
   for (const file of files)
     if (file.path.startsWith('forge/'))
       errors.push(`${file.path}: the forge/ directory is reserved for forge-generated plugin files`)
-  for (const component of layerComponents(files)) {
+  for (const component of layerComponents(files, layout)) {
     const suffix = JSON_FILES[component.kind]
     if (suffix === undefined) continue
-    const path = component.root + suffix
-    const file = component.files.find((candidate) => candidate.path === path)!
-    const parsed = parseJson(file)
+    const file = component.files.find((candidate) => candidate.path === component.root + suffix)!
+    // Messages name on-disk paths: only Droid's root hooks.json is mapped to another path.
+    const path = files.includes(file) ? file.path : DROID_ROOT_HOOKS
+    const parsed = parseJson(file, path)
     if (parsed.error) errors.push(parsed.error)
-    else if (component.kind === K.MCP) errors.push(...checkMcpConfig(path, parsed.value))
+    else if (component.kind === K.MCP && component.dialect) {
+      const mcp = checkNativeMcp(path, parsed.value)
+      errors.push(...mcp.errors)
+      warnings.push(...mcp.warnings)
+    } else if (component.kind === K.MCP) errors.push(...checkMcpConfig(path, parsed.value))
     else if (component.kind === K.HOOK) errors.push(...checkHooksConfig(path, parsed.value))
   }
   return errors.length

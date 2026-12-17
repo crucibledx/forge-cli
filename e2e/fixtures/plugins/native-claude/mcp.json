@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "notes": {
+      "command": "${DROID_PLUGIN_ROOT}/bin/notes",
+      "args": ["--stdio"]
+    }
+  }
+}

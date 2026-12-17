@@ -1,9 +1,26 @@
+import {readFileSync, statSync} from 'node:fs'
 import {join} from 'node:path'
+
+import type {PluginFile} from '@domain/plugins'
 
 export const PLUGIN_SCHEMA_ID = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
 /** Every component kind of spec 0003 §2; its expected portability report sits next to it. */
 export const COVER_ALL_DIR = join(import.meta.dir, 'plugins', 'cover-all')
 export const COVER_ALL_EXPECTED = join(import.meta.dir, 'plugins', 'cover-all.expected.json')
+/** Spec 0006 §3: every native path in Claude Code's layout, and the same content in Droid's. */
+export const NATIVE_CLAUDE_DIR = join(import.meta.dir, 'plugins', 'native-claude')
+export const NATIVE_DROID_DIR = join(import.meta.dir, 'plugins', 'native-droid')
+
+/** A fixture package's files as the package reader returns them: `/` paths, sorted, with the executable bit. */
+export function fixtureFiles(dir: string): PluginFile[] {
+  return [...new Bun.Glob('**/*').scanSync({cwd: dir, dot: true})]
+    .map((path) => path.replaceAll('\\', '/'))
+    .sort()
+    .map((path) => {
+      const executable = process.platform !== 'win32' && (statSync(join(dir, path)).mode & 0o111) !== 0
+      return {path, content: new Uint8Array(readFileSync(join(dir, path))), ...(executable ? {executable} : {})}
+    })
+}
 
 export const pluginManifest = (name: string, version: string, extra: Record<string, unknown> = {}) =>
   JSON.stringify({$schema: PLUGIN_SCHEMA_ID, name, version, ...extra}, null, 2) + '\n'

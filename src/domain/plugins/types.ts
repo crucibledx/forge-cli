@@ -24,7 +24,15 @@ export interface PluginManifest {
   version: string
   description?: string
   forge: {minForgeVersion?: string; harnesses?: string[]}
+  /** Native manifests only: fields copied verbatim into the Claude Code tree's manifest (spec 0006 §2). */
+  passThrough?: Record<string, unknown>
+  /** Native manifests only: behavior fields neither harness receives. */
+  droppedFields?: string[]
 }
+
+/** Spec 0006 §1: the source layout a package is read in. Native layouts are read in place, never written. */
+export const PLUGIN_LAYOUTS = {AGENT_PLUGINS: 'agent-plugins', DROID: 'droid', CLAUDE_CODE: 'claude-code'} as const
+export type PluginLayout = (typeof PLUGIN_LAYOUTS)[keyof typeof PLUGIN_LAYOUTS]
 
 export interface PluginComponent {
   kind: ComponentKind
@@ -36,11 +44,15 @@ export interface PluginComponent {
   files: PluginFile[]
   /** Rules only: the frontmatter declares `paths`. */
   pathScoped?: boolean
+  /** The harness whose format a native file is written in; Agent Plugins components have none. */
+  dialect?: PluginHarnessId
 }
 
 /** The parsed package. Emitters read only this record. */
 export interface PluginPackage {
   manifest: PluginManifest
+  layout: PluginLayout
+  manifestPath: string
   files: PluginFile[]
   components: Record<PluginHarnessId, PluginComponent[]>
   warnings: string[]
@@ -57,6 +69,21 @@ export interface PluginConfig {
   source: PluginSourceConfig
   harnesses?: string[]
   scope?: PluginScope
+}
+
+export const PORTABILITY_STATUSES = {
+  ADAPTED: 'adapted',
+  APPROXIMATED: 'approximated',
+  DROPPED: 'dropped',
+} as const
+export type PortabilityStatus = (typeof PORTABILITY_STATUSES)[keyof typeof PORTABILITY_STATUSES]
+
+export interface PortabilityEntry {
+  /** `manifest` for a manifest field, `name` set to the field (spec 0006 §2). */
+  kind: ComponentKind | 'manifest'
+  name: string
+  status: PortabilityStatus
+  detail: string
 }
 
 /** Everything forge delivers to one harness for one plugin, keyed scope-independently for `outputs` hashing. */

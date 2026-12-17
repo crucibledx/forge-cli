@@ -24,6 +24,7 @@ import {
   PLUGIN_EMITTERS,
   PLUGIN_HARNESS_IDS,
   PLUGIN_HARNESSES,
+  PLUGIN_LAYOUTS,
   PLUGIN_SCOPES,
   portabilityReport,
 } from '@domain/plugins'
@@ -273,7 +274,7 @@ export async function planPlugins(input: {
       if (lock.sourceVersion === 1) compileNotes.push({harness, upgrade: {listed, deferred, stored}})
     } else if (!previous.enabled) {
       compileNotes.push({harness, recompiled: 'compile re-enabled'})
-    } else if (previous.inputs !== fresh.inputs) {
+    } else if (previous.inputs !== fresh.inputs || previous.compiler !== COMPILER_VERSION) {
       compileNotes.push({
         harness,
         recompiled: recompileReason({
@@ -546,7 +547,8 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
   renderer.render(M.header(report.scope, report.marketplace, dryRun))
   for (const plugin of report.plugins) {
     const {name, version} = plugin.entry
-    renderer.render(`  ${name} ${version}: ${ACTIONS[plugin.action](plugin.reason)}`)
+    const layout = plugin.pkg.layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? '' : ` ${M.layout(plugin.pkg.layout)}`
+    renderer.render(`  ${name}${layout} ${version}: ${ACTIONS[plugin.action](plugin.reason)}`)
     const portability = portabilityReport(plugin.pkg)
     for (const harness of Object.keys(plugin.outputs)) {
       const definition = getHarness(harness)

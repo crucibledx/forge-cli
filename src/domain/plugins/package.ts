@@ -2,8 +2,9 @@ import {parse as parseYaml} from 'yaml'
 
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import type {PluginComponent, PluginFile, PluginHarnessId, PluginManifest, PluginPackage} from './types'
-import {FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, VENDOR_NAMESPACES} from './types'
+import {MANIFEST_PATHS, nativeContext, nativeSlot} from './native'
+import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
+import {FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, PLUGIN_LAYOUTS, VENDOR_NAMESPACES} from './types'
 
 const PORTABLE_KINDS = new Set<ComponentKind>([K.SKILL, K.MCP])
 const SINGLE_FILES: Record<string, ComponentKind> = {
@@ -25,6 +26,7 @@ interface Slot {
   kind: ComponentKind
   name: string
   root: string
+  dialect?: PluginHarnessId
 }
 
 function classify(rel: string): Slot | undefined {
@@ -49,12 +51,32 @@ function isPathScoped(content: Uint8Array): boolean {
   }
 }
 
-function groupLayers(files: PluginFile[], warnings: string[]): Map<string, Map<string, PluginComponent>> {
+function groupLayers(
+  files: PluginFile[],
+  warnings: string[],
+  layout: PluginLayout,
+): Map<string, Map<string, PluginComponent>> {
   const misplaced = new Set<string>()
   const layers = new Map<string, Map<string, PluginComponent>>()
+  const add = (origin: string, slot: Slot, root: string, file: PluginFile) => {
+    const layer = layers.get(origin) ?? layers.set(origin, new Map()).get(origin)!
+    const key = `${slot.kind}:${slot.name}`
+    const component = layer.get(key) ?? layer.set(key, {...slot, origin, root, files: []}).get(key)!
+    component.files.push(file)
+  }
+  const native = layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? undefined : {layout, context: nativeContext(files)}
   for (const file of files) {
     const [top] = file.path.split('/')
     const origin = LAYERS.has(top) ? top : ''
+    if (native && !origin) {
+      const mapped = nativeSlot(file.path, native.layout, native.context)
+      if (typeof mapped === 'string') warnings.push(mapped)
+      else if (mapped) {
+        const {origin: layer, path, ...slot} = mapped
+        add(layer, slot, slot.root, path ? {...file, path} : file)
+      }
+      continue
+    }
     const rel = origin ? file.path.slice(origin.length + 1) : file.path
     const slot = classify(rel)
     if (!slot || (!origin && !PORTABLE_KINDS.has(slot.kind))) {
@@ -65,11 +87,7 @@ function groupLayers(files: PluginFile[], warnings: string[]): Map<string, Map<s
       }
       continue
     }
-    const layer = layers.get(origin) ?? layers.set(origin, new Map()).get(origin)!
-    const key = `${slot.kind}:${slot.name}`
-    const root = origin ? `${origin}/${slot.root}` : slot.root
-    const component = layer.get(key) ?? layer.set(key, {...slot, origin, root, files: []}).get(key)!
-    component.files.push(file)
+    add(origin, slot, origin ? `${origin}/${slot.root}` : slot.root, file)
   }
   for (const layer of layers.values())
     for (const [key, component] of layer) {
@@ -83,14 +101,24 @@ function groupLayers(files: PluginFile[], warnings: string[]): Map<string, Map<s
 }
 
 /** Every component of every layer, including those each harness's view overrides. */
-export function layerComponents(files: PluginFile[]): PluginComponent[] {
-  return [...groupLayers(files, []).values()].flatMap((layer) => [...layer.values()])
+export function layerComponents(
+  files: PluginFile[],
+  layout: PluginLayout = PLUGIN_LAYOUTS.AGENT_PLUGINS,
+): PluginComponent[] {
+  return [...groupLayers(files, [], layout).values()].flatMap((layer) => [...layer.values()])
 }
 
-/** Group package files into components per layer, then resolve each harness's view by layer precedence. */
-export function buildPluginPackage(manifest: PluginManifest, files: PluginFile[]): PluginPackage {
+/**
+ * Group package files into components per layer, then resolve each harness's view by layer precedence. A native
+ * layout maps its paths onto the same layers (spec 0006 §3) and adds none.
+ */
+export function buildPluginPackage(
+  manifest: PluginManifest,
+  files: PluginFile[],
+  layout: PluginLayout = PLUGIN_LAYOUTS.AGENT_PLUGINS,
+): PluginPackage {
   const warnings: string[] = []
-  const layers = groupLayers(files, warnings)
+  const layers = groupLayers(files, warnings, layout)
   const components = Object.fromEntries(
     PLUGIN_HARNESS_IDS.map((harness) => {
       const merged = new Map([
@@ -102,7 +130,7 @@ export function buildPluginPackage(manifest: PluginManifest, files: PluginFile[]
       return [harness, list]
     }),
   ) as Record<PluginHarnessId, PluginComponent[]>
-  return {manifest, files, components, warnings}
+  return {manifest, layout, manifestPath: MANIFEST_PATHS[layout], files, components, warnings}
 }
 
 export function compare(a: string, b: string): number {

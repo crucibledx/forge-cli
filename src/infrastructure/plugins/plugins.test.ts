@@ -7,7 +7,7 @@ import {describe, expect, it} from 'bun:test'
 import {compileInputs, compileManifestDocument, serializeCompileManifest, UNPRICED_BUDGET} from '@domain/compile'
 import {COMPILE_CONFIG_DEFAULTS, effectiveCompileConfig} from '@domain/config/types'
 import type {PluginLockEntry} from '@domain/plugins'
-import {lockedSource, portabilityReport, sourceWarnings} from '@domain/plugins'
+import {lockedSource, NATIVE_MESSAGES, portabilityReport, sourceWarnings} from '@domain/plugins'
 import {projectConfigSchema} from '@infrastructure/config/schema'
 import {COVER_ALL_DIR, COVER_ALL_EXPECTED, PLUGIN_SCHEMA_ID, pluginManifest} from '@e2e/fixtures/plugin-packages'
 
@@ -78,9 +78,7 @@ describe('AC-1 manifest validation', () => {
     expect(check.pkg).toBeUndefined()
     expect(check.errors.join('\n')).toContain('mcp.json: missing required field "$schema"')
     expect(check.errors.join('\n')).toContain('dev.crucibledx.forge/hooks/hooks.json: not valid JSON')
-    expect((await checkPluginDirectory(join(dir, 'dev.crucibledx.forge'))).errors).toEqual([
-      'plugin.json: missing at the package root',
-    ])
+    expect((await checkPluginDirectory(join(dir, 'dev.crucibledx.forge'))).errors).toEqual([NATIVE_MESSAGES.noManifest])
   })
   it('validates JSON components in every layer, including ones both vendor folders override', async () => {
     const mcp = JSON.stringify({$schema: MCP_SCHEMA_ID, mcpServers: {}})

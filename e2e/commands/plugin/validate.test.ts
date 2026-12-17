@@ -33,6 +33,8 @@ describe('forge plugin validate', () => {
       valid: true,
       name: 'cover-all',
       version: '1.0.0',
+      layout: 'agent-plugins',
+      manifestPath: 'plugin.json',
       errors: [],
       warnings: [],
       portability: await Bun.file(COVER_ALL_EXPECTED).json(),

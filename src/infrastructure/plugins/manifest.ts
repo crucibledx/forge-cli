@@ -2,7 +2,7 @@ import Ajv2020, {type ErrorObject, type ValidateFunction} from 'ajv/dist/2020'
 import {z} from 'zod'
 
 import type {PluginManifest} from '@domain/plugins'
-import {FORGE_NAMESPACE} from '@domain/plugins'
+import {FORGE_NAMESPACE, parseNativeManifest} from '@domain/plugins'
 
 import pkg from '../../../package.json'
 import {checkMcpServers, type McpConfig} from './mcp'
@@ -120,3 +120,7 @@ export function checkMcpConfig(path: string, raw: unknown): string[] {
   const {mcp} = schemaValidators()
   return mcp(raw) ? checkMcpServers(path, raw as McpConfig) : formatErrors(path, mcp.errors)
 }
+
+/** Spec 0006 §2 with this package's name pattern and SemVer rule. */
+export const checkNativeManifest = (path: string, raw: unknown) =>
+  parseNativeManifest(path, raw, {name: PLUGIN_NAME, nameMax: PLUGIN_NAME_MAX, semver: SEMVER})
