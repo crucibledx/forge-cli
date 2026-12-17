@@ -6,7 +6,7 @@
  */
 
 import {existsSync} from 'node:fs'
-import {readFile, writeFile} from 'node:fs/promises'
+import {readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -187,5 +187,78 @@ describe('forge sync — local conflicts', () => {
     // remote-wins by default, but since remote == stored, no conflict → safe update
     // Wait — with strategy 'error', this should NOT conflict because remote hash == stored hash
     // The file will be overwritten to original content (remote-wins is irrelevant, it's just an update)
+  })
+})
+
+describe('forge sync — replaced local edits are named', () => {
+  const line = (output: string) => output.split('\n').find((l) => l.includes('.claude/skills/deploy.md')) ?? ''
+
+  it('names the replaced edit and its backup in the dry run and the sync', async () => {
+    const dir = getDir()
+    const {targetFile} = await setupLocalConflict(dir)
+
+    const dry = await runSync(dir, ['--dry-run'])
+    expect(dry.exitCode).toBe(0)
+    expect(line(dry.output)).toContain('(update, local edit replaced, backup: deploy.md.bak)')
+    expect(existsSync(`${targetFile}.bak`)).toBe(false)
+
+    const {exitCode, output} = await runSync(dir)
+    expect(exitCode).toBe(0)
+    expect(line(output)).toContain('(update, local edit replaced, backup: deploy.md.bak)')
+    expect(await readFile(`${targetFile}.bak`, 'utf-8')).toBe('# User Modified')
+  })
+
+  it('says when no backup is kept', async () => {
+    const dir = getDir()
+    await setupLocalConflict(dir, {backup: false})
+
+    const {output} = await runSync(dir)
+    expect(line(output)).toContain('(update, local edit replaced, no backup)')
+  })
+
+  it('names a replaced edit whose source did not change', async () => {
+    const dir = getDir()
+    const sourceDir = join(dir, 'source')
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Original'}})
+    await writeConfig(dir, buildConfigYaml({assistants: ['claude-code'], localSource: {path: sourceDir}}))
+    await runSync(dir)
+    await writeFile(join(dir, '.claude/skills/deploy.md'), '# User Modified')
+
+    const {output} = await runSync(dir)
+    expect(line(output)).toContain('(update, local edit replaced, backup: deploy.md.bak)')
+  })
+
+  it('keeps the plain update line when only the source changed', async () => {
+    const dir = getDir()
+    const sourceDir = join(dir, 'source')
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Original'}})
+    await writeConfig(dir, buildConfigYaml({assistants: ['claude-code'], localSource: {path: sourceDir}}))
+    await runSync(dir)
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Remote Updated'}})
+
+    const {output} = await runSync(dir)
+    expect(line(output)).toContain('(update)')
+    expect(line(output)).not.toContain('local edit')
+  })
+
+  it('names a removed edit and its backup when the source drops the file', async () => {
+    const dir = getDir()
+    const sourceDir = join(dir, 'source')
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Original', 'keep.md': '# Keep'}})
+    await writeConfig(
+      dir,
+      buildConfigYaml({assistants: ['claude-code'], localSource: {path: sourceDir}, sync: {keep_local: false}}),
+    )
+    await runSync(dir)
+    const targetFile = join(dir, '.claude/skills/deploy.md')
+    await writeFile(targetFile, '# User Modified')
+    await rm(sourceDir, {recursive: true})
+    await writeSourceTree(sourceDir, {skills: {'keep.md': '# Keep'}})
+
+    const {exitCode, output} = await runSync(dir)
+    expect(exitCode).toBe(0)
+    expect(line(output)).toContain('(removed from source, local edit removed, backup: deploy.md.bak)')
+    expect(existsSync(targetFile)).toBe(false)
+    expect(await readFile(`${targetFile}.bak`, 'utf-8')).toBe('# User Modified')
   })
 })

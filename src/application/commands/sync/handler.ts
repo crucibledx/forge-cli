@@ -344,7 +344,7 @@ export async function buildPlan(
     warnings.push(`Retaining target with disabled, unknown, ambiguous or mismatched ownership: ${target.targetPath}`)
     return false
   })
-  const backup = async (path: string, content: Buffer) => {
+  const backup = async (path: string, content: Buffer): Promise<string> => {
     const backupPath = `${path}.bak`
     backups.push(backupPath)
     const existing = await read(backupPath)
@@ -358,7 +358,12 @@ export async function buildPlan(
         content: Buffer.from(text).equals(content) ? text : content,
         backup: true,
       })
+    return backupPath
   }
+  const localEdit = (replaced: boolean, backupPath?: string) => ({
+    ...(replaced && {localEdit: true as const}),
+    ...(backupPath && {backup: backupPath}),
+  })
   const policy = (path: string) => {
     if (options.force) {
       overridden.push(path)
@@ -372,19 +377,23 @@ export async function buildPlan(
       const existing = await read(target.targetPath)
       const equal = existing !== null && existing.equals(Buffer.from(target.content))
       let status: SyncFileSummary['status'] = existing === null ? S.NEW : equal ? S.NO_CHANGE : S.UPDATE
+      let replaced = false
+      let backupPath: string | undefined
       if (existing !== null && !equal) {
         if (detectLocalConflict(target.targetPath, existing, target.content, state)) status = policy(target.targetPath)
         // A backup protects bytes forge did not write. Its own unchanged install needs none, so a later upstream
         // change never collides with a backup taken on an earlier one.
         const entry = state.files[target.targetPath]
         const pristine = entry?.baseline === 'installed' && hashContent(existing) === entry.hash
-        if (status === S.UPDATE && config.backup && !pristine) await backup(target.targetPath, existing)
+        replaced = status === S.UPDATE && !pristine
+        if (replaced && config.backup) backupPath = await backup(target.targetPath, existing)
       }
       summaries.push({
         targetPath: target.targetPath,
         sourcePath: target.sourcePath,
         harnessId: target.harnessId,
         status,
+        ...localEdit(replaced, backupPath),
       })
       if (status === S.NEW || status === S.UPDATE)
         mutations.push({type: MT.FILE_WRITE, path: target.targetPath, content: target.content})
@@ -408,11 +417,18 @@ export async function buildPlan(
       const existing = await read(path)
       const changed = existing !== null && (entry.baseline !== 'installed' || hashContent(existing) !== entry.hash)
       const skip = changed && policy(path) === S.SKIPPED
+      let backupPath: string | undefined
       if (!skip) {
-        if (changed && config.backup) await backup(path, existing!)
+        if (changed && config.backup) backupPath = await backup(path, existing!)
         mutations.push({type: MT.FILE_DELETE, path})
       }
-      summaries.push({targetPath: path, sourcePath: '', harnessId: owner.id, status: skip ? S.SKIPPED : S.DELETED})
+      summaries.push({
+        targetPath: path,
+        sourcePath: '',
+        harnessId: owner.id,
+        status: skip ? S.SKIPPED : S.DELETED,
+        ...localEdit(changed && !skip, backupPath),
+      })
     } catch (error) {
       errors.push(`${path}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -533,7 +549,7 @@ export function displayPlan(
   renderer.renderDim(M.output.strategyBanner(config.source_conflict_strategy, config.local_conflict_strategy))
   for (const [id, files] of Object.entries(Object.groupBy(summaries, (item) => item.harnessId))) {
     renderer.render(`${id === 'unknown' ? 'Other' : getHarness(id).name}:`)
-    files?.forEach((file) => renderer.renderSyncFile(file.targetPath, file.status, dryRun))
+    files?.forEach((file) => renderer.renderSyncFile(file.targetPath, file.status, dryRun, file))
   }
   if (dryRun) renderer.renderDim(M.output.dryRunHint)
 }

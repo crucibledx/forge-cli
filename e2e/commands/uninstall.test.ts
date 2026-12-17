@@ -210,3 +210,30 @@ describe('forge uninstall keeps what was there before forge (#163)', () => {
     TIMEOUT_MS,
   )
 })
+
+describe('forge uninstall names the backups sync kept (#166)', () => {
+  it(
+    'keeps the .bak of a replaced local edit, names it, and ignores backups of untracked files',
+    async () => {
+      const dir = getDir()
+      const sourceDir = join(dir, 'source')
+      await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Original'}})
+      await writeConfig(dir, buildConfigYaml({assistants: ['claude-code'], localSource: {path: sourceDir}}))
+      expect((await runCommand(dir, 'sync')).exitCode).toBe(0)
+      const synced = join(dir, '.claude', 'skills', 'deploy.md')
+      await writeFile(synced, '# User Modified')
+      expect((await runCommand(dir, 'sync')).exitCode).toBe(0)
+      const untracked = join(dir, '.claude', 'skills', 'mine.md.bak')
+      await writeFile(untracked, 'mine')
+
+      const result = await runCommand(dir, 'uninstall', ['--yes'])
+
+      expect(result.exitCode).toBe(0)
+      expect(result.output).toContain(M.backupsKept(['.claude/skills/deploy.md.bak']))
+      expect(existsSync(synced)).toBe(false)
+      expect(await readFile(`${synced}.bak`, 'utf8')).toBe('# User Modified')
+      expect(await readFile(untracked, 'utf8')).toBe('mine')
+    },
+    TIMEOUT_MS,
+  )
+})
