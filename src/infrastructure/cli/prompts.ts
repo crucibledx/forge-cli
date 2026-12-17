@@ -1,11 +1,31 @@
 import * as clack from '@clack/prompts'
 import pc from 'picocolors'
 
+/**
+ * Thrown instead of prompting when stdin is not a terminal: clack would otherwise wait for a keypress that never
+ * comes, so an agent, provisioning script or CI job hangs.
+ */
+export class NonInteractiveError extends Error {
+  constructor(question: string) {
+    super(
+      `Cannot ask "${question}": stdin is not a terminal. Run this command in an interactive terminal; it has no ` +
+        'flags to answer its prompts yet. To set forge up from a script, write .crucible/forge.config.yaml and run ' +
+        '"forge sync".',
+    )
+    this.name = 'NonInteractiveError'
+  }
+}
+
+function requireTerminal(question: string): void {
+  if (!process.stdin.isTTY) throw new NonInteractiveError(question)
+}
+
 export async function select(options: {
   message: string
   options: Array<{value: string; label?: string; hint?: string}>
   initialValue?: string
 }): Promise<string> {
+  requireTerminal(options.message)
   const result = await clack.select({
     message: options.message,
     options: options.options as Array<{value: string; label?: string; hint?: string}>,
@@ -26,6 +46,7 @@ export async function multiselect(options: {
   initialValues?: string[]
   required?: boolean
 }): Promise<string[]> {
+  requireTerminal(options.message)
   const result = await clack.multiselect({
     message: options.message,
     options: options.options as Array<{value: string; label?: string; hint?: string}>,
@@ -48,6 +69,7 @@ export async function text(options: {
   initialValue?: string
   validate?: (value: string | undefined) => string | undefined
 }): Promise<string> {
+  requireTerminal(options.message)
   const result = await clack.text({
     message: options.message,
     placeholder: options.initialValue ? undefined : options.placeholder,
@@ -65,6 +87,7 @@ export async function text(options: {
 }
 
 export async function confirm(options: {message: string; initialValue?: boolean}): Promise<boolean> {
+  requireTerminal(options.message)
   const result = await clack.confirm({
     message: options.message,
     initialValue: options.initialValue ?? true,

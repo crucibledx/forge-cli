@@ -48,5 +48,6 @@ bun run format:check && bun run lint && bun run typecheck && bun run test && bun
 - Never push to `main`, force push or merge. Nazar's code-owner approval is the merge gate.
 - Never change repository settings or branch rules, and never edit an approved acceptance contract; propose changes in
   the PR.
-- No version bumps, `CHANGELOG.md` release headers, tags or publishing in agent PRs. Releases are manual.
+- No version bumps, tags or publishing in agent PRs. Releases are manual.
+- Agent PRs never edit `CHANGELOG.md`. The release PR writes the Unreleased section from the titles of the merged PRs.
 - Diagrams and demo recordings live in `crucibledx/assets`.
