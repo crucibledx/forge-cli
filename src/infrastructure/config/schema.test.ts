@@ -1,8 +1,12 @@
+import {readFile} from 'node:fs/promises'
+import {join} from 'node:path'
+
 import {describe, expect, it} from 'bun:test'
+import {parse as parseYaml} from 'yaml'
 
 import {LOCAL_CONFLICT_STRATEGIES, SOURCE_CONFLICT_STRATEGIES} from '@domain/config/types'
 
-import {globalConfigSchema, projectConfigSchema} from './schema'
+import {globalConfigSchema, ignoredConfigKeys, projectConfigSchema} from './schema'
 
 describe('projectConfigSchema', () => {
   it('parses a minimal valid config', () => {
@@ -220,5 +224,91 @@ describe('globalConfigSchema', () => {
     })
     expect(result.harnesses[0].id).toBe('windsurf')
     expect(result.sources[0].name).toBe('global')
+  })
+})
+
+describe('ignoredConfigKeys', () => {
+  it('names unknown top-level keys and unknown keys inside project, sync and telemetry', () => {
+    const raw = {
+      version: '1',
+      harnesses: [],
+      targets: [{harness: 'droid', source_glob: 'droids/**', destination: '.factory/droids/'}],
+      extensions: [],
+      constructor: 1,
+      project: {name: 'p', owner: 'me'},
+      sync: {keep_local: true, conflict_strategy: 'last-wins', source_priority: []},
+      telemetry: {enabled: false, endpoint: 'x'},
+    }
+    expect(ignoredConfigKeys(raw)).toEqual([
+      'targets',
+      'extensions',
+      'constructor',
+      'project.owner',
+      'sync.conflict_strategy',
+      'sync.source_priority',
+      'telemetry.endpoint',
+    ])
+  })
+
+  it('reports nothing for keys the schema reads, including the assistants alias and a single source', () => {
+    const raw = {
+      version: '1',
+      project: {name: 'p', description: 'd'},
+      assistants: [],
+      source: {name: 'team', type: 'local', path: '/tmp'},
+      plugins: [],
+      compile: {enabled: true},
+      sync: {source_conflict_strategy: 'error', local_conflict_strategy: 'error', backup: true, schedule: '0 9 * * 1'},
+      telemetry: {enabled: true, backend: 'local'},
+      lastSync: '2026-01-01T00:00:00.000Z',
+    }
+    expect(ignoredConfigKeys(raw)).toEqual([])
+    for (const value of [null, 'text', [], {sync: 'manual'}]) expect(ignoredConfigKeys(value)).toEqual([])
+  })
+
+  it('names unread keys of harnesses[] and sources[] entries, the harness config map included', () => {
+    const raw = {
+      version: '1',
+      harnesses: [
+        {id: 'cursor', enabled: true},
+        {id: 'droid', enabled: true, config: {skills_dir: '.factory/skills'}, enable: false},
+      ],
+      sources: [
+        {name: 'team', type: 'git', url: 'git@github.com:org/repo.git', branche: 'dev'},
+        {name: 'mine', type: 'local', path: '/tmp', includes: ['skills/**']},
+        {name: 'cdn', type: 'cdn', url: 'https://x'},
+        'not an entry',
+      ],
+    }
+    expect(ignoredConfigKeys(raw)).toEqual([
+      'harnesses[1].config',
+      'harnesses[1].enable',
+      'sources[0].branche',
+      'sources[1].includes',
+    ])
+    const alias = {version: '1', assistants: [{id: 'cursor', enabled: true, config: {}}]}
+    expect(ignoredConfigKeys(alias)).toEqual(['assistants[0].config'])
+    const single = {version: '1', harnesses: [], source: {name: 't', type: 'local', path: '/tmp', branch: 'x'}}
+    expect(ignoredConfigKeys(single)).toEqual(['source.branch'])
+  })
+
+  it('reports nothing for every key the git and local source schemas read', () => {
+    const filters = {layout: 'auto', include: ['skills/**'], exclude: ['**/draft-*'], map: 'skills'}
+    const raw = {
+      version: '1',
+      harnesses: [{id: 'cursor', enabled: false}],
+      sources: [
+        {name: 'team', type: 'git', url: 'git@github.com:org/repo.git', branch: 'main', path: 'ai', ...filters},
+        {name: 'mine', type: 'local', path: '/tmp', ...filters},
+      ],
+    }
+    expect(() => projectConfigSchema.parse(raw)).not.toThrow()
+    expect(ignoredConfigKeys(raw)).toEqual([])
+  })
+
+  it('the reference config in docs/forge.config.yaml is valid and uses only keys forge reads', async () => {
+    const reference = parseYaml(await readFile(join(import.meta.dir, '../../../docs/forge.config.yaml'), 'utf8'))
+    expect(() => projectConfigSchema.parse(reference)).not.toThrow()
+    expect(ignoredConfigKeys(reference)).toEqual([])
   })
 })

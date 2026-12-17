@@ -13,7 +13,7 @@ import type {GitSourceConfig} from './git/types'
 import {loadersRegistry} from './registry'
 import type {SourceLoaderEntry} from './types'
 
-export {sourceConfigSchema} from './schema'
+export {sourceConfigSchema, sourceSchemaKeys} from './schema'
 
 export function getSourceLoader(type: string): SourceLoaderEntry {
   const loader = loadersRegistry.find((l) => l.alias === type)

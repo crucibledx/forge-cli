@@ -88,8 +88,10 @@ export function renderWarning(message: string): void {
   log(`  ${pc.yellow('⚠')} ${terminalText(message)}`)
 }
 
-export function renderError(message: string, suggestion?: string): void {
+/** Each detail gets its own line; a newline inside the message or one detail stays escaped. */
+export function renderError(message: string, suggestion?: string, details: readonly string[] = []): void {
   log(`  ${pc.red('✗')} ${pc.red(terminalText(message))}`)
+  for (const detail of details) log(`    ${pc.red(terminalText(detail))}`)
   if (suggestion) {
     log(`    ${pc.dim(terminalText(suggestion))}`)
   }

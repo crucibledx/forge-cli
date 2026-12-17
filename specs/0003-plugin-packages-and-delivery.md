@@ -185,7 +185,8 @@ goes to `<cache>/<name>/<version>/<harness>/`.
 
 **Capability.** 0002's `HarnessPluginCapability` is `{emit: EmitterId; register: RegistrarId; installNote?: string}`:
 `installNote` is one short harness-specific line the sync plan and report print under that harness's plugin lines
-(Droid: "installs on next start"; Claude Code: "installs on next start, once you trust the folder", AC-10's
+(Droid: "reads it from settings; sync checks whether Droid installed it", followed by the result of #129's read-only
+check of Droid's plugin registry; Claude Code: "installs on next start, once you trust the folder", AC-10's
 folder-trust note). The field lands
 unset in 0002; #56 sets it on `droid` (`factory`, `droid-settings`) and #57 on `claude-code` (`claude`,
 `claude-settings`). An enabled harness without a capability (Cursor, Copilot, Cline, Windsurf today) keeps its
@@ -215,8 +216,10 @@ the marketplace name and plugin IDs.
 | Droid | `.factory/settings.local.json` (local-path source) | `~/.factory/settings.json` | generated `SessionStart` hook in the plugin |
 
 Project scope writes the harness's local settings file, not the shared one, because the marketplace path is absolute
-and the cache is per machine. Both harnesses install settings-declared plugins themselves (on next start; Claude Code
-only once the user trusts the folder); the plan says so. `forge sync` installs only `scope: project` entries from the
+and the cache is per machine. Both harnesses install settings-declared plugins themselves (Claude Code on next start,
+only once the user trusts the folder); the plan says so. Droid does not install them in every setup, so after each sync
+and in the dry run forge reads Droid's plugin registry (`~/.factory/plugins/installed_plugins/`) and warns for each
+delivered plugin Droid has not installed (#129). The check only reads files. `forge sync` installs only `scope: project` entries from the
 project config and `forge sync --global` only `scope: user` entries from the user config (§4): the two scopes never
 share a sync run, a lockfile, a cache root or a marketplace name. Uninstall removes the plugin's two keys, its rule files, and
 its cache entry; the marketplace key goes when the last plugin in that scope goes. A key changed outside forge since

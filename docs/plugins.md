@@ -100,8 +100,17 @@ the installed plugin set, per-harness status and the `variants` values.
 
 ## After sync
 
-Restart the harness: both install settings-declared plugins on their next start. Claude Code installs a project's
-plugins only once you trust the project folder; the sync report says so under each Claude Code plugin.
+Restart the harness. Claude Code installs settings-declared plugins on its next start, and a project's plugins only
+once you trust the project folder; the sync report says so under each Claude Code plugin.
+
+Droid is meant to install them from settings too, but does not in every setup: Droid 1.24 in Airgap Mode, for one, never
+installed a marketplace declared only in settings. So after each sync, and in the dry run, forge reads Droid's own
+plugin registry (`~/.factory/plugins/installed_plugins/`, which also records project-scope installs) and reports each
+delivered plugin: "Droid has installed it", or a warning that `<name>@<marketplace>` is declared in Droid's settings
+but not installed yet. Start Droid, then run `forge sync --dry-run` (`forge sync --global --dry-run` for the user
+scope) to check again. If the warning stays after Droid has started, Droid is not installing plugins from settings in
+your setup, and the plugin's skills, droids, hooks and MCP servers are not active in Droid. The check only reads
+Droid's files: forge never runs the droid CLI.
 
 ## Update or remove
 

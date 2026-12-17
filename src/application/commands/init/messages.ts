@@ -44,6 +44,16 @@ export const INIT_MESSAGES = {
     runNow: 'Run forge sync now?',
   },
 
+  flags: {
+    harnesses: (ids: readonly string[]) => `Harnesses: ${ids.length ? ids.join(', ') : 'none'}`,
+    noHarness: 'No coding harness was detected in this project, so --yes has none to enable.',
+    unknownHarness: (id: string) => `--harness "${id}" names no known harness.`,
+    harnessHint: (available: string) => `Pass --harness with comma-separated ids from: ${available}.`,
+    badSource: (value: string) => `--source "${value}" is neither an existing directory nor a git URL.`,
+    badSourceHint:
+      'Pass a git URL (https://..., ssh://..., git@host:org/repo.git) or the path of an existing local directory.',
+  },
+
   telemetry: {
     enable: 'Enable anonymous telemetry? (local only, no data sent)',
     enabled: 'Telemetry enabled — run `forge telemetry` for details.',

@@ -4,7 +4,7 @@ import {expect, it} from 'bun:test'
 import {CLI_ENTRY} from '../constants'
 import {sessionFailure} from '../failure'
 import {runPipe} from '../pipe'
-import {diagnosticJSON, TAIL_BYTES} from '../process'
+import {diagnosticJSON, SESSION_MS, TAIL_BYTES} from '../process'
 import {runCommand, runInitSession} from '../run'
 import type {CLIResult, CLISession} from '../spawn'
 
@@ -102,7 +102,7 @@ it.each(['snapshot', 'large-output', 'large-arguments', 'real'])(
       exit: observed!.exitCode,
       signal: observed!.signal,
       timedOut: true,
-      timeoutMs: 10000,
+      timeoutMs: SESSION_MS,
       seed: '123',
       replay: '0:1',
     })

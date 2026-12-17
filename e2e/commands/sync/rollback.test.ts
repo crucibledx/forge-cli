@@ -64,7 +64,8 @@ describe('forge sync — preflight blocks unsafe apply', () => {
     const {exitCode, output} = await runSync(dir)
     expect(exitCode).not.toBe(0)
 
-    expect(output).toContain('Planning failed')
+    expect(output).toMatch(/✗ Planning failed; no protected data changed:\r?\n {4}\.cursor\/skills/)
+    expect(output).not.toContain('\\u000a')
     expect(output).not.toContain('Rollback complete')
     expect(await snapshot(dir)).toEqual(before)
 

@@ -208,7 +208,8 @@ Injected emergency-handler subprocess tests live beside the application sync tes
 security and platform selections. They do not claim to invoke the real CLI entrypoint.
 
 Human renderer fields are credential-redacted before escaping terminal control characters, including OSC/CSI,
-C0/C1, bidi controls and line separators. Trusted renderer styling and structural newlines are added afterward.
+C0/C1, bidi controls and line separators. Trusted renderer styling and structural newlines are added afterward: a
+failure that lists several diagnostics prints each on its own line, while a newline inside one diagnostic stays escaped.
 Escaping presentation does not rewrite stored paths or user files. Tests inspect actual raw pipe output in
 ordinary sync and preview, not a transcript sanitizer that could hide an emitted clipboard/title control.
 The same boundary protects unconditional emergency stderr, including silent mode and simultaneous report-storage

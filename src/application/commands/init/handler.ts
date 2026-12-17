@@ -1,6 +1,7 @@
 import {basename, relative} from 'node:path'
 
 import type {ProjectConfig, Source} from '@domain/config/types'
+import type {HarnessConfig} from '@domain/harnesses'
 import * as prompts from '@infrastructure/cli/prompts'
 import * as renderer from '@infrastructure/cli/renderer'
 import {projectConfigExists, writeProjectConfig} from '@infrastructure/config'
@@ -13,6 +14,8 @@ import {promptHarnessSelection, runHarnessScan} from '../shared/harness.prompt'
 import {promptSchedule, SCHEDULER_PROMPT_MESSAGES as SP} from '../shared/scheduler.prompt'
 import {promptNewSource} from '../shared/source.prompt'
 import {promptSyncSettings, SYNC_PROMPT_MESSAGES as SyncP} from '../shared/sync.prompt'
+import {CommandError} from '../types'
+import {parseHarnessFlag, parseSourceFlag} from './flags'
 import {INIT_MESSAGES as M} from './messages'
 import type {InitCommandAction} from './types'
 
@@ -39,17 +42,28 @@ export const runInit: InitCommandAction = async (options) => {
   renderer.renderDetectionResults(scan.detectionResults)
   renderer.renderNewline()
 
-  // 3. Ask which harnesses to enable — detected ones pre-selected
+  // 3. Ask which harnesses to enable — detected ones pre-selected. --harness answers it; --yes takes the detected ones.
   const detectedIds = scan.detectionResults.filter((r) => r.detected).map((r) => r.id)
-  const harnesses = await promptHarnessSelection(scan, detectedIds)
+  let harnesses: HarnessConfig[]
+  if (options.harness !== undefined) harnesses = parseHarnessFlag(options.harness, scan.allHarnesses)
+  else if (options.yes) {
+    if (!detectedIds.length)
+      throw new CommandError(M.flags.noHarness, M.flags.harnessHint(scan.allHarnesses.map((h) => h.id).join(', ')))
+    harnesses = detectedIds.map((id) => ({id, enabled: true}))
+  } else harnesses = await promptHarnessSelection(scan, detectedIds)
+  if (options.harness !== undefined || options.yes) renderer.renderInfo(M.flags.harnesses(harnesses.map((h) => h.id)))
 
-  // 4. Ask for sources — loop until user declines
+  // 4. Ask for sources — loop until user declines. --source answers it; --yes adds none.
   const sources: Source[] = []
+  if (options.source !== undefined) sources.push(parseSourceFlag(options.source))
 
-  let addMore = await prompts.confirm({
-    message: M.source.addSource,
-    initialValue: true,
-  })
+  let addMore =
+    options.source === undefined &&
+    !options.yes &&
+    (await prompts.confirm({
+      message: M.source.addSource,
+      initialValue: true,
+    }))
 
   while (addMore) {
     sources.push(await promptNewSource(sources.map((s) => s.name)))
@@ -62,29 +76,35 @@ export const runInit: InitCommandAction = async (options) => {
 
   // 5. Ask for schedule
   let schedule: string | undefined
-  const wantsSchedule = await prompts.confirm({
-    message: SP.enableSchedule,
-    initialValue: false,
-  })
+  const wantsSchedule =
+    !options.yes &&
+    (await prompts.confirm({
+      message: SP.enableSchedule,
+      initialValue: false,
+    }))
   if (wantsSchedule) {
     schedule = await promptSchedule()
   }
 
   // 6. Ask for sync settings
   let syncSettings: Record<string, unknown> | undefined
-  const wantsSyncSettings = await prompts.confirm({
-    message: SyncP.gate,
-    initialValue: false,
-  })
+  const wantsSyncSettings =
+    !options.yes &&
+    (await prompts.confirm({
+      message: SyncP.gate,
+      initialValue: false,
+    }))
   if (wantsSyncSettings) {
     syncSettings = await promptSyncSettings()
   }
 
   // 7. Ask about telemetry
-  const wantsTelemetry = await prompts.confirm({
-    message: M.telemetry.enable,
-    initialValue: false,
-  })
+  const wantsTelemetry =
+    !options.yes &&
+    (await prompts.confirm({
+      message: M.telemetry.enable,
+      initialValue: false,
+    }))
   if (wantsTelemetry) {
     renderer.renderDim(M.telemetry.enabled)
   }
@@ -130,8 +150,8 @@ export const runInit: InitCommandAction = async (options) => {
     }
   }
 
-  // 9. Offer to sync now
-  if (sources.length > 0) {
+  // 9. Offer to sync now. --yes never syncs: a script runs `forge sync` itself and gets its exit code.
+  if (sources.length > 0 && !options.yes) {
     const syncNow = await prompts.confirm({
       message: M.sync.runNow,
       initialValue: true,

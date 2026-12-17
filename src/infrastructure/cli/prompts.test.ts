@@ -1,9 +1,40 @@
 import * as clack from '@clack/prompts'
-import {describe, expect, it, spyOn} from 'bun:test'
+import {afterEach, beforeEach, describe, expect, it, spyOn} from 'bun:test'
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('prompts wrappers', () => {
+  const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
+  const setTTY = (value: boolean) => Object.defineProperty(process.stdin, 'isTTY', {value, configurable: true})
+  beforeEach(() => setTTY(true))
+  afterEach(() => {
+    if (tty) Object.defineProperty(process.stdin, 'isTTY', tty)
+    else delete (process.stdin as {isTTY?: boolean}).isTTY
+  })
+
+  describe('without a terminal on stdin', () => {
+    it('every prompt throws NonInteractiveError naming the question instead of waiting for input', async () => {
+      setTTY(false)
+      const spies = (['confirm', 'text', 'select', 'multiselect'] as const).map((name) => spyOn(clack, name))
+      const {confirm, multiselect, NonInteractiveError, select, text} = await import('./prompts')
+      const asks = [
+        () => confirm({message: 'Continue?'}),
+        () => text({message: 'Enter name:'}),
+        () => select({message: 'Pick one:', options: [{value: 'a'}]}),
+        () => multiselect({message: 'Pick many:', options: [{value: 'a'}]}),
+      ]
+      for (const [index, ask] of asks.entries()) {
+        const question = ['Continue?', 'Enter name:', 'Pick one:', 'Pick many:'][index]
+        const error = await ask().catch((caught: unknown) => caught)
+        expect(error).toBeInstanceOf(NonInteractiveError)
+        expect((error as Error).message).toContain(`Cannot ask "${question}": stdin is not a terminal`)
+      }
+      for (const spy of spies) {
+        expect(spy).not.toHaveBeenCalled()
+        spy.mockRestore()
+      }
+    })
+  })
   describe('confirm', () => {
     it('returns true when clack resolves true', async () => {
       spyOn(clack, 'confirm').mockResolvedValue(true as never)

@@ -130,7 +130,7 @@ describe('forge sync — Droid plugin delivery', () => {
     expect(output).toContain(`Plugins (project scope, marketplace ${marketplace})`)
     expect(output).toContain('cover-all 1.0.0: resolved and locked')
     expect(output).toContain(`Droid: installed as cover-all@${marketplace}`)
-    expect(output).toContain('Droid installs on next start')
+    expect(output).toContain('Droid reads it from settings; sync checks whether Droid installed it')
     expect(output).toContain('approximated rule api:')
     expect(output).toContain('adapted rule style:')
     expect(output).toContain('dropped lsp lsp:')
@@ -224,7 +224,8 @@ describe('forge sync — Droid plugin delivery', () => {
     await writeConfig(proj, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
     const {exitCode, output} = await runSync(proj)
     expect(exitCode).toBe(1)
-    expect(output).toContain('hello')
+    expect(output).toMatch(/✗ Plugin "hello" failed validation:\r?\n {4}\S.*"version" must be a semantic version/)
+    expect(output).not.toContain('\\u000a')
     expect(existsSync(join(proj, '.crucible/forge.lock'))).toBe(false)
     expect(existsSync(join(proj, '.factory'))).toBe(false)
   })
@@ -266,6 +267,46 @@ describe('forge sync — Droid plugin delivery', () => {
     expect(await readFile(join(proj, '.cursor/skills/deploy.md'), 'utf8')).toBe('# Deploy')
   })
 
+  it("checks Droid's own plugin registry after sync and in the dry run, without running droid", async () => {
+    const dir = getDir()
+    const proj = join(dir, 'proj')
+    const home = join(dir, 'home')
+    const plugin = join(dir, 'plugin')
+    await mkdir(home, {recursive: true})
+    await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
+    await writeConfig(proj, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
+
+    // Not yet started: Droid has no plugin registry under this home.
+    const first = await runCommand(proj, 'sync', [], {HOME: home})
+    expect(first.exitCode).toBe(0)
+    const [marketplace] = Object.keys(
+      (await readJson(join(proj, '.factory/settings.local.json'))).extraKnownMarketplaces ?? {},
+    )
+    const warning = `hello@${marketplace} is declared in Droid's settings but not installed yet`
+    expect(first.output).toContain('Droid reads it from settings; sync checks whether Droid installed it')
+    expect(first.output).toContain(warning)
+    expect(first.output).toContain('Start Droid, then run `forge sync --dry-run` to check again.')
+
+    // Not installed: Droid started and installed other plugins, but not this one.
+    const records = join(home, '.factory/plugins/installed_plugins')
+    await mkdir(records, {recursive: true})
+    const record = (pluginId: string, scope: string) =>
+      JSON.stringify({schemaVersion: 1, pluginId, entry: {scope, version: 'abc123'}})
+    await writeFile(join(records, 'other.json'), record(`other@${marketplace}`, 'project'))
+    await writeFile(join(records, 'hello-user.json'), record('hello@crucible-forge-user', 'user'))
+    const missing = await runCommand(proj, 'sync', ['--dry-run'], {HOME: home})
+    expect(missing.exitCode).toBe(0)
+    expect(missing.output).toContain(warning)
+
+    // Installed: Droid recorded the project-scope install.
+    await writeFile(join(records, 'hello-project.json'), record(`hello@${marketplace}`, 'project'))
+    for (const args of [['--dry-run'], []]) {
+      const installed = await runCommand(proj, 'sync', args, {HOME: home})
+      expect(installed.exitCode).toBe(0)
+      expect(installed.output).toContain('Droid has installed it')
+      expect(installed.output).not.toContain('not installed yet')
+    }
+  })
   it('installs into the user scope with forge sync --global (AC-9, AC-16)', async () => {
     const home = getDir()
     const plugin = join(home, 'plugin')
