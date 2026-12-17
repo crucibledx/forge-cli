@@ -429,3 +429,64 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
       expect(pick(b, suffix)).toBe(pick(a, suffix))
   })
 })
+
+describe('planPlugins Droid install check', () => {
+  const dir = useTmpDir('plugin-plan-install-check')
+  const home = () => join(dir(), 'home')
+  const plan = (scope: 'project' | 'user' = 'project') =>
+    planPlugins({
+      root: dir(),
+      home: home(),
+      scope,
+      plugins: [{name: 'hello', source: {type: 'local', path: 'plugins/hello'}, scope}],
+      enabled: new Set(['droid', 'claude-code']),
+      hasExecutable: () => true,
+    })
+  const writeRecord = async (pluginId: string) => {
+    const records = join(home(), '.factory', 'plugins', 'installed_plugins')
+    await mkdir(records, {recursive: true})
+    await writeFile(join(records, `${pluginId.replace('@', '-')}.json`), JSON.stringify({schemaVersion: 1, pluginId}))
+  }
+  const rendered = (result: PluginPlan) => {
+    const lines: string[] = []
+    const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => void lines.push(args.join(' ')))
+    try {
+      renderPluginReport(result.report!, false)
+    } finally {
+      log.mockRestore()
+    }
+    return lines.join('\n')
+  }
+
+  it('warns when Droid has not started under this home yet, and checks only Droid', async () => {
+    await writeSourceTree(dir(), {'plugins/hello/plugin.json': pluginManifest('hello', '1.0.0')})
+    const result = await plan()
+    expect(result.report?.harnessInstalled).toEqual({droid: []})
+    const text = rendered(result)
+    const marketplace = result.report!.marketplace
+    expect(text).toContain(`hello@${marketplace} is declared in Droid's settings but not installed yet`)
+    expect(text).toContain('Start Droid, then run `forge sync --dry-run` to check again.')
+    expect(text).not.toContain('Droid has installed it')
+  })
+
+  it('warns when Droid installed other plugins but not this one', async () => {
+    await writeSourceTree(dir(), {'plugins/hello/plugin.json': pluginManifest('hello', '1.0.0')})
+    const marketplace = (await plan()).report!.marketplace
+    await writeRecord(`other@${marketplace}`)
+    await writeRecord('hello@another-marketplace')
+    const result = await plan()
+    expect(result.report?.harnessInstalled).toEqual({droid: []})
+    expect(rendered(result)).toContain(`hello@${marketplace} is declared in Droid's settings but not installed yet`)
+  })
+
+  it('confirms the install when Droid recorded it, and names --global in the user scope hint', async () => {
+    await writeSourceTree(dir(), {'plugins/hello/plugin.json': pluginManifest('hello', '1.0.0')})
+    expect(rendered(await plan('user'))).toContain('Start Droid, then run `forge sync --global --dry-run`')
+    await writeRecord('hello@crucible-forge-user')
+    const result = await plan('user')
+    expect(result.report?.harnessInstalled).toEqual({droid: ['hello']})
+    const text = rendered(result)
+    expect(text).toContain('Droid has installed it')
+    expect(text).not.toContain('not installed yet')
+  })
+})

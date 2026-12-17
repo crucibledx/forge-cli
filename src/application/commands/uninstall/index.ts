@@ -5,7 +5,9 @@ import {runUninstall} from './handler'
 export const uninstallCommand: CommandDefinition = {
   name: 'uninstall',
   description: 'Remove forge configuration, synced files, and scheduler from this project',
-  options: [],
+  options: [
+    {flags: '-y, --yes', description: 'Do not ask for confirmation before removing everything', defaultValue: false},
+  ],
   action: runUninstall,
 }
 

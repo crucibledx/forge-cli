@@ -1,5 +1,7 @@
 import type {SourceConflictStrategy} from '../config/types'
 import {SOURCE_CONFLICT_STRATEGIES} from '../config/types'
+import type {Diagnostics} from '../diagnostics'
+import {diagnosticsMessage} from '../diagnostics'
 import type {ResolvedTarget} from './types'
 
 export interface SourceConflict {
@@ -7,14 +9,19 @@ export interface SourceConflict {
   sources: string[]
 }
 
-export class SourceConflictError extends Error {
-  conflicts: SourceConflict[]
+export class SourceConflictError extends Error implements Diagnostics {
+  readonly headline: string
+  readonly details: string[]
 
-  constructor(conflicts: SourceConflict[]) {
-    const paths = conflicts.map((c) => `  ${c.targetPath} (from: ${c.sources.join(', ')})`).join('\n')
-    super(`Source conflict on ${conflicts.length} file(s):\n${paths}`)
+  constructor(readonly conflicts: SourceConflict[]) {
+    const diagnostics = {
+      headline: `Source conflict on ${conflicts.length} file(s):`,
+      details: conflicts.map((c) => `${c.targetPath} (from: ${c.sources.join(', ')})`),
+    }
+    super(diagnosticsMessage(diagnostics))
     this.name = 'SourceConflictError'
-    this.conflicts = conflicts
+    this.headline = diagnostics.headline
+    this.details = diagnostics.details
   }
 }
 

@@ -72,11 +72,17 @@ describe('BR-01–08 safety planning (AC-2–9)', () => {
           definitions,
           async (source) => {
             attempted.push(source.name)
-            if (source.name === 'load-failure') throw new Error('source read denied')
+            if (source.name === 'load-failure') throw new Error('source read denied\nforged line')
             return source.name === 'valid-empty' ? [] : [{relativePath: 'rules/a.md', content: 'desired'}]
           },
         ),
-      ).rejects.toThrow('Source acquisition failed')
+      ).rejects.toMatchObject({
+        headline: 'Source acquisition failed; no protected data changed:',
+        details: [
+          expect.stringContaining('source read denied\nforged line'),
+          expect.stringContaining('resolve-failure'),
+        ],
+      })
       expect(attempted).toEqual(['load-failure', 'resolve-failure', 'valid', 'valid-empty'])
     }
     expect(await snapshot(dir())).toEqual({})

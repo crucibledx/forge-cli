@@ -83,7 +83,8 @@ describe('forge sync — source conflicts', () => {
 
     const {exitCode, output} = await runSync(dir)
     expect(exitCode).not.toBe(0)
-    expect(output).toContain('Source conflict')
+    expect(output).toMatch(/✗ Source conflict on \d+ file\(s\):\r?\n {4}\S+ \(from: /)
+    expect(output).not.toContain('\\u000a')
   })
 
   it('error: no conflict when sources produce different paths', async () => {
