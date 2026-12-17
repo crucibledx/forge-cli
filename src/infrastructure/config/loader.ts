@@ -1,10 +1,10 @@
 import {existsSync} from 'node:fs'
-import {readFile, rm} from 'node:fs/promises'
-import {join} from 'node:path'
+import {readdir, readFile, rm, rmdir} from 'node:fs/promises'
+import {dirname, join} from 'node:path'
 
 import {parse as parseYaml} from 'yaml'
 
-import {CONFIG_PATH, CRUCIBLE_DIR} from '@domain/config/paths'
+import {CONFIG_PATH} from '@domain/config/paths'
 
 import {createConfinement} from '../fs/confinement'
 import {ignoredConfigKeys, projectConfigSchema} from './schema'
@@ -37,7 +37,25 @@ export const projectConfigExists: ProjectConfigExistsFunction = (projectRoot) =>
   return existsSync(getProjectConfigPath(projectRoot))
 }
 
-export async function removeCrucibleDir(projectRoot: string): Promise<void> {
-  const cruciblePath = join(projectRoot, CRUCIBLE_DIR)
-  await rm(cruciblePath, {recursive: true, force: true})
+/**
+ * Removes the given paths (relative to the project root, or home for the user scope), then every directory above them
+ * that this leaves empty. Returns what is left in those directories, such as the machine-wide logs and reports under
+ * `~/.crucible/forge/` or files another tool keeps in `.crucible/`.
+ */
+export async function removeForgeFiles(projectRoot: string, paths: string[]): Promise<string[]> {
+  for (const path of paths) await rm(join(projectRoot, path), {recursive: true, force: true})
+  const dirs = new Set<string>()
+  for (const path of paths) for (let dir = dirname(path); dir !== '.'; dir = dirname(dir)) dirs.add(dir)
+  // Deepest first, so a directory is checked after its subdirectories.
+  const ordered = [...dirs].sort((a, b) => b.length - a.length)
+  for (const dir of ordered) {
+    const entries = await readdir(join(projectRoot, dir)).catch(() => null)
+    if (entries?.length === 0) await rmdir(join(projectRoot, dir))
+  }
+  const left: string[] = []
+  for (const dir of ordered) {
+    const entries = (await readdir(join(projectRoot, dir)).catch(() => null)) ?? []
+    for (const entry of entries) if (!dirs.has(join(dir, entry))) left.push(join(dir, entry).replaceAll('\\', '/'))
+  }
+  return left.sort()
 }

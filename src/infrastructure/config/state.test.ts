@@ -115,6 +115,12 @@ describe('state v3 (0003-AC-15)', () => {
     expect(state.files.a).toEqual(keyed)
     expect(state.files.b).toEqual(installed)
   })
+  it('parses the v3 preexisting mark, accepts only true and refuses it in v2', () => {
+    const adopted = {...installed, preexisting: true as const}
+    expect(parseSyncState({version: 3, lastSync: '', files: {a: adopted}}).files.a).toEqual(adopted)
+    expect(() => parseSyncState({version: 3, lastSync: '', files: {a: {...installed, preexisting: false}}})).toThrow()
+    expect(() => parseSyncState({version: 2, lastSync: '', files: {a: adopted}})).toThrow()
+  })
   it('a v3 file fails the strict v2 schema an older CLI uses', () => {
     const v3 = {version: 3, lastSync: '', files: {a: keyed}}
     expect(STATE_SCHEMAS[2].safeParse(v3).success).toBe(false)

@@ -1,16 +1,30 @@
+import {CONFIG_PATH, STATE_PATH} from '@domain/config/paths'
 import type {SyncState} from '@domain/sync/state'
 import {isKeyedEntry} from '@domain/sync/state'
 import * as prompts from '@infrastructure/cli/prompts'
 import * as renderer from '@infrastructure/cli/renderer'
-import {loadProjectConfig, loadSyncState, removeCrucibleDir} from '@infrastructure/config'
+import {loadProjectConfig, loadSyncState, removeForgeFiles} from '@infrastructure/config'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
+import {COMPILE_MANIFEST_DIRS, PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS} from '@infrastructure/plugins'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 
 import {commitOwnedKeyRemoval, planOwnedKeyRemoval} from '../shared/keyed.cleanup'
 import {deleteSourceFiles} from '../shared/source.cleanup'
 import {CommandError} from '../types'
 import {UNINSTALL_MESSAGES as M} from './messages'
+
+/**
+ * What forge keeps under `.crucible` for one install: config, state, plugin lock, cache and compile manifests, for
+ * either scope. Logs, reports and telemetry under `~/.crucible/forge/` are machine-wide and stay.
+ */
+const FORGE_PATHS = [
+  CONFIG_PATH,
+  STATE_PATH,
+  ...Object.values(PLUGIN_LOCK_PATHS),
+  ...Object.values(PLUGIN_CACHE_DIRS),
+  ...Object.values(COMPILE_MANIFEST_DIRS),
+]
 
 export async function runUninstall(options: {yes?: boolean} = {}): Promise<void> {
   const logger = createFileLogger()
@@ -50,9 +64,10 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   // 3. Remove synced files
   await removeSyncedFiles(projectRoot, syncState)
 
-  // 4. Remove .crucible directory
-  await removeCrucibleDir(projectRoot)
+  // 4. Remove forge's own files under .crucible, and the directory once nothing else is in it
+  const left = await removeForgeFiles(projectRoot, FORGE_PATHS)
   renderer.renderSuccess(M.configRemoved)
+  if (left.length) renderer.renderDim(M.crucibleKept(left))
 
   logger.info('uninstall completed', {projectRoot})
   prompts.outro(M.done)
@@ -76,15 +91,14 @@ async function uninstallScheduler(projectRoot: string): Promise<void> {
 }
 
 async function removeSyncedFiles(projectRoot: string, syncState: SyncState): Promise<void> {
-  const allFiles = Object.entries(syncState.files)
-    .filter(([, entry]) => !isKeyedEntry(entry))
-    .map(([path]) => path)
+  const files = Object.entries(syncState.files).filter(([, entry]) => !isKeyedEntry(entry))
+  const created = files.filter(([, entry]) => !entry.preexisting).map(([path]) => path)
+  const kept = files.filter(([, entry]) => entry.preexisting).map(([path]) => path)
 
-  if (allFiles.length === 0) {
-    renderer.renderDim(M.syncedFilesNone)
-    return
+  if (created.length === 0) renderer.renderDim(M.syncedFilesNone)
+  else {
+    const {cleaned} = await deleteSourceFiles(projectRoot, created)
+    renderer.renderSuccess(M.syncedFilesRemoved(cleaned))
   }
-
-  const {cleaned} = await deleteSourceFiles(projectRoot, allFiles)
-  renderer.renderSuccess(M.syncedFilesRemoved(cleaned))
+  if (kept.length) renderer.renderDim(M.preexistingKept(kept.sort()))
 }

@@ -102,12 +102,14 @@ describe('BR-02–04 independent business-rule oracles (AC-20)', () => {
       id: fc.integer({min: 0, max: 40}),
       tracked: fc.boolean(),
       installed: fc.boolean(),
+      preexisting: fc.boolean(),
       status: fc.constantFrom(
         'new' as const,
         'update' as const,
         'no_change' as const,
         'skipped' as const,
         'deleted' as const,
+        'released' as const,
         'retained' as const,
       ),
       content: fc.string(),
@@ -125,15 +127,24 @@ describe('BR-02–04 independent business-rule oracles (AC-20)', () => {
               hash: hash('before'),
               sourceName: 'old',
               baseline: item.installed ? 'installed' : 'legacy-unknown',
+              ...(item.preexisting ? {preexisting: true} : {}),
             }
             expected[path] = {...previous.files[path]}
           }
-          if (item.status !== 'deleted' && item.status !== 'retained') targets.push(target(item.id, item.content))
+          const dropped = item.status === 'deleted' || item.status === 'released'
+          if (!dropped && item.status !== 'retained') targets.push(target(item.id, item.content))
           if (item.status !== 'retained')
             summaries.push({targetPath: path, sourcePath: '', harnessId: 'claude-code', status: item.status})
-          if (item.status === 'deleted') delete expected[path]
-          else if (item.status !== 'retained' && item.status !== 'skipped')
-            expected[path] = {hash: hash(item.content), sourceName: 'team', baseline: 'installed'}
+          if (dropped) delete expected[path]
+          else if (item.status !== 'retained' && item.status !== 'skipped') {
+            const preexisting = item.tracked ? item.preexisting : item.status !== 'new'
+            expected[path] = {
+              hash: hash(item.content),
+              sourceName: 'team',
+              baseline: 'installed',
+              ...(preexisting ? {preexisting: true} : {}),
+            }
+          }
         }
         const original = structuredClone(previous)
         expect(reconcileState(previous, targets, summaries, 'after')).toEqual({

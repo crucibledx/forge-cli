@@ -24,6 +24,15 @@ describe('getFilesForSource', () => {
   it('returns empty for unknown source', () => {
     expect(getFilesForSource(state, 'unknown')).toEqual([])
   })
+
+  it('leaves out files that were there before forge, which removeSourceFromState still untracks', () => {
+    const adopted: SyncState = {
+      ...state,
+      files: {...state.files, '.factory/droids/mine.md': {hash: 'jkl', sourceName: 'team', preexisting: true}},
+    }
+    expect(getFilesForSource(adopted, 'team')).toEqual(['.claude/rules/deploy.md', '.claude/rules/test.md'])
+    expect(Object.keys(removeSourceFromState(adopted, 'team').files)).toEqual(['.claude/rules/lint.md'])
+  })
 })
 
 describe('countFilesForSource', () => {

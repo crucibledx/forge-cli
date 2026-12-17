@@ -1,10 +1,17 @@
+import {existsSync, readFileSync} from 'node:fs'
 import {mkdir, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import {getProjectConfigPath, loadProjectConfig, projectConfigExists, readProjectConfig} from './loader'
+import {
+  getProjectConfigPath,
+  loadProjectConfig,
+  projectConfigExists,
+  readProjectConfig,
+  removeForgeFiles,
+} from './loader'
 
 const getDir = useTmpDir('config_loader')
 
@@ -110,5 +117,51 @@ describe('loadProjectConfig with the assistants alias', () => {
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toContain('`harnesses:`')
     expect((error as Error).message).toContain('`assistants:`')
+  })
+})
+
+describe('removeForgeFiles', () => {
+  const paths = [
+    '.crucible/forge.config.yaml',
+    '.crucible/sync-state.json',
+    '.crucible/forge/plugins',
+    '.crucible/forge/forge.lock',
+  ]
+  const seed = async (root: string, files: string[]) => {
+    for (const file of files) {
+      await mkdir(dirname(join(root, file)), {recursive: true})
+      await writeFile(join(root, file), 'x')
+    }
+  }
+
+  it('removes the paths and every directory they leave empty, .crucible included', async () => {
+    const root = getDir()
+    await seed(root, [
+      '.crucible/forge.config.yaml',
+      '.crucible/sync-state.json',
+      '.crucible/forge/plugins/p/1.0.0/a.md',
+    ])
+    expect(await removeForgeFiles(root, paths)).toEqual([])
+    expect(existsSync(join(root, '.crucible'))).toBe(false)
+  })
+
+  it('keeps and names entries it was not asked to remove', async () => {
+    const root = getDir()
+    await seed(root, [
+      '.crucible/forge.config.yaml',
+      '.crucible/forge/forge.lock',
+      '.crucible/forge/logs/forge-2026-12-17.jsonl',
+      '.crucible/other-tool.json',
+    ])
+    expect(await removeForgeFiles(root, paths)).toEqual(['.crucible/forge/logs', '.crucible/other-tool.json'])
+    expect(existsSync(join(root, '.crucible/forge.config.yaml'))).toBe(false)
+    expect(existsSync(join(root, '.crucible/forge/forge.lock'))).toBe(false)
+    expect(readFileSync(join(root, '.crucible/forge/logs/forge-2026-12-17.jsonl'), 'utf8')).toBe('x')
+    expect(readFileSync(join(root, '.crucible/other-tool.json'), 'utf8')).toBe('x')
+  })
+
+  it('does nothing when .crucible is missing', async () => {
+    const root = getDir()
+    expect(await removeForgeFiles(root, paths)).toEqual([])
   })
 })

@@ -58,6 +58,12 @@ path; a credential header warns.
   tracked stale files with `keep_local:false`; removing the final configured source remains an error.
 - Disabled harnesses retain their files and state. Stale locally edited and legacy-unknown targets obey the same
   conflict policy as updates. Untracked files and generated backups are not discovered for cleanup.
+- A target that already exists when sync first tracks it is recorded `preexisting: true` (state v3, written only
+  when true). Forge never deletes such a file: `forge uninstall` and `forge source remove` keep it, and a sync whose
+  source drops it reports it `(removed from source; kept, it existed before forge)` and stops tracking it.
+  `forge uninstall` removes forge's config, state, plugin locks, caches and compile manifests under `.crucible`,
+  and the directory only once it is empty; machine-wide logs, reports and telemetry under `~/.crucible/forge/` and
+  other files stay.
 - Different existing backups, target/backup/metadata collisions, file ancestors, and separator/case/Unicode-NFC
   aliases block the complete plan on every OS. Move the conflicting file deliberately before retrying a dry-run.
   Conservative Unicode case folding also rejects native sigma/final-sigma and expanding case equivalents.

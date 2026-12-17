@@ -50,6 +50,8 @@ const syncStatusRenderers: Record<string, (path: string, dryRun: boolean) => voi
   [SYNC_FILE_STATUSES.SKIPPED]: (path) => log(`  ${pc.yellow('⊘')}  ${pc.yellow(path)}  ${pc.dim('(local-wins)')}`),
   [SYNC_FILE_STATUSES.DELETED]: (path, dryRun) =>
     log(`  ${dryRun ? pc.red('-') : pc.red('✓')}  ${pc.red(path)}  ${pc.dim('(removed from source)')}`),
+  [SYNC_FILE_STATUSES.RELEASED]: (path) =>
+    log(`  ${pc.dim('=')}  ${pc.white(path)}  ${pc.dim('(removed from source; kept, it existed before forge)')}`),
   [SYNC_FILE_STATUSES.ERROR]: (path) => log(`  ${pc.red('✗')}  ${pc.red(path)}  ${pc.red('(error)')}`),
 }
 

@@ -8,6 +8,11 @@ export interface SyncStateEntry {
   hash: string
   sourceName: string
   baseline?: SyncBaseline
+  /**
+   * The file was already on disk when forge first tracked it. Uninstall and source removal keep it, and sync stops
+   * tracking it instead of deleting it when its source drops it.
+   */
+  preexisting?: true
   /** State v3: key path → sha256 of the value forge merged. Present only when forge owns keys, not the whole file. */
   ownedKeys?: Record<string, string>
 }

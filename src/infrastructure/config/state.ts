@@ -46,7 +46,10 @@ export const STATE_SCHEMAS = {
       files: z.record(
         pathSchema,
         baselineEntrySchema
-          .extend({ownedKeys: z.record(z.string().refine(isOwnedKey, 'Invalid owned key'), hashSchema).optional()})
+          .extend({
+            preexisting: z.literal(true).optional(),
+            ownedKeys: z.record(z.string().refine(isOwnedKey, 'Invalid owned key'), hashSchema).optional(),
+          })
           .strict(),
       ),
     })

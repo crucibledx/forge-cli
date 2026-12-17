@@ -17,14 +17,17 @@ export function reconcileState(
   )
   const byPath = new Map(targets.map((target) => [target.targetPath, target]))
   for (const summary of summaries) {
-    if (summary.status === S.DELETED) delete files[summary.targetPath]
+    if (summary.status === S.DELETED || summary.status === S.RELEASED) delete files[summary.targetPath]
     if (summary.status === S.NEW || summary.status === S.UPDATE || summary.status === S.NO_CHANGE) {
       const target = byPath.get(summary.targetPath)
       if (!target) throw new Error(`Missing reconciled target: ${summary.targetPath}`)
+      const prior = previous.files[summary.targetPath]
+      const preexisting = prior ? prior.preexisting : summary.status !== S.NEW
       files[summary.targetPath] = {
         hash: hashContent(target.content),
         sourceName: target.sourceName,
         baseline: 'installed',
+        ...(preexisting ? {preexisting: true} : {}),
       }
     }
   }
