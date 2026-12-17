@@ -14,6 +14,7 @@ import {createReportService} from '@infrastructure/report'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {getSourceLoader} from '@infrastructure/source'
 
+import {SHARED_MESSAGES} from '../shared'
 import {CommandError} from '../types'
 import {compileHealth} from './compile'
 import {HEALTH_MESSAGES as M} from './messages'
@@ -75,6 +76,9 @@ export const runHealth: HealthCommandAction = async () => {
     }
   }
   renderer.renderDim(M.sources(sourceCount, reachable))
+
+  if (context.ignoredConfigKeys?.length)
+    renderer.renderWarning(SHARED_MESSAGES.ignoredConfigKeys(context.ignoredConfigKeys))
 
   // Harnesses
   const activeHarnesses = config.harnesses.filter((a) => a.enabled !== false).map((a) => a.id)
