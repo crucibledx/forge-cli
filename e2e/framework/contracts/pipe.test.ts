@@ -79,7 +79,7 @@ describe('BR-09 pipe contracts (AC-16)', () => {
       exit: 7,
       signal: null,
       timedOut: false,
-      timeoutMs: 10000,
+      timeoutMs: SESSION_MS,
       seed: '123',
       replay: '0:1',
     })
