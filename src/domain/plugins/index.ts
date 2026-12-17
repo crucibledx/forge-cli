@@ -1,6 +1,7 @@
 export * from './emitters'
 export * from './hash'
 export * from './lock'
+export * from './native'
 export * from './package'
 export * from './portability'
 export * from './types'

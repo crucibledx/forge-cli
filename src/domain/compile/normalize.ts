@@ -94,8 +94,8 @@ function normalizeOne(unit: UnitComponent, table: NormalizeTable, harness: Plugi
     } else warn(D.DESCRIPTION_MISSING, 'no description')
   } else if (typeof data.description !== 'string')
     warn(D.DESCRIPTION_MISSING, 'description is not a string; left as is')
-  // A component from the harness's own extension folder is written for it already: nothing to map.
-  const native = unit.component.origin === VENDOR_NAMESPACES[harness]
+  // A component from the harness's own extension folder, or a native file in its format, is written for it already.
+  const native = unit.component.origin === VENDOR_NAMESPACES[harness] || unit.component.dialect === harness
   const mapped = kind === K.AGENT && !native ? mapAgent(data, table, warn) : {}
   if (mapped === null) {
     const message = 'no listed tool maps to a tool of this harness; an empty tools list would allow every tool'

@@ -1,0 +1,32 @@
+{
+  "name": "native-claude",
+  "version": "1.0.0",
+  "description": "Every Claude Code plugin path forge maps (spec 0006 §3).",
+  "author": {
+    "name": "Crucible DX"
+  },
+  "license": "MIT",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "userConfig": {
+    "key": {
+      "description": "API key for the notes server",
+      "sensitive": true
+    }
+  },
+  "channels": [
+    {
+      "server": "notes"
+    }
+  ],
+  "lspServers": {
+    "yaml": {
+      "command": "yaml-language-server",
+      "args": ["--stdio"],
+      "extensionToLanguage": {
+        ".yaml": "yaml"
+      }
+    }
+  },
+  "defaultEnabled": true
+}

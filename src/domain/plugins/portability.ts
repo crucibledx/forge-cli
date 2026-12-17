@@ -1,18 +1,9 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import {hasBareHookMap} from './hooks'
-import type {PluginComponent, PluginHarnessId, PluginPackage} from './types'
-import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H} from './types'
-
-export const PORTABILITY_STATUSES = {ADAPTED: 'adapted', APPROXIMATED: 'approximated', DROPPED: 'dropped'} as const
-export type PortabilityStatus = (typeof PORTABILITY_STATUSES)[keyof typeof PORTABILITY_STATUSES]
-
-export interface PortabilityEntry {
-  kind: ComponentKind
-  name: string
-  status: PortabilityStatus
-  detail: string
-}
+import {deliveredHarnesses} from './native'
+import type {PluginComponent, PluginHarnessId, PluginManifest, PluginPackage, PortabilityEntry} from './types'
+import {PLUGIN_HARNESSES as H, PORTABILITY_STATUSES} from './types'
 
 type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'> | null
 const S = PORTABILITY_STATUSES
@@ -44,14 +35,33 @@ const ADAPTATIONS: Record<PluginHarnessId, Partial<Record<ComponentKind, Adaptat
   },
 }
 
-export function portabilityReport(pkg: PluginPackage): Record<PluginHarnessId, PortabilityEntry[]> {
+/** Spec 0006 §2: native manifest fields one harness does not receive. */
+function manifestEntries(manifest: PluginManifest, harness: PluginHarnessId): PortabilityEntry[] {
+  const passed = harness === H.DROID ? Object.keys(manifest.passThrough ?? {}) : []
+  const entry = (name: string, detail: string): PortabilityEntry => ({
+    kind: 'manifest',
+    name,
+    status: S.DROPPED,
+    detail,
+  })
+  return [
+    ...passed.map((field) => entry(field, `"${field}" is passed to Claude Code only; Droid plugins do not read it`)),
+    ...(manifest.droppedFields ?? []).map((field) => entry(field, `manifest field "${field}" is not delivered`)),
+  ]
+}
+
+/** Per harness the package can be delivered to: a native package reaches only its own harness in this release. */
+export function portabilityReport(pkg: PluginPackage): Partial<Record<PluginHarnessId, PortabilityEntry[]>> {
   return Object.fromEntries(
-    PLUGIN_HARNESS_IDS.map((harness) => [
+    deliveredHarnesses(pkg).map((harness) => [
       harness,
-      pkg.components[harness].flatMap((component) => {
-        const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
-        return entry ? [{kind: component.kind, name: component.name, ...entry}] : []
-      }),
+      [
+        ...manifestEntries(pkg.manifest, harness),
+        ...pkg.components[harness].flatMap((component) => {
+          const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
+          return entry ? [{kind: component.kind, name: component.name, ...entry}] : []
+        }),
+      ],
     ]),
-  ) as Record<PluginHarnessId, PortabilityEntry[]>
+  )
 }

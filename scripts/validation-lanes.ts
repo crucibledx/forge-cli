@@ -84,7 +84,7 @@ export const validationLanes: readonly ValidationLane[] = [
   {
     id: 'security',
     fixture_scope: 'offline attack sentinels; public advisory metadata is the only network exception',
-    ac_ids: ['AC-9', 'AC-10', 'AC-11', 'AC-12', 'AC-13', 'AC-15', 'AC-23', 'AC-25', 'AC-30', 'AC-33'],
+    ac_ids: ['AC-9', 'AC-10', 'AC-11', 'AC-12', 'AC-13', 'AC-15', 'AC-23', 'AC-25', 'AC-30', 'AC-33', '0006-AC-5'],
     br_ids: ['BR-01', 'BR-02', 'BR-06', 'BR-07', 'BR-08', 'BR-10'],
     checks: [run('test:security'), run('check:security-audit')],
   },
@@ -210,5 +210,7 @@ export const acceptanceIds = [
   '0003-AC-12',
   '0003-AC-14',
   '0003-AC-15',
+  // Spec 0006's native MCP validation, owned by the confinement rule (BR-07).
+  '0006-AC-5',
 ]
 export const businessRuleIds = Array.from({length: 11}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)

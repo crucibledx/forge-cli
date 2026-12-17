@@ -60,6 +60,8 @@ const lintSkill = () => component('skill', 'lint', 'Lint the changed files.\n', 
 export const GOLDEN_PACKAGES: PluginPackage[] = [
   {
     manifest: {name: 'bravo', version: '2.1.0', forge: {}},
+    layout: 'agent-plugins',
+    manifestPath: 'plugin.json',
     files: [deploySkill().files[0], setupAgent().files[0]],
     components: {
       droid: [deploySkill(), setupAgent()],
@@ -69,6 +71,8 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
   },
   {
     manifest: {name: 'alpha', version: '1.0.0+vendor.1', forge: {}},
+    layout: 'agent-plugins',
+    manifestPath: 'plugin.json',
     // alpha's deploy repeats bravo's and comes first by plugin name, so dedupe defers bravo's.
     files: [buildCommand().files[0], deploySkill().files[0], lintSkill().files[0]],
     components: {

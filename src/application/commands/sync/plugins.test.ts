@@ -211,6 +211,24 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     ])
   })
 
+  it('AC-18 (spec 0006) recompiles a lock entry from the previous compiler and says so', async () => {
+    expect(COMPILER_VERSION).toBe(5)
+    await writeHello()
+    await commit(await plan())
+    const lock = await readLock()
+    for (const harness of ['claude-code', 'droid']) lock.compile[harness].compiler = COMPILER_VERSION - 1
+    await writeFile(lockPath(), JSON.stringify(lock, null, 2) + '\n')
+    const recompiled = await plan()
+    const reason = `the compiler version changed (${COMPILER_VERSION - 1} -> ${COMPILER_VERSION})`
+    expect(recompiled.report?.compile).toEqual([
+      {harness: 'claude-code', recompiled: reason},
+      {harness: 'droid', recompiled: reason},
+    ])
+    await commit(recompiled)
+    expect((await readLock()).compile.droid.compiler).toBe(COMPILER_VERSION)
+    expect((await plan()).report?.compile).toEqual([])
+  })
+
   it('refuses a lock written by a newer compiler before any write', async () => {
     await writeHello()
     await commit(await plan())

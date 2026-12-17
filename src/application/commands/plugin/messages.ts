@@ -3,7 +3,7 @@ export const PLUGIN_MESSAGES = {
   missingSubcommand: 'Specify a plugin subcommand',
   missingSubcommandHint: 'Run `forge plugin validate [path]` to check a plugin package',
   validate: {
-    description: 'Validate an Agent Plugins package and report its portability per harness',
+    description: 'Validate an Agent Plugins, Droid or Claude Code plugin and report its portability per harness',
     jsonOption: 'Print the result as JSON',
     valid: (name: string, version: string) => `Plugin ${name}@${version} is valid`,
     invalid: (path: string) => `Plugin package is invalid: ${path}`,

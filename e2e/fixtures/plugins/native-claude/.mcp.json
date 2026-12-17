@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "notes": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/notes",
+      "args": ["--stdio"],
+      "env": {
+        "NOTES_KEY": "${user_config.key}"
+      }
+    }
+  }
+}

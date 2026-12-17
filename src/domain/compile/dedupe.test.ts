@@ -36,6 +36,8 @@ function single(kind: 'agent' | 'command' | 'rule', name: string, text: string):
 
 const pkg = (name: string, components: PluginComponent[]): PluginPackage => ({
   manifest: {name, version: '1.0.0', forge: {}},
+  layout: 'agent-plugins',
+  manifestPath: 'plugin.json',
   files: components.flatMap((entry) => entry.files),
   components: {droid: components, 'claude-code': components},
   warnings: [],

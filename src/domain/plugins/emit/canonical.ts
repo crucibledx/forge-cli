@@ -1,8 +1,9 @@
 import type {ComponentKind} from '../../harnesses/types'
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
+import {isNativeOnly, RESERVED_NAMES} from '../native'
 import {compare} from '../package'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginManifest, PluginPackage} from '../types'
-import {FORGE_NAMESPACE, VENDOR_NAMESPACES} from '../types'
+import {PLUGIN_HARNESSES} from '../types'
 
 const braced = (name: string) => '${' + name + '}'
 /** Agent Plugins variables and their Claude Code names, which Droid provides as well. */
@@ -10,32 +11,6 @@ const PLUGIN_VARIABLES: ReadonlyArray<[string, string]> = [
   [braced('PLUGIN_ROOT'), braced('CLAUDE_PLUGIN_ROOT')],
   [braced('PLUGIN_DATA'), braced('CLAUDE_PLUGIN_DATA')],
 ]
-
-/**
- * Top-level package names that are components, package metadata or a harness loader's location. A package file
- * under one of them is delivered as a component or not at all; every other file is an asset the plugin ships as is.
- */
-const RESERVED_NAMES = new Set([
-  'plugin.json',
-  'tests',
-  FORGE_NAMESPACE,
-  ...Object.values(VENDOR_NAMESPACES),
-  '.claude-plugin',
-  '.factory-plugin',
-  'skills',
-  'commands',
-  'agents',
-  'droids',
-  'hooks',
-  'output-styles',
-  'rules',
-  'monitors',
-  'mcp.json',
-  '.mcp.json',
-  'lsp.json',
-  '.lsp.json',
-  'settings.json',
-])
 
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
@@ -70,15 +45,21 @@ const CANONICAL_PLACEMENTS: Partial<Record<ComponentKind, Placement>> = {
   [K.COMMAND]: (component, file) => ({...file, path: `commands/${component.name}.md`}),
   [K.AGENT]: (component, file) => ({...file, path: `agents/${component.name}.md`}),
   [K.OUTPUT_STYLE]: (component, file) => ({...file, path: `output-styles/${component.name}.md`}),
+  // A native file keeps its bytes: Agent Plugins variables are not part of either harness's own format.
   [K.HOOK]: (component, file) => {
     const path = `hooks${below(component, file)}`
-    return path === 'hooks/hooks.json' ? mappedFile(path, file) : {...file, path}
+    return path === 'hooks/hooks.json' && !component.dialect ? mappedFile(path, file) : {...file, path}
   },
-  [K.MCP]: (_component, file) => mcpConfig(file),
+  [K.MCP]: (component, file) => (component.dialect ? {...file, path: '.mcp.json'} : mcpConfig(file)),
 }
 
-function pluginManifest({name, version, description}: PluginManifest): PluginFile {
-  return jsonFile('.claude-plugin/plugin.json', {name, version, ...(description === undefined ? {} : {description})})
+function pluginManifest({name, version, description, passThrough}: PluginManifest, harness: PluginHarnessId) {
+  return jsonFile('.claude-plugin/plugin.json', {
+    name,
+    version,
+    ...(description === undefined ? {} : {description}),
+    ...(harness === PLUGIN_HARNESSES.CLAUDE_CODE ? passThrough : {}),
+  })
 }
 
 export function sortPluginFiles(files: PluginFile[]): PluginFile[] {
@@ -91,10 +72,12 @@ export function sortPluginFiles(files: PluginFile[]): PluginFile[] {
  * package. Rules, LSP servers and settings are left to each harness's emitter.
  */
 export function emitCanonical(pkg: PluginPackage, harness: PluginHarnessId): PluginFile[] {
-  const assets = pkg.files.filter((file) => !RESERVED_NAMES.has(file.path.split('/')[0]))
+  const assets = pkg.files.filter(
+    (file) => !RESERVED_NAMES.has(file.path.split('/')[0]) && !isNativeOnly(file.path, pkg.layout),
+  )
   const components = pkg.components[harness].flatMap((component) => {
     const place = CANONICAL_PLACEMENTS[component.kind]
     return place ? component.files.map((file) => place(component, file)) : []
   })
-  return sortPluginFiles([pluginManifest(pkg.manifest), ...assets, ...components])
+  return sortPluginFiles([pluginManifest(pkg.manifest, harness), ...assets, ...components])
 }

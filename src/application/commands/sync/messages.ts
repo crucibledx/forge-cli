@@ -79,6 +79,7 @@ export const SYNC_MESSAGES = {
     header: (scope: string, marketplace: string, dryRun: boolean) =>
       `Plugins (${scope} scope, marketplace ${marketplace})${dryRun ? ', would install' : ''}:`,
     resolved: 'resolved and locked',
+    layout: (layout: string) => `(${layout} layout)`,
     locked: 'installed from the lock',
     relocked: (reason: string) => `relocked (${reason})`,
     installed: (id: string) => `installed as ${id}`,

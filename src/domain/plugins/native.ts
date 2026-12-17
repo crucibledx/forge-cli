@@ -1,0 +1,299 @@
+import type {ComponentKind} from '../harnesses/types'
+import {COMPONENT_KINDS as K} from '../harnesses/types'
+import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
+import {
+  FORGE_NAMESPACE,
+  PLUGIN_HARNESS_IDS,
+  PLUGIN_HARNESSES as H,
+  PLUGIN_LAYOUTS as L,
+  VENDOR_NAMESPACES,
+} from './types'
+
+export const MANIFEST_PATHS: Readonly<Record<PluginLayout, string>> = {
+  [L.AGENT_PLUGINS]: 'plugin.json',
+  [L.DROID]: '.factory-plugin/plugin.json',
+  [L.CLAUDE_CODE]: '.claude-plugin/plugin.json',
+}
+const CODEX_MANIFEST = '.codex-plugin/plugin.json'
+const CODEX_FILES = ['.codex-plugin', '.app.json']
+export const AGENT_PLUGINS_MCP_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
+/** Droid's root hooks file, read when `hooks/hooks.json` is absent and emitted as `hooks/hooks.json`. */
+export const DROID_ROOT_HOOKS = 'hooks.json'
+
+/**
+ * Top-level package names that are components, package metadata or a harness loader's location. A package file
+ * under one of them is delivered as a component or not at all; every other file is an asset the plugin ships as is.
+ */
+export const RESERVED_NAMES = new Set([
+  'plugin.json',
+  'tests',
+  FORGE_NAMESPACE,
+  ...Object.values(VENDOR_NAMESPACES),
+  '.claude-plugin',
+  '.factory-plugin',
+  ...CODEX_FILES,
+  'skills',
+  'commands',
+  'agents',
+  'droids',
+  'hooks',
+  'output-styles',
+  'rules',
+  'monitors',
+  'mcp.json',
+  '.mcp.json',
+  'lsp.json',
+  '.lsp.json',
+  'settings.json',
+])
+/** Reserved names a native package never reports: metadata, tests, and the Codex files warned about on detection. */
+const SILENT_NAMES = new Set(['tests', '.claude-plugin', '.factory-plugin', ...CODEX_FILES])
+
+export const NATIVE_MESSAGES = {
+  noManifest:
+    'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or ' +
+    '.claude-plugin/plugin.json (plugins without a manifest are not read yet, forge-cli#136)',
+  codexLayout: `${CODEX_MANIFEST}: Codex plugin layouts are not read yet (forge-cli#138). A root plugin.json with extensions["com.openai"] is read today.`,
+  codexFiles: (path: string) => `${path}: Codex files are not delivered`,
+  ignoredManifest: (path: string) => `${path}: ignored, plugin.json is the manifest`,
+  conflict: (field: string, a: unknown, b: unknown) =>
+    `${MANIFEST_PATHS[L.DROID]} and ${MANIFEST_PATHS[L.CLAUDE_CODE]} disagree on "${field}": ` +
+    `${JSON.stringify(a ?? null)} vs ${JSON.stringify(b ?? null)}`,
+  version: (manifest: string, version: unknown) =>
+    `${manifest}: ${version === undefined ? '"version" is missing' : `${JSON.stringify(version)} is not SemVer`}. ` +
+    'Forge locks and refreshes a plugin by its version. Add it in a fork or local copy, not upstream (Claude Code ' +
+    'pins a plugin that declares a version until the version changes): "version": "0.1.0",',
+  name: (manifest: string, name: unknown) =>
+    `${manifest}: "name" ${JSON.stringify(name ?? null)} is not a valid plugin name ` +
+    '(lowercase letters, digits, "." and "-", starting and ending with a letter or digit)',
+  componentPaths: (manifest: string, key: string, value: unknown, kind: string, location: string) =>
+    `${manifest}: "${key}" points at ${JSON.stringify(value)}; forge reads ${kind} only from ${location}. ` +
+    'Move the files there in a fork or local copy, or remove the key.',
+  dependencies: (manifest: string) =>
+    `${manifest}: "dependencies" is not supported: forge does not resolve plugin dependencies. ` +
+    'Add each one as its own plugins: entry.',
+  nameMismatch: (manifest: string, name: string) => `${manifest}: name "${name}" does not match the configured name`,
+  notDelivered: (path: string, layout: PluginLayout) => `${path}: not read from a ${layout} plugin (not delivered)`,
+  schemaMcp: 'mcp.json: not delivered; Droid loads .mcp.json when mcp.json declares the Agent Plugins $schema',
+  collision: (path: string, other: string, kind: string, name: string) =>
+    `${path}: defines the ${kind} "${name}" that ${other} already defines; keep one of them`,
+  otherHarness: (layout: PluginHarnessId) =>
+    `${HARNESS_NAMES[otherThan(layout)]}: not delivered from a ${layout} plugin; cross-harness conversion is coming ` +
+    'in the next release step',
+  crossHarness: (layout: PluginHarnessId, harness: PluginHarnessId) =>
+    `${MANIFEST_PATHS[layout]}: a ${layout} plugin is delivered only to ${HARNESS_NAMES[layout]} in this release; ` +
+    `delivering it to ${HARNESS_NAMES[harness]} needs cross-harness conversion, which is coming in the next release ` +
+    `step. Set "harnesses: [${layout}]" on its plugins: entry.`,
+}
+const M = NATIVE_MESSAGES
+
+const HARNESS_NAMES: Readonly<Record<PluginHarnessId, string>> = {[H.DROID]: 'Droid', [H.CLAUDE_CODE]: 'Claude Code'}
+const otherThan = (harness: PluginHarnessId) => PLUGIN_HARNESS_IDS.find((id) => id !== harness)!
+
+/** The harnesses a package is delivered to: a native package reaches only the harness its layout is written for. */
+export const deliveredHarnesses = (pkg: PluginPackage): readonly PluginHarnessId[] =>
+  pkg.layout === L.AGENT_PLUGINS ? PLUGIN_HARNESS_IDS : [pkg.layout]
+
+export type LayoutResult = {layout: PluginLayout; manifestPath: string; warnings: string[]} | {error: string}
+
+/** Spec 0006 §1: the package layout, from the paths at the package root only. */
+export function readPluginLayout(paths: readonly string[]): LayoutResult {
+  const present = new Set(paths)
+  const warnings = CODEX_FILES.filter((name) => paths.some((path) => path === name || path.startsWith(`${name}/`)))
+    .map((name) => (name.includes('.json') ? name : `${name}/`))
+    .map(M.codexFiles)
+  // Droid never renames a package that has .factory-plugin/, so with both native manifests the layout is droid.
+  const natives = [L.DROID, L.CLAUDE_CODE].filter((layout) => present.has(MANIFEST_PATHS[layout]))
+  if (present.has(MANIFEST_PATHS[L.AGENT_PLUGINS]))
+    return {
+      layout: L.AGENT_PLUGINS,
+      manifestPath: MANIFEST_PATHS[L.AGENT_PLUGINS],
+      warnings: [...natives.map((layout) => M.ignoredManifest(MANIFEST_PATHS[layout])), ...warnings],
+    }
+  if (natives.length) return {layout: natives[0], manifestPath: MANIFEST_PATHS[natives[0]], warnings}
+  return {error: present.has(CODEX_MANIFEST) ? M.codexLayout : M.noManifest}
+}
+
+/** Both native manifests in one package must name the same plugin and version. */
+export function manifestConflict(droid: unknown, claude: unknown): string | undefined {
+  const [a, b] = [droid, claude].map((raw) => (isObject(raw) ? raw : {}))
+  const field = ['name', 'version'].find((key) => a[key] !== b[key])
+  return field && M.conflict(field, a[field], b[field])
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const METADATA = new Set([
+  '$schema',
+  'displayName',
+  'author',
+  'homepage',
+  'repository',
+  'license',
+  'keywords',
+  'metadata',
+  'category',
+  'tags',
+  'icon',
+])
+const PASS_THROUGH = new Set(['userConfig', 'channels'])
+/** Component keys and the default locations a native manifest may name: `./` and a trailing `/` are optional. */
+const COMPONENT_KEYS: Readonly<Record<string, {kind: string; defaults: string[]}>> = {
+  skills: {kind: 'skills', defaults: ['skills']},
+  commands: {kind: 'commands', defaults: ['commands']},
+  agents: {kind: 'agents', defaults: ['agents', 'droids']},
+  hooks: {kind: 'hooks', defaults: ['hooks/hooks.json', 'hooks.json']},
+  mcpServers: {kind: 'MCP servers', defaults: ['.mcp.json', 'mcp.json']},
+  lspServers: {kind: 'LSP servers', defaults: ['.lsp.json']},
+  outputStyles: {kind: 'output styles', defaults: ['output-styles']},
+}
+const atDefault = (value: unknown, defaults: string[]) =>
+  (Array.isArray(value) ? value : [value]).every(
+    (entry) => typeof entry === 'string' && defaults.includes(entry.replace(/^\.\//, '').replace(/\/$/, '')),
+  )
+
+export interface NativeManifestRules {
+  name: RegExp
+  nameMax: number
+  semver: RegExp
+}
+
+/** Spec 0006 §2: a Droid or Claude Code manifest read as 0003's manifest plus the fields passed to Claude Code. */
+export function parseNativeManifest(
+  path: string,
+  raw: unknown,
+  rules: NativeManifestRules,
+): {manifest?: PluginManifest; errors: string[]} {
+  if (!isObject(raw)) return {errors: [`${path}: must contain a JSON object`]}
+  const errors: string[] = []
+  const passThrough: Record<string, unknown> = {}
+  const droppedFields: string[] = []
+  const {name, version, description} = raw
+  if (typeof name !== 'string' || !rules.name.test(name) || name.length > rules.nameMax) errors.push(M.name(path, name))
+  if (typeof version !== 'string' || !rules.semver.test(version)) errors.push(M.version(path, version))
+  for (const [key, value] of Object.entries(raw)) {
+    if (['name', 'version', 'description'].includes(key) || METADATA.has(key)) continue
+    const component = Object.hasOwn(COMPONENT_KEYS, key) ? COMPONENT_KEYS[key] : undefined
+    if (PASS_THROUGH.has(key) || (key === 'lspServers' && isObject(value))) passThrough[key] = value
+    else if (component && !atDefault(value, component.defaults))
+      errors.push(M.componentPaths(path, key, value, component.kind, `./${component.defaults[0]}`))
+    else if (key === 'dependencies') errors.push(M.dependencies(path))
+    else if (!component) droppedFields.push(key)
+  }
+  if (errors.length) return {errors}
+  return {
+    manifest: {
+      name: name as string,
+      version: version as string,
+      ...(typeof description === 'string' ? {description} : {}),
+      forge: {},
+      ...(Object.keys(passThrough).length ? {passThrough} : {}),
+      ...(droppedFields.length ? {droppedFields} : {}),
+    },
+    errors,
+  }
+}
+
+export interface NativeSlot {
+  kind: ComponentKind
+  name: string
+  root: string
+  origin: string
+  dialect?: PluginHarnessId
+  /** The package path the file is emitted under, when it differs from its on-disk path. */
+  path?: string
+}
+
+export interface NativeContext {
+  paths: ReadonlySet<string>
+  /** `mcp.json` declares the Agent Plugins `$schema`: it is Agent Plugins MCP, without a dialect. */
+  schemaMcp: boolean
+}
+
+export function nativeContext(files: readonly PluginFile[]): NativeContext {
+  const mcp = files.find((file) => file.path === 'mcp.json')
+  let schemaMcp = false
+  try {
+    schemaMcp = !!mcp && JSON.parse(new TextDecoder().decode(mcp.content)).$schema === AGENT_PLUGINS_MCP_SCHEMA
+  } catch {
+    // Not JSON: validation reports it.
+  }
+  return {paths: new Set(files.map((file) => file.path)), schemaMcp}
+}
+
+const MARKDOWN_KINDS: Readonly<Record<string, ComponentKind>> = {commands: K.COMMAND, 'output-styles': K.OUTPUT_STYLE}
+
+/**
+ * Spec 0006 §3: the component a native file maps to (kind, name, layer, dialect), `undefined` for an asset or package
+ * metadata, or a report line for a reserved name the mapping does not read. A path both harnesses load is shared
+ * (`dev.crucibledx.forge/`); a path only one harness loads goes to that harness's vendor layer unless it is the
+ * package's own layout.
+ */
+export function nativeSlot(
+  path: string,
+  layout: PluginHarnessId,
+  context: NativeContext,
+): NativeSlot | string | undefined {
+  const parts = path.split('/')
+  const [top, second] = parts
+  const markdown = parts.length === 2 && second.endsWith('.md')
+  const layer = (harness: PluginHarnessId) => (harness === layout ? FORGE_NAMESPACE : VENDOR_NAMESPACES[harness])
+  const file = (kind: ComponentKind, origin: string, dialect?: PluginHarnessId) => ({
+    kind,
+    name: markdown ? second.slice(0, -3) : kind,
+    root: path,
+    origin,
+    ...(dialect ? {dialect} : {}),
+  })
+  if (top === 'skills' && parts.length >= 3) return {kind: K.SKILL, name: second, root: `skills/${second}`, origin: ''}
+  if (Object.hasOwn(MARKDOWN_KINDS, top) && markdown) return file(MARKDOWN_KINDS[top], FORGE_NAMESPACE, layout)
+  if (top === 'hooks' && parts.length > 1)
+    return {kind: K.HOOK, name: 'hooks', root: 'hooks', origin: FORGE_NAMESPACE, dialect: layout}
+  if (path === DROID_ROOT_HOOKS && layout === H.DROID)
+    return context.paths.has('hooks/hooks.json')
+      ? M.notDelivered(path, layout)
+      : {
+          kind: K.HOOK,
+          name: 'hooks',
+          root: 'hooks',
+          origin: FORGE_NAMESPACE,
+          dialect: H.DROID,
+          path: 'hooks/hooks.json',
+        }
+  if (top === 'droids' && markdown) return file(K.AGENT, layer(H.DROID), H.DROID)
+  if (top === 'agents' && markdown) return file(K.AGENT, layer(H.CLAUDE_CODE), H.CLAUDE_CODE)
+  if (path === 'mcp.json') {
+    if (!context.schemaMcp) return file(K.MCP, layer(H.DROID), H.DROID)
+    return context.paths.has('.mcp.json') ? M.schemaMcp : file(K.MCP, FORGE_NAMESPACE)
+  }
+  if (path === '.mcp.json')
+    return file(K.MCP, context.schemaMcp ? FORGE_NAMESPACE : layer(H.CLAUDE_CODE), H.CLAUDE_CODE)
+  if (path === '.lsp.json') return file(K.LSP, layer(H.CLAUDE_CODE), H.CLAUDE_CODE)
+  if (RESERVED_NAMES.has(top) && !SILENT_NAMES.has(top)) return M.notDelivered(path, layout)
+}
+
+/** A file of a native package that is never shipped as an asset. */
+export const isNativeOnly = (path: string, layout: PluginLayout) => layout === L.DROID && path === DROID_ROOT_HOOKS
+
+const delivers = (pkg: PluginPackage, harness: PluginHarnessId, path: string) =>
+  pkg.components[harness].some((component: PluginComponent) =>
+    component.files.some((file) => file.path === path || file.path.startsWith(`${path}/`)),
+  )
+
+/**
+ * Spec 0006 §7: `forge plugin validate`'s layout line, one line per path the layout's own harness reads from another
+ * place, and the harness the package is not delivered to yet.
+ */
+export function layoutLines(pkg: PluginPackage): string[] {
+  if (pkg.layout === L.AGENT_PLUGINS) return []
+  const lines = [`layout: ${pkg.layout} (${pkg.manifestPath}), read in place`]
+  if (pkg.layout === L.DROID) {
+    if (delivers(pkg, H.DROID, 'droids')) lines.push('droids/ → Droid droids')
+    if (delivers(pkg, H.DROID, 'mcp.json')) lines.push('mcp.json → .mcp.json')
+    const rootHooks = pkg.files.some((file) => file.path === DROID_ROOT_HOOKS)
+    if (rootHooks && !pkg.files.some((file) => file.path === 'hooks/hooks.json'))
+      lines.push('hooks.json → hooks/hooks.json')
+  }
+  return [...lines, M.otherHarness(pkg.layout)]
+}

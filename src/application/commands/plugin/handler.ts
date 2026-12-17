@@ -1,7 +1,7 @@
 import {resolve} from 'node:path'
 
 import type {PortabilityEntry} from '@domain/plugins'
-import {portabilityReport} from '@domain/plugins'
+import {layoutLines, portabilityReport} from '@domain/plugins'
 import * as renderer from '@infrastructure/cli/renderer'
 import {checkPluginDirectory} from '@infrastructure/plugins'
 
@@ -21,6 +21,8 @@ export async function runPluginValidate(path: string | undefined, options: {json
       valid: !check.errors.length,
       name: check.pkg?.manifest.name ?? null,
       version: check.pkg?.manifest.version ?? null,
+      layout: check.pkg?.layout ?? null,
+      manifestPath: check.pkg?.manifestPath ?? null,
       errors: check.errors,
       warnings: check.warnings,
       portability,
@@ -35,6 +37,7 @@ export async function runPluginValidate(path: string | undefined, options: {json
     throw new CommandError(M.validate.invalid(shown), M.validate.invalidHint)
   }
   renderer.renderSuccess(M.validate.valid(check.pkg.manifest.name, check.pkg.manifest.version))
+  layoutLines(check.pkg).forEach((line, index) => renderer.render(index ? `  ${line}` : line))
   for (const [harness, entries] of Object.entries(portability)) {
     renderer.render(M.validate.portability(harness))
     if (!entries.length) renderer.renderDim(`  ${M.validate.allNative}`)

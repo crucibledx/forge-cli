@@ -1,6 +1,10 @@
 import {describe, expect, it} from 'bun:test'
 
-import type {PluginComponent} from '../plugins/types'
+import {fixtureFiles, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
+
+import {buildPluginPackage} from '../plugins/package'
+import type {PluginComponent, PluginHarnessId} from '../plugins/types'
+import {PLUGIN_LAYOUTS} from '../plugins/types'
 import {firstBodyLine, setFrontmatter} from './frontmatter'
 import {COMPILE_SUPPORT} from './harness-data'
 import {primaryFile, splitFrontmatter} from './link'
@@ -13,7 +17,13 @@ const dec = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 const DROID = COMPILE_SUPPORT.droid!.normalize
 const CLAUDE = COMPILE_SUPPORT['claude-code']!.normalize
 
-function unit(kind: 'skill' | 'agent' | 'command', name: string, text: string, origin = ''): UnitComponent {
+function unit(
+  kind: 'skill' | 'agent' | 'command',
+  name: string,
+  text: string,
+  origin = '',
+  dialect?: PluginHarnessId,
+): UnitComponent {
   const path = kind === 'skill' ? `skills/${name}/SKILL.md` : `${kind}s/${name}.md`
   const component: PluginComponent = {
     kind,
@@ -21,6 +31,7 @@ function unit(kind: 'skill' | 'agent' | 'command', name: string, text: string, o
     origin,
     root: kind === 'skill' ? `skills/${name}` : path,
     files: [{path, content: enc(text)}],
+    ...(dialect && {dialect}),
   }
   return {id: `p/${kind}/${name}`, plugin: 'p', component, status: 'listed', reasons: [], diagnostics: [], emit: true}
 }
@@ -315,5 +326,31 @@ describe('AC-9 normalize tables (spec 0005 §3)', () => {
       expect(entry.status).toBe('listed')
       expect(codes(entry)).toEqual([D.DESCRIPTION_MISSING])
     })
+  })
+})
+
+describe('AC-17 a component in the target harness format is native (spec 0006 §5)', () => {
+  it("delivers native-droid's droids byte-identical to Droid, Droid tool names included", () => {
+    const manifest = {name: 'native-droid', version: '1.0.0', forge: {}}
+    const pkg = buildPluginPackage(manifest, fixtureFiles(NATIVE_DROID_DIR), PLUGIN_LAYOUTS.DROID)
+    const agents = pkg.components.droid.filter((component) => component.kind === 'agent')
+    expect(agents.map((component) => component.name)).toEqual(['reviewer', 'worker'])
+    for (const component of agents) {
+      const input: UnitComponent = {...unit('agent', component.name, ''), component}
+      const out = droid(input)
+      expect(out.component).toBe(component)
+      expect(out.diagnostics).toEqual([])
+    }
+    expect(textOf({...unit('agent', 'reviewer', ''), component: agents[0]})).toContain(
+      "tools: ['Read', 'Grep', 'Glob', 'LS', 'Execute']\n",
+    )
+  })
+
+  it('keeps a Droid-format tools string with Task, which a Claude Code agent would lose', () => {
+    const text = '---\nname: d\ndescription: D.\ntools: Read, Execute, Task\n---\nBody\n'
+    const out = droid(unit('agent', 'd', text, '', 'droid'))
+    expect(textOf(out)).toBe(text)
+    expect(out.diagnostics).toEqual([])
+    expect(codes(droid(unit('agent', 'd', text)))).toEqual([D.TOOLS_MAPPED])
   })
 })

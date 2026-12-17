@@ -1,6 +1,7 @@
 # Plugin delivery
 
-Forge installs [Agent Plugins 1.0](https://agent-plugins.org) packages into coding harnesses. You declare plugins in
+Forge installs [Agent Plugins 1.0](https://agent-plugins.org) packages, and plugins in Droid's or Claude Code's own
+layout (see [Native plugin sources](#native-plugin-sources)), into coding harnesses. You declare plugins in
 the forge config; `forge sync` resolves, locks, emits and installs them. This is the first-run how-to; the full
 contract is [spec 0003](../specs/0003-plugin-packages-and-delivery.md).
 
@@ -122,3 +123,75 @@ deletes the rule files whatever `keep_local` says.
 
 A forge-owned key you edited by hand belongs to you: sync blocks with a drift error unless you pass `--force` (the
 plan lists what `--force` overrode), and `forge uninstall` keeps the key and warns, naming it.
+
+## Native plugin sources
+
+Forge also reads plugins written for Droid or Claude Code in their own layout, from `local` and `git` sources
+(including `path:` into a repository), in place. In this release forge delivers a native plugin only to the harness its
+layout is written for: a Droid plugin to Droid, a Claude Code plugin to Claude Code. List that harness in the entry's
+`harnesses:`; a sync that targets the other harness fails and names the plugin. Delivery to the other harness, with
+the conversions it needs, is the next release step.
+
+```yaml
+plugins:
+  - name: crucible-loop
+    source: {type: git, url: git@github.com:crucibledx/factory-loop.git, path: plugins/crucible-loop}
+    harnesses: [droid]
+```
+
+Point the entry at the plugin's source, not at a harness's installed copy (the install renames files). If the harness
+already enables the plugin from its original marketplace, sync names the `enabledPlugins` key and the file it is in;
+set that key to `false` so the harness loads one copy.
+
+### Detection
+
+Forge looks only at the package root:
+
+| Root contains                                                       | Layout                    | Manifest                      |
+| ------------------------------------------------------------------- | ------------------------- | ----------------------------- |
+| `plugin.json`                                                       | Agent Plugins             | `plugin.json`                 |
+| `.factory-plugin/plugin.json`                                       | `droid`                   | `.factory-plugin/plugin.json` |
+| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`   | `claude-code`             | `.claude-plugin/plugin.json`  |
+| `.codex-plugin/plugin.json` and none of the above                   | not read yet (#138)       | —                             |
+| none of these (including a `.claude-plugin/` without `plugin.json`) | error: no plugin manifest | —                             |
+
+A root `plugin.json` wins, and each native manifest next to it warns that it is ignored. With both native manifests
+the layout is `droid`, and both must carry the same `name` and `version`. A native manifest needs `name` and a SemVer
+`version`: forge locks and refreshes a plugin by its version, so add one in a fork or local copy if upstream has none.
+Component keys may only name the default locations; `userConfig`, `channels` and an inline `lspServers` object are
+copied into the Claude Code tree's manifest and reported as dropped for Droid; `dependencies` is not supported; any
+other field is reported as dropped. `.codex-plugin/` and `.app.json` are never delivered.
+
+### Path mapping
+
+Every file keeps its on-disk path, so the lock's content hash is the skills-lock v2 hash of the source directory and
+the cache keeps the native layout. Each path maps onto a component of the layout's harness:
+
+| Native path                                                                                                | `droid` layout                                                                                                                                 | `claude-code` layout |
+| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `skills/<n>/**`                                                                                            | skill                                                                                                                                          | skill                |
+| `commands/<n>.md`                                                                                          | command                                                                                                                                        | command              |
+| `output-styles/<n>.md`                                                                                     | output style                                                                                                                                   | output style         |
+| `hooks/hooks.json` and other `hooks/**` files; for `droid`, a root `hooks.json` without `hooks/hooks.json` | hooks                                                                                                                                          | hooks                |
+| `droids/<n>.md`                                                                                            | droid                                                                                                                                          | not delivered yet    |
+| `mcp.json`                                                                                                 | MCP, delivered as `.mcp.json`                                                                                                                  | not delivered yet    |
+| `agents/<n>.md`                                                                                            | not delivered yet                                                                                                                              | agent                |
+| `.mcp.json`                                                                                                | not delivered yet                                                                                                                              | MCP                  |
+| `.lsp.json`                                                                                                | not delivered yet                                                                                                                              | LSP server           |
+| anything else                                                                                              | asset; a reserved path that is not mapped (`monitors/`, nested `agents/<dir>/`, a non-`.md` file in `commands/`) is reported and not delivered | same                 |
+
+An `mcp.json` declaring the Agent Plugins `$schema` is Agent Plugins MCP in either layout; next to a `.mcp.json` it is
+reported and not delivered, as Droid then loads `.mcp.json`. Native files reach their harness as written: droids
+reach Droid byte-identical, and agents, hooks, MCP and LSP config reach Claude Code byte-identical. Under the default
+compile settings, skills and commands may get the edits listed in the compile manifest; `compile.enabled: false`
+keeps them byte-identical too. `forge plugin validate` prints the layout, each remapped path and the harness the
+plugin is not delivered to, for example:
+
+```text
+  layout: droid (.factory-plugin/plugin.json), read in place
+    droids/ → Droid droids
+    mcp.json → .mcp.json
+    Claude Code: not delivered from a droid plugin; cross-harness conversion is coming in the next release step
+```
+
+and `forge sync` shows `(<layout> layout)` after each native plugin's name.

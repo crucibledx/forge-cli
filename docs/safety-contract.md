@@ -44,6 +44,13 @@ BR-11 amends this contract with new rows instead of re-scoping BR-02..06. Its ac
 - **Whole-file snapshot.** A keyed merge is a whole-file write in the transaction: the snapshot covers the file, and
   rollback restores its exact bytes. Preparation refuses a file that changed since planning.
 
+### Native plugin MCP (spec 0006 §4)
+
+BR-07 also covers the MCP files of native Droid and Claude Code plugins (`0006-AC-5`): before delivery, a server whose
+`command` resolves outside the plugin root, or whose `url` is not an absolute http(s) URL without user information or
+a fragment (https unless loopback), or whose header names are invalid or repeated, fails validation with its on-disk
+path; a credential header warns.
+
 ### Compatibility corrections
 
 - Source load/read/resolve errors now fail the whole sync with exit 1 before protected mutation. Diagnostics still
