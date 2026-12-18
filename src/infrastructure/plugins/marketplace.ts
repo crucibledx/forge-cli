@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 
 import type {PluginHarnessId, PluginLockEntry, PluginScope} from '@domain/plugins'
-import {PLUGIN_HARNESSES, PLUGIN_SCOPES} from '@domain/plugins'
+import {PLUGIN_HARNESSES, PLUGIN_SCOPES, USER_MARKETPLACE} from '@domain/plugins'
 
 /** Catalog file per harness, relative to the cache root (spec 0003 §5). */
 export const MARKETPLACE_CATALOGS: Readonly<Record<PluginHarnessId, string>> = {
@@ -14,7 +14,7 @@ export const MARKETPLACE_CATALOGS: Readonly<Record<PluginHarnessId, string>> = {
  * project name must differ from the user name and from every other project's. `root` is the canonical absolute path.
  */
 export function marketplaceName(scope: PluginScope, root: string): string {
-  if (scope === PLUGIN_SCOPES.USER) return 'crucible-forge-user'
+  if (scope === PLUGIN_SCOPES.USER) return USER_MARKETPLACE
   return `crucible-forge-${createHash('sha256').update(root).digest('hex').slice(0, 12)}`
 }
 
