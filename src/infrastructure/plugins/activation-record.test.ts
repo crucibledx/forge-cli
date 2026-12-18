@@ -50,6 +50,12 @@ describe('activation record', () => {
     }
   })
 
+  it('reads a plugin named constructor back as its own entry', async () => {
+    await writeActivationRecord(home(), {droid: '/bin/droid', plugins: {constructor: 'sha256:c'}})
+    const {record} = await readActivationRecord(home())
+    expect(Object.entries(record.plugins)).toEqual([['constructor', 'sha256:c']])
+  })
+
   it('reads a record of another version as empty', async () => {
     await seed(JSON.stringify({version: 2, droid: '/bin/droid', plugins: {alpha: 'h'}}))
     expect(await readActivationRecord(home())).toEqual({state: RECORD_STATES.OTHER_VERSION, record: {plugins: {}}})

@@ -120,6 +120,10 @@ export function activationLayout(
 
 const scoped = (verb: string, name: string) => ['plugin', verb, pluginId(name), '--scope', 'user']
 
+// Own properties only: a plugin named `constructor` must not match what every object inherits.
+const recorded = (plugins: Readonly<Record<string, string>>, name: string) =>
+  Object.hasOwn(plugins, name) ? plugins[name] : undefined
+
 /**
  * The state table's "Commands" column. With `afterMarketplace`, step 1 already ran and the registry was re-read, so
  * only steps 2 and 3 and the cleanup are planned.
@@ -158,7 +162,7 @@ export function planActivation(input: ActivationInput, options: {afterMarketplac
           plugin: name,
           hash,
         })
-      else if (record.plugins[name] !== hash)
+      else if (recorded(record.plugins, name) !== hash)
         commands.push({
           step: ACTIVATION_STEPS.INSTALL,
           args: scoped('update', name),
@@ -173,7 +177,7 @@ export function planActivation(input: ActivationInput, options: {afterMarketplac
     const stale = isStale(input)
     // Without a stale record, Droid's own installs from the settings-declared marketplace are not forge's to remove.
     const everyInstall = stale || run !== ACTIVATION_RUNS.SETTINGS
-    registry.installed.filter((name) => everyInstall || name in record.plugins).forEach(uninstall)
+    registry.installed.filter((name) => everyInstall || Object.hasOwn(record.plugins, name)).forEach(uninstall)
     if (stale)
       commands.push({
         step: ACTIVATION_STEPS.CLEANUP,
@@ -218,16 +222,17 @@ export function recordAfter(
   command: ActivationCommand,
   outcome: CommandOutcome,
 ): Record<string, string> {
-  const next = {...plugins}
-  if (!command.plugin) return next
+  // Spread, computed keys and Object.fromEntries define own properties; `next['__proto__'] = hash` would not.
+  const {plugin} = command
+  if (!plugin) return {...plugins}
   if (command.step === ACTIVATION_STEPS.INSTALL && outcome === COMMAND_OUTCOMES.SUCCEEDED)
-    next[command.plugin] = command.hash!
+    return {...plugins, [plugin]: command.hash!}
   if (
     command.step === ACTIVATION_STEPS.UNINSTALL &&
     (outcome === COMMAND_OUTCOMES.SUCCEEDED || outcome === COMMAND_OUTCOMES.SKIPPED_OWNER)
   )
-    delete next[command.plugin]
-  return next
+    return Object.fromEntries(Object.entries(plugins).filter(([name]) => name !== plugin))
+  return {...plugins}
 }
 
 /**

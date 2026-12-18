@@ -368,6 +368,54 @@ describe('ownership check', () => {
   })
 })
 
+describe('plugin names that objects inherit as properties', () => {
+  const NAMES = ['constructor', '__proto__', 'toString']
+  // Object.fromEntries defines own properties, as JSON.parse does when it reads the record.
+  const own = (name: string, hash: string) => Object.fromEntries([[name, hash]]) as Record<string, string>
+
+  for (const name of NAMES) {
+    it(`S3: a Droid install named ${name} without a record entry is left alone`, () => {
+      const start = input({
+        run: 'settings',
+        delivered: [A],
+        registry: {marketplacePath: CACHE, installed: [name]},
+      })
+      expect(planActivation(start)).toEqual({commands: [], dropped: []})
+    })
+
+    it(`S2: a record entry named ${name} plans its uninstall`, () => {
+      const start = input({
+        run: 'settings',
+        delivered: [A],
+        registry: {marketplacePath: CACHE, installed: [name]},
+        record: {plugins: own(name, 'sha256:x')},
+      })
+      expect(argv(planActivation(start).commands)).toEqual([verb('uninstall', name)])
+    })
+
+    it(`C1 to C2: ${name} is installed once, recorded as an own entry, and not updated again`, () => {
+      const plugin = {name, hash: 'sha256:n1'}
+      const first = execute(input({delivered: [plugin]}))
+      expect(argv(first.history.map((entry) => entry.command))).toEqual([ADD, verb('install', name)])
+      expect(Object.hasOwn(first.next.record.plugins, name)).toBe(true)
+      expect(Object.entries(first.next.record.plugins)).toEqual([[name, plugin.hash]])
+      expect(argv(planActivation(first.next).commands)).toEqual([])
+      expect(argv(planActivation({...first.next, record: {plugins: {}}}).commands)).toEqual([verb('update', name)])
+    })
+
+    it(`recordAfter adds and drops an own entry named ${name}`, () => {
+      const command: ActivationCommand = {step: 'install', args: [], key: pluginKey(name), plugin: name, hash: 'h'}
+      const added = recordAfter({alpha: 'a'}, command, O.SUCCEEDED)
+      expect(Object.entries(added)).toEqual([
+        ['alpha', 'a'],
+        [name, 'h'],
+      ])
+      expect(Object.getPrototypeOf(added)).toBe(Object.prototype)
+      const dropped = recordAfter(added, {...command, step: 'uninstall'}, O.SUCCEEDED)
+      expect(Object.entries(dropped)).toEqual([['alpha', 'a']])
+    })
+  }
+})
 describe('mayRun', () => {
   const command = (step: ActivationCommand['step']): ActivationCommand => ({step, args: [], key: MARKETPLACE_KEY})
   const after = (...entries: Array<[ActivationCommand['step'], CommandOutcome]>) =>
