@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import {meetsDroidMinimum, parseDroidVersion, resolveDroid, runDroid} from './droid-cli'
+import {meetsDroidMinimum, parseDroidVersion, resolveDroid, runDroid, windowsDescendants} from './droid-cli'
 
 const getDir = useTmpDir('droid-cli')
 const posix = process.platform !== 'win32'
@@ -44,6 +44,54 @@ describe('0003 AC-32 finding droid', () => {
   })
 })
 
+// A process that is gone answers signal 0 with an error.
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+const waitGone = async (pid: number) => {
+  for (let i = 0; i < 250 && alive(pid); i++) await Bun.sleep(20)
+  return !alive(pid)
+}
+
+// Native lanes run this file (spec 0001 AC-26 pipe smoke): Windows has no process groups to fall back on.
+describe('0003 AC-32 droid process tree on every platform (AC-26)', () => {
+  it('times out when the leader exits first but its child holds the output pipe, and kills the child', async () => {
+    const pidFile = join(getDir(), 'child.pid')
+    // Bun itself stands in for droid: Windows needs an executable, not a script.
+    const leader = [
+      `const child = Bun.spawn([process.execPath, '-e', 'await Bun.sleep(30000)'], {stdin: 'ignore', stdout: 'inherit', stderr: 'inherit'})`,
+      `await Bun.write(${JSON.stringify(pidFile)}, String(child.pid))`,
+      "console.log('started')",
+      'process.exit(0)',
+    ].join('\n')
+    const started = Date.now()
+    expect(await runDroid(process.execPath, ['-e', leader], 1500)).toMatchObject({outcome: 'timed-out', exitCode: null})
+    // Windows lists processes through PowerShell before killing, which takes a few seconds on hosted runners.
+    expect(Date.now() - started).toBeLessThan(posix ? 5000 : 25000)
+    expect(await waitGone(Number(await readFile(pidFile, 'utf8')))).toBe(true)
+  })
+
+  it('finds descendants of an exited leader on Windows, skipping processes older than the run', () => {
+    const since = 1_000
+    const processes = [
+      {pid: 10, parent: 1, created: 1_001}, // child of the exited leader 1
+      {pid: 11, parent: 10, created: 1_002}, // grandchild
+      {pid: 12, parent: 1, created: 999}, // older process whose parent PID 1 was reused
+      {pid: 13, parent: 12, created: 1_003}, // child of that older process
+      {pid: 14, parent: 2, created: 1_004}, // unrelated
+      {pid: 15, parent: 20, created: 1_005}, // child of a recorded process 20 that has exited since
+    ]
+    expect(windowsDescendants(processes, [1], since).map(({pid}) => pid)).toEqual([10, 11])
+    expect(windowsDescendants(processes, [1, 20], since).map(({pid}) => pid)).toEqual([10, 11, 15])
+    expect(windowsDescendants(processes, [3], since)).toEqual([])
+  })
+})
+
 describe.skipIf(!posix)('0003 AC-30 AC-32 running droid', () => {
   it('passes an argument list without a shell and closes stdin', async () => {
     const droid = await script(
@@ -70,20 +118,6 @@ describe.skipIf(!posix)('0003 AC-30 AC-32 running droid', () => {
     expect(await runDroid(droid, [], 300)).toMatchObject({outcome: 'timed-out', exitCode: null})
     expect(Date.now() - started).toBeLessThan(5000)
   })
-
-  // A process that is gone answers signal 0 with ESRCH.
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
-    }
-  }
-  const waitGone = async (pid: number) => {
-    for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(20)
-    return !alive(pid)
-  }
 
   it('times out when the leader exits first but a descendant holds its output pipe, and kills the descendant', async () => {
     const dir = getDir()
