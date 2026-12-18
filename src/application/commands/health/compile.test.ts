@@ -24,9 +24,32 @@ const compiledLock = serializePluginLock({
   compile: {droid: {enabled: true, inputs: `sha256:${'0'.repeat(64)}`, compiler: 1}},
 })
 
+const guardianLock = serializePluginLock({
+  ...JSON.parse(compiledLock),
+  plugins: [
+    {
+      name: 'crucible-guardian-project',
+      version: '1.0.0',
+      source: {type: 'generated'},
+      contentHash: '0'.repeat(64),
+      outputs: {droid: '0'.repeat(64)},
+    },
+  ],
+})
+
 describe('compileHealth', () => {
+  it('warns that forge is not on PATH only when a guardian is installed (spec 0005 §10)', async () => {
+    const guarded = await rootWithLock(guardianLock)
+    expect(await compileHealth({root: guarded, home: guarded, scope: 'project', which: () => null})).toEqual([
+      expect.stringContaining('`forge` is not on PATH'),
+    ])
+    // An enabled compile alone delivers no guardian: the sync report says "guardian off".
+    const compiled = await rootWithLock(compiledLock)
+    expect(await compileHealth({root: compiled, home: compiled, scope: 'project', which: () => null})).toEqual([])
+  })
+
   it('warns when forge resolves only to a Windows .cmd shim', async () => {
-    const root = await rootWithLock(compiledLock)
+    const root = await rootWithLock(guardianLock)
     const warnings = await compileHealth({root, home: root, scope: 'project', which: () => 'C:\\npm\\forge.cmd'})
     expect(warnings).toEqual([expect.stringContaining('only as a shim (C:\\npm\\forge.cmd)')])
   })

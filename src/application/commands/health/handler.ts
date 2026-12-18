@@ -2,6 +2,7 @@ import {homedir} from 'node:os'
 
 import {formatTimeAgo} from '@domain/format'
 import {PLUGIN_SCOPES} from '@domain/plugins'
+import {redact} from '@domain/redact'
 import {describeCron} from '@domain/scheduler'
 import {isGlobalMode} from '@domain/scope'
 import {detectDrift} from '@domain/sync/drift'
@@ -15,6 +16,7 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {getSourceLoader} from '@infrastructure/source'
 
 import {SHARED_MESSAGES} from '../shared'
+import {allDrift, readPluginStatus} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {compileHealth} from './compile'
 import {HEALTH_MESSAGES as M} from './messages'
@@ -84,8 +86,18 @@ export const runHealth: HealthCommandAction = async () => {
   const activeHarnesses = config.harnesses.filter((a) => a.enabled !== false).map((a) => a.id)
   renderer.renderDim(M.harnesses(activeHarnesses))
 
-  // Compile
+  // Plugins (spec 0003 §7, AC-20)
   const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
+  try {
+    const report = await readPluginStatus({root: projectRoot, home: homedir(), scope, state: syncState})
+    const drift = report ? allDrift(report) : []
+    renderer.renderDim(M.plugins(report?.plugins.length ?? 0, drift.length))
+    drift.forEach((line) => renderer.renderWarning(line))
+  } catch (error) {
+    renderer.renderDim(M.pluginsNotChecked(redact(error instanceof Error ? error.message : String(error))))
+  }
+
+  // Compile
   for (const warning of await compileHealth({root: projectRoot, home: homedir(), scope}))
     renderer.renderWarning(warning)
 

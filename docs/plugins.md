@@ -113,6 +113,20 @@ scope) to check again. If the warning stays after Droid has started, Droid is no
 your setup, and the plugin's skills, droids, hooks and MCP servers are not active in Droid. The check only reads
 Droid's files: forge never runs the droid CLI.
 
+## Check plugins
+
+`forge status` lists each locked plugin of the scope with its version, its source (a git source also shows the
+`ref` and the resolved commit), and per harness the `<name>@<marketplace>` id and the version that harness receives,
+with Droid's installed check. It then reports drift between the lock, the plugin cache and the harness settings:
+
+- a cached tree that is missing or whose contents no longer match the lock;
+- a marketplace catalog that no longer lists the plugin at its locked version;
+- a forge-owned settings key that is missing, was changed outside forge, no longer matches the lock, or is still in
+  the settings although the lock no longer names it.
+
+`forge health` shows the number of locked plugins and the same drift. `forge sync` restores drifted plugins; a key
+changed outside forge needs `forge sync --force`, as in a plain sync. Both commands only read.
+
 ## Update or remove
 
 To update, change the source, `ref` or the package itself and sync again; sync relocks and reports the change. To

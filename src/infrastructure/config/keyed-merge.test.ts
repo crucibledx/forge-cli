@@ -11,6 +11,7 @@ import {
   KeyedMergeError,
   mergeKeyed,
   parseOwnedKey,
+  readKeyedValues,
 } from './keyed-merge'
 
 const member = (...path: string[]): OwnedKey => ({kind: 'member', path})
@@ -285,5 +286,16 @@ describe('BR-11 owned key paths (0003-AC-12)', () => {
   it('rejects overlapping owned keys', () => {
     const owned = {[formatOwnedKey(member('enabledPlugins'))]: hashOwnedValue({})}
     expect(errorKind(() => merge({text: '{}', owned, desired: [forgeValues[1]]}))).toBe(KEYED_MERGE_ERRORS.INVALID_KEY)
+  })
+})
+
+describe('readKeyedValues reads owned keys without editing (0003-AC-20)', () => {
+  it('finds members and entries, skips missing ones, and ignores a byte order mark', () => {
+    const text = '\uFEFF{"enabledPlugins": {"foo@crucible-forge-user": true}, "plugins": [{"name": "foo", "v": 1}]}'
+    expect(readKeyedValues(text, [enabled, entry(['plugins'], 'name', 'foo'), marketplace])).toEqual([
+      {found: true, value: true},
+      {found: true, value: {name: 'foo', v: 1}},
+      {found: false, value: undefined},
+    ])
   })
 })
