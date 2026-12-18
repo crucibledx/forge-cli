@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.8.1] — 2026-12-18
+
+Fix release for v0.8.0.
+
+### Fixed
+
+- **Claude Code emitted versions** — a compiled Claude Code plugin's emitted version is always valid SemVer (`1.2.3-c-<hex>` instead of `1.2.3-c.<hex>`, which was invalid when the hex part started with `0`). Sync no longer writes a lock that the next command fails to read. A lock written by 0.8.0 with such a version still parses, and the next sync recompiles and rewrites it.
+- **Files that predate forge** — `forge uninstall` and source removal keep files that existed before forge first synced them, instead of deleting them. Uninstall removes only forge's own paths under `.crucible` (for the user scope, `~/.crucible` keeps its logs, reports and telemetry) and lists what it kept. With `keep_local: false`, a preexisting file a source drops is kept and no longer tracked.
+- **Replaced local edits** — when `forge sync` or its dry run replaces or removes a local edit, the file's line says so and names the backup, or says none is kept (`backup: false`). `forge uninstall` names the backups of local edits it keeps.
+- **Last sync time** — `forge sync` prints the last sync time in local time with its UTC offset, for example `Last sync: 2026-12-17 19:27 (UTC+01:00)`, instead of UTC without a zone.
+- **Global messages** — with `-g`/`--global`, messages name the user config (`~/.crucible/forge.config.yaml`) and suggest commands with `--global`. `forge -g init` no longer writes a `project:` name into the user config.
+- **Spinner codes in redirected output** — `forge init` and git source verification print no cursor-control codes when stdout is not a terminal.
 ## [0.8.0] — 2026-12-17
 
 Plugin release: forge installs plugins into Droid and Claude Code, both Agent Plugins packages and plugins in either
