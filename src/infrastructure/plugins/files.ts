@@ -37,3 +37,21 @@ export async function readPluginFiles(root: string, boundary?: string): Promise<
   await walk(base, '', new Set([base]))
   return files.sort((a, b) => compare(a.path, b.path))
 }
+
+/**
+ * The directories at the package root, including empty ones the file list cannot show: layout detection treats an
+ * empty `.claude-plugin/` or `skills/` as present (spec 0006 §1). Not part of the content hash.
+ */
+export async function readRootDirs(root: string): Promise<string[]> {
+  const dirs: string[] = []
+  for (const entry of await readdir(root, {withFileTypes: true})) {
+    const isDirectory = entry.isSymbolicLink()
+      ? await stat(join(root, entry.name)).then(
+          (target) => target.isDirectory(),
+          () => false,
+        )
+      : entry.isDirectory()
+    if (isDirectory && !isHashExcluded(entry.name, true)) dirs.push(entry.name)
+  }
+  return dirs.sort(compare)
+}

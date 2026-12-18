@@ -241,7 +241,7 @@ async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promis
     if (hashPluginFiles(acquired.files) !== previous.contentHash)
       [action, reason] = [LOCK_ACTIONS.RELOCK, 'local content changed']
   }
-  const check = checkPluginFiles(acquired.files, {name: config.name})
+  const check = checkPluginFiles(acquired.files, {name: config.name}, acquired.dirs)
   if (!check.pkg) throw new PluginValidationError(config.name, check.errors)
   const pkg = check.pkg
   // A package without a manifest takes its configured name, so only a manifest can mismatch.
@@ -316,15 +316,17 @@ function emitOne(
   }
   // Frozen retention: a retained disabled harness keeps its previous output hash instead of a fresh emission,
   // so its delivered files stay valid while its registration is retained (docs/safety-contract.md). The emitted
-  // version is retained with it: catalog entries and cache paths still resolve against the stamped tree.
+  // tree's version is retained with it, explicitly once the source version moves on, so catalog entries and cache
+  // paths still resolve against the frozen tree.
   const retainedOutputs: Record<string, string> = {}
   const retainedEmitted: Record<string, string> = {}
+  const previous = acquired.previous
   for (const harness of input.retain ?? []) {
-    const hash = acquired.previous?.outputs[harness]
-    if (hash !== undefined && outputs[harness] === undefined) {
+    const hash = previous?.outputs[harness]
+    if (previous && hash !== undefined && outputs[harness] === undefined) {
       retainedOutputs[harness] = hash
-      const previousEmitted = acquired.previous?.emitted?.[harness]
-      if (previousEmitted !== undefined) retainedEmitted[harness] = previousEmitted
+      const treeVersion = previous.emitted?.[harness] ?? previous.version
+      if (treeVersion !== acquired.pkg.manifest.version) retainedEmitted[harness] = treeVersion
     }
   }
   const allEmitted = {...retainedEmitted, ...emitted}

@@ -367,6 +367,30 @@ describe('0006-AC-2 synthesized versions per harness (§2, part 3)', () => {
     expect((await checkPluginDirectory(good)).pkg?.manifest.name).toBe('my-plugin')
     expect((await checkPluginDirectory(bad)).errors).toEqual([M.name(bad, 'Bad Name')])
   })
+  it('counts empty manifest and component directories on disk in layout detection (§1)', async () => {
+    for (const manifestDir of ['.claude-plugin', '.factory-plugin']) {
+      const root = join(dir(), `with-${manifestDir}`, 'my-plugin')
+      await cp(NATIVE_CLAUDE_BARE_DIR, root, {recursive: true})
+      await mkdir(join(root, manifestDir))
+      expect((await checkPluginDirectory(root)).errors).toEqual([M.noManifest])
+      const synced = lockPlugins({
+        plugins: [{name: 'my-plugin', source: {type: 'local', path: root}}],
+        lock: emptyPluginLock(),
+        context: {root: dir(), home: dir()},
+        cacheRoot: join(dir(), '.crucible', 'plugins'),
+        defaultHarnesses: ['claude-code'],
+        deliver: {'claude-code': emitClaude},
+      })
+      expect(await synced.catch((error: unknown) => String(error))).toContain(M.noManifest)
+    }
+    const empty = join(dir(), 'empty-skills', 'my-plugin')
+    await mkdir(join(empty, 'skills'), {recursive: true})
+    await writeFile(join(empty, 'README.md'), 'Nothing yet\n')
+    expect((await checkPluginDirectory(empty)).pkg?.manifest).toMatchObject({
+      name: 'my-plugin',
+      synthesized: 'no-manifest',
+    })
+  })
 })
 describe('0006-AC-4 nothing is renamed (§3)', () => {
   const dir = useTmpDir('native-plugin-lock')

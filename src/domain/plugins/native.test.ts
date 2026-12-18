@@ -6,6 +6,7 @@ import type {VersionSuffixStyle} from '../compile/version'
 import {emittedVersion, harnessSourceVersion} from '../compile/version'
 import {emitClaude} from './emit'
 import {emitFactory} from './emit/factory'
+import type {LayoutResult} from './native'
 import {bareManifest, layoutLines, NATIVE_MESSAGES as M, readPluginLayout, synthesizedVersion} from './native'
 import {buildPluginPackage} from './package'
 import type {PluginFile, PluginLayout, PluginPackage} from './types'
@@ -91,6 +92,25 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
     ],
   ]
   it.each(cases)('%s', (_name, input, expected) => expect(readPluginLayout(input)).toEqual(expected))
+
+  it.each([
+    [
+      'an empty .claude-plugin/ next to skills/',
+      ['skills/a/SKILL.md'],
+      ['.claude-plugin', 'skills'],
+      {error: M.noManifest},
+    ],
+    [
+      'an empty .factory-plugin/ next to commands/',
+      ['commands/a.md'],
+      ['.factory-plugin', 'commands'],
+      {error: M.noManifest},
+    ],
+    ['an empty skills/ alone', ['README.md'], ['skills'], {layout: 'claude-code', manifestPath: null, warnings: []}],
+  ] as Array<[string, string[], string[], LayoutResult]>)(
+    '%s, from the root directories',
+    (_name, paths, dirs, expected) => expect(readPluginLayout(paths, dirs)).toEqual(expected),
+  )
 
   it('uses the spec texts for the detection errors', () => {
     expect(M.noManifest).toBe(

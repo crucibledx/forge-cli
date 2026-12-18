@@ -111,10 +111,13 @@ export type LayoutResult = {layout: PluginLayout; manifestPath: string | null; w
 
 /** Claude Code component directories that make a root without a manifest a Claude Code plugin (spec 0006 §1). */
 const BARE_COMPONENT_DIRS = ['skills', 'commands', 'agents', 'output-styles']
-const underDir = (paths: readonly string[], dir: string) => paths.some((path) => path.startsWith(`${dir}/`))
 
-/** Spec 0006 §1: the package layout, from the paths at the package root only. */
-export function readPluginLayout(paths: readonly string[]): LayoutResult {
+/**
+ * Spec 0006 §1: the package layout, from the package's file paths and the directories at its root (`dirs`, which
+ * also names empty directories the paths cannot show).
+ */
+export function readPluginLayout(paths: readonly string[], dirs: readonly string[] = []): LayoutResult {
+  const hasDir = (dir: string) => dirs.includes(dir) || paths.some((path) => path.startsWith(`${dir}/`))
   const present = new Set(paths)
   const warnings = CODEX_FILES.filter((name) => paths.some((path) => path === name || path.startsWith(`${name}/`)))
     .map((name) => (name.includes('.json') ? name : `${name}/`))
@@ -129,10 +132,7 @@ export function readPluginLayout(paths: readonly string[]): LayoutResult {
     }
   if (natives.length) return {layout: natives[0], manifestPath: MANIFEST_PATHS[natives[0]], warnings}
   if (present.has(CODEX_MANIFEST)) return {error: M.codexLayout}
-  const bare =
-    !underDir(paths, '.claude-plugin') &&
-    !underDir(paths, '.factory-plugin') &&
-    BARE_COMPONENT_DIRS.some((dir) => underDir(paths, dir))
+  const bare = !hasDir('.claude-plugin') && !hasDir('.factory-plugin') && BARE_COMPONENT_DIRS.some(hasDir)
   return bare ? {layout: L.CLAUDE_CODE, manifestPath: null, warnings} : {error: M.noManifest}
 }
 

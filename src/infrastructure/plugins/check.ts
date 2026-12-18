@@ -16,7 +16,7 @@ import {
   readPluginLayout,
 } from '@domain/plugins'
 
-import {readPluginFiles} from './files'
+import {readPluginFiles, readRootDirs} from './files'
 import {checkManifest, checkMcpConfig, checkNativeManifest, isPluginName} from './manifest'
 import {checkNativeMcp} from './mcp'
 
@@ -64,6 +64,7 @@ function readManifest(files: PluginFile[], path: string): {value?: unknown; erro
 function checkLayoutManifest(
   files: PluginFile[],
   {name, label = name}: PackageName,
+  dirs: readonly string[],
 ): {
   manifest?: PluginManifest
   layout?: PluginLayout
@@ -71,7 +72,10 @@ function checkLayoutManifest(
   errors: string[]
   warnings: string[]
 } {
-  const detected = readPluginLayout(files.map((file) => file.path))
+  const detected = readPluginLayout(
+    files.map((file) => file.path),
+    dirs,
+  )
   if ('error' in detected) return {errors: [detected.error], warnings: []}
   const {layout, manifestPath} = detected
   if (manifestPath === null) {
@@ -107,9 +111,16 @@ export interface PackageName {
   label?: string
 }
 
-/** Static validation of package files: the layout and manifest, then every JSON component in any layer. */
-export function checkPluginFiles(files: PluginFile[], name: PackageName = {}): PluginCheck {
-  const {manifest, layout, manifestPath, errors, warnings} = checkLayoutManifest(files, name)
+/**
+ * Static validation of package files: the layout and manifest, then every JSON component in any layer. `dirs` names
+ * the directories at the package root, so an empty one counts in layout detection.
+ */
+export function checkPluginFiles(
+  files: PluginFile[],
+  name: PackageName = {},
+  dirs: readonly string[] = [],
+): PluginCheck {
+  const {manifest, layout, manifestPath, errors, warnings} = checkLayoutManifest(files, name, dirs)
   if (!manifest || !layout || manifestPath === undefined) return {errors, warnings}
   const pkg = buildPluginPackage(manifest, files, layout, manifestPath)
   // The emitters generate forge/rules.md and forge/print-rules.cjs at the package root; a packaged file there
@@ -143,7 +154,11 @@ export async function checkPluginDirectory(dir: string): Promise<PluginCheck> {
     return {errors: [`${dir}: not a plugin package directory`], warnings: []}
   try {
     const absolute = resolve(dir)
-    return checkPluginFiles(await readPluginFiles(dir), {name: basename(absolute), label: absolute})
+    return checkPluginFiles(
+      await readPluginFiles(dir),
+      {name: basename(absolute), label: absolute},
+      await readRootDirs(dir),
+    )
   } catch (error) {
     return {errors: [error instanceof Error ? error.message : String(error)], warnings: []}
   }
