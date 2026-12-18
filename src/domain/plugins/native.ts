@@ -458,6 +458,10 @@ function codexSlot(path: string, context: NativeContext): NativeSlot | string | 
 export const isNativeOnly = (path: string, layout: PluginLayout) =>
   (layout === L.DROID || layout === L.CODEX) && path === DROID_ROOT_HOOKS
 
+/** The package files every harness's tree ships as is, outside any component. */
+export const deliveredAssets = (pkg: PluginPackage) =>
+  pkg.files.filter((file) => !RESERVED_NAMES.has(file.path.split('/')[0]) && !isNativeOnly(file.path, pkg.layout))
+
 const delivers = (pkg: PluginPackage, harness: PluginHarnessId, path: string) =>
   pkg.components[harness].some((component: PluginComponent) =>
     component.files.some((file) => file.path === path || file.path.startsWith(`${path}/`)),

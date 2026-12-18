@@ -1,6 +1,6 @@
 import type {ComponentKind} from '../../harnesses/types'
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
-import {isNativeOnly, RESERVED_NAMES} from '../native'
+import {deliveredAssets} from '../native'
 import {compare} from '../package'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginManifest, PluginPackage} from '../types'
 import {PLUGIN_HARNESSES} from '../types'
@@ -72,9 +72,7 @@ export function sortPluginFiles(files: PluginFile[]): PluginFile[] {
  * package. Rules, LSP servers and settings are left to each harness's emitter.
  */
 export function emitCanonical(pkg: PluginPackage, harness: PluginHarnessId): PluginFile[] {
-  const assets = pkg.files.filter(
-    (file) => !RESERVED_NAMES.has(file.path.split('/')[0]) && !isNativeOnly(file.path, pkg.layout),
-  )
+  const assets = deliveredAssets(pkg)
   const components = pkg.components[harness].flatMap((component) => {
     const place = CANONICAL_PLACEMENTS[component.kind]
     return place ? component.files.map((file) => place(component, file)) : []

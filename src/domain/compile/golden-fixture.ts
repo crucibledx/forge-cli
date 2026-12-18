@@ -6,8 +6,8 @@ import {PLUGIN_EMITTERS} from '../plugins/emitters'
 import {hashDelivered, hashPluginFiles} from '../plugins/hash'
 import type {PluginLockEntry} from '../plugins/lock'
 import {computeVariants} from '../plugins/lock'
-import type {DeliveredFiles, PluginComponent, PluginHarnessId, PluginPackage} from '../plugins/types'
-import {FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES} from '../plugins/types'
+import type {DeliveredFiles, PluginComponent, PluginDialect, PluginPackage} from '../plugins/types'
+import {CODEX_DIALECT, FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES} from '../plugins/types'
 import {compile} from './compile'
 import {COMPILE_SUPPORT} from './harness-data'
 import {COMPILE_INPUT_PARTS, compileInputs} from './inputs'
@@ -53,7 +53,7 @@ const buildCommand = () =>
 const lintSkill = () => component('skill', 'lint', 'Lint the changed files.\n', 'skills/lint', 'skills/lint/SKILL.md')
 
 /** A native file: forge layer, written in `dialect`'s format (spec 0006 §3). */
-const native = (component: PluginComponent, dialect: PluginHarnessId): PluginComponent => ({
+const native = (component: PluginComponent, dialect: PluginDialect): PluginComponent => ({
   ...component,
   origin: FORGE_NAMESPACE,
   dialect,
@@ -70,7 +70,7 @@ const scoutDroid = () =>
     ),
     PLUGIN_HARNESSES.DROID,
   )
-const guardHooks = (dialect: PluginHarnessId, matcher: string) =>
+const guardHooks = (dialect: PluginDialect, matcher: string) =>
   native(
     component(
       'hook',
@@ -130,6 +130,18 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit')],
       'claude-code': [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit')],
+    },
+    warnings: [],
+  },
+  {
+    // Codex names: anchors go, apply_patch covers each harness's file edits and update_plan drops out (spec 0007 §5).
+    manifest: {name: 'echo', version: '1.0.0', forge: {}},
+    layout: 'codex',
+    manifestPath: '.codex-plugin/plugin.json',
+    files: [guardHooks(CODEX_DIALECT, '^apply_patch|update_plan$').files[0]],
+    components: {
+      droid: [guardHooks(CODEX_DIALECT, '^apply_patch|update_plan$')],
+      'claude-code': [guardHooks(CODEX_DIALECT, '^apply_patch|update_plan$')],
     },
     warnings: [],
   },

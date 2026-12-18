@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'bun:test'
 
-import {CODEX_MESSAGES, convertCodexMcp, rewriteCodexVariables} from './codex'
+import {CODEX_MESSAGES, convertCodexMcp} from './codex'
+import {rewriteCodexVariables} from './dialect'
 import type {PluginHarnessId} from './types'
 
 const P = '.mcp.json'

@@ -5,17 +5,17 @@ import {parse as parseYaml} from 'yaml'
 import type {DialectTable} from '../compile/harness-data'
 import {COMPILE_SUPPORT} from '../compile/harness-data'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {codexLines} from './codex'
-import type {PluginComponent, PluginFile, PluginHarnessId, PortabilityEntry} from './types'
+import {HARNESS_NAMES} from './native'
+import type {PluginComponent, PluginDialect, PluginFile, PluginHarnessId, PortabilityEntry} from './types'
 import {CODEX_DIALECT, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
 
 type Line = Omit<PortabilityEntry, 'kind'>
 
 /**
- * Spec 0006 §4: per harness, the hook input field each event's matcher is tested against; `null` when the harness
- * ignores the matcher. An event missing from a harness's table is one that harness never runs.
+ * Spec 0006 §4 and 0007 §5: per dialect, the hook input field each event's matcher is tested against; `null` when
+ * the harness ignores the matcher. An event missing from a dialect's table is one that harness never runs.
  */
-export const HOOK_MATCH_FIELDS: Readonly<Record<PluginHarnessId, Readonly<Record<string, string | null>>>> = {
+export const HOOK_MATCH_FIELDS: Readonly<Record<PluginDialect, Readonly<Record<string, string | null>>>> = {
   [H.DROID]: {
     PreToolUse: 'tool_name',
     PostToolUse: 'tool_name',
@@ -36,15 +36,40 @@ export const HOOK_MATCH_FIELDS: Readonly<Record<PluginHarnessId, Readonly<Record
     SessionEnd: 'reason',
     Notification: 'notification_type',
     PreCompact: 'trigger',
+    PostCompact: 'trigger',
     SubagentStart: 'agent_type',
     SubagentStop: 'agent_type',
     UserPromptSubmit: null,
     Stop: null,
+    Interrupt: 'source',
+  },
+  // Codex subagent types are not agent names, so a SubagentStart/Stop matcher never means the same thing elsewhere.
+  [CODEX_DIALECT]: {
+    PreToolUse: 'tool_name',
+    PostToolUse: 'tool_name',
+    PermissionRequest: 'tool_name',
+    SessionStart: 'source',
+    SessionEnd: 'reason',
+    PreCompact: 'trigger',
+    PostCompact: 'trigger',
+    SubagentStart: 'codex_agent_type',
+    SubagentStop: 'codex_agent_type',
+    UserPromptSubmit: null,
+    Stop: null,
+    Interrupt: null,
+    PreModelRequest: null,
+    PostModelRequest: null,
   },
 }
 
-const isToolEvent = (event: string) =>
-  HOOK_MATCH_FIELDS[H.DROID][event] === 'tool_name' && HOOK_MATCH_FIELDS[H.CLAUDE_CODE][event] === 'tool_name'
+/** Whether the dialect's harness runs `event` hooks; own keys only, so `constructor` is never an event. */
+const runs = (dialect: PluginDialect, event: string) => Object.hasOwn(HOOK_MATCH_FIELDS[dialect], event)
+/** An event both sides test against the tool name, so its exact-name matchers map through a dialect table. */
+const isToolEvent = (event: string, from: PluginDialect, to: PluginDialect) =>
+  runs(from, event) &&
+  runs(to, event) &&
+  HOOK_MATCH_FIELDS[from][event] === 'tool_name' &&
+  HOOK_MATCH_FIELDS[to][event] === 'tool_name'
 const fieldsDiffer = (event: string) =>
   event in HOOK_MATCH_FIELDS[H.DROID] &&
   event in HOOK_MATCH_FIELDS[H.CLAUDE_CODE] &&
@@ -55,7 +80,16 @@ const narrows = (matcher: string) => matcher !== '' && matcher !== '*'
 const CLAUDE_ONLY_TOOLS = /\b(Bash|Write|WebFetch|Agent|MultiEdit|NotebookEdit|BashOutput|KillShell)\b/g
 /** Droid reads a matcher of only these characters as a list of exact tool names; any other is a regex. */
 const EXACT_NAMES = /^[A-Za-z0-9_\- |,]*$/
-const COMPILE_DISABLED = 'tool names not mapped (compile is disabled)'
+/** Codex reads a matcher as a regex; tool names joined by `|` inside one optional `^…$` name tools exactly. */
+const CODEX_NAMES = /^[A-Za-z0-9_-]+(?:\|[A-Za-z0-9_-]+)*$/
+export const COMPILE_DISABLED = 'tool names not mapped (compile is disabled)'
+
+/** The tool names an exact-name matcher lists in `dialect`, or `undefined` for a regex. */
+function matcherNames(matcher: string, dialect: PluginDialect): string[] | undefined {
+  if (dialect !== CODEX_DIALECT) return EXACT_NAMES.test(matcher) ? matcher.split(/[|,\s]+/).filter(Boolean) : undefined
+  const bare = /^\^(.*)\$$/s.exec(matcher)?.[1] ?? matcher
+  return CODEX_NAMES.test(bare) ? bare.split('|') : undefined
+}
 
 const DROID_VARIABLES: Readonly<Record<string, string>> = {
   DROID_PLUGIN_ROOT: 'CLAUDE_PLUGIN_ROOT',
@@ -70,6 +104,15 @@ const DROID_VARIABLE = new RegExp(`\\$\\{(${NAMES})\\}|\\$(${NAMES})(?![A-Za-z0-
 export const rewriteDroidVariables = (text: string) =>
   text.replace(DROID_VARIABLE, (_match, braced?: string, bare?: string) =>
     braced ? '${' + DROID_VARIABLES[braced] + '}' : '$' + DROID_VARIABLES[bare!],
+  )
+
+/** Codex's plugin variables, braced or bare (`$` directly before the name, not followed by a name character). */
+export const CODEX_VARIABLE = /\$\{PLUGIN_(ROOT|DATA)\}|\$PLUGIN_(ROOT|DATA)(?![A-Za-z0-9_])/g
+
+/** Codex's plugin variables renamed to the `CLAUDE_` names Codex, Droid and Claude Code all set. */
+export const rewriteCodexVariables = (text: string) =>
+  text.replace(CODEX_VARIABLE, (_match, braced?: string, bare?: string) =>
+    braced ? '${CLAUDE_PLUGIN_' + braced + '}' : '$CLAUDE_PLUGIN_' + bare,
   )
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -111,12 +154,13 @@ const groupName = (event: string, matcher: string) => (matcher ? `${event}/${mat
 const matcherOf = (group: Record<string, unknown>) => (typeof group.matcher === 'string' ? group.matcher : '')
 
 /**
- * Spec 0006 §5: an exact-name tool matcher as the target harness needs it. `undefined` leaves the matcher alone (a
- * regex, a match-all or nothing to change); `null` means no name is left, so the group is not delivered.
+ * Spec 0006 §5 and 0007 §5: an exact-name tool matcher written in `dialect` as the target harness needs it.
+ * `undefined` leaves the matcher alone (a regex, a match-all or nothing to change); `null` means no name is left, so
+ * the group is not delivered.
  */
-function mappedMatcher(matcher: string, table: DialectTable): string | null | undefined {
-  if (!narrows(matcher) || !EXACT_NAMES.test(matcher)) return undefined
-  const names = matcher.split(/[|,\s]+/).filter(Boolean)
+function mappedMatcher(matcher: string, table: DialectTable, dialect: PluginDialect): string | null | undefined {
+  const names = narrows(matcher) ? matcherNames(matcher, dialect) : undefined
+  if (!names) return undefined
   const {matchers, matcherPrefixes = [], matcherAdditions = {}} = table
   if (matchers) {
     const covering = (name: string) =>
@@ -144,16 +188,24 @@ export interface MatcherPlan {
   to: string | null
 }
 
-/** The matcher rewrites a hooks document written in `table`'s dialect needs; non-tool events are never touched. */
-export function planMatchers(document: unknown, table: DialectTable): MatcherPlan[] {
+/**
+ * The matcher rewrites a hooks document written in `from`'s dialect needs to reach `to` through `table`; non-tool
+ * events are never touched.
+ */
+export function planMatchers(
+  document: unknown,
+  table: DialectTable,
+  from: PluginDialect,
+  to: PluginHarnessId,
+): MatcherPlan[] {
   const map = eventMap(document)
   const plans: MatcherPlan[] = []
   for (const [event, groups] of Object.entries(map?.events ?? {})) {
-    if (!isToolEvent(event) || !Array.isArray(groups)) continue
+    if (!isToolEvent(event, from, to) || !Array.isArray(groups)) continue
     groups.forEach((group, index) => {
       if (!isObject(group)) return
       const matcher = matcherOf(group)
-      const to = mappedMatcher(matcher, table)
+      const to = mappedMatcher(matcher, table, from)
       if (to !== undefined) plans.push({path: [...map!.path, event, index], name: groupName(event, matcher), to})
     })
   }
@@ -350,11 +402,11 @@ export function droidHooksForClaude(document: unknown, table?: DialectTable): Li
         lines.push({name, status: S.DROPPED, detail: REGEX_DETAILS.dropped})
         continue
       }
-      if (table && isToolEvent(event) && narrows(matcher)) {
+      if (table && isToolEvent(event, H.DROID, H.CLAUDE_CODE) && narrows(matcher)) {
         if (!EXACT_NAMES.test(matcher)) {
           const detail = 'regex matcher kept as written; Claude Code tests it against Claude Code tool names'
           lines.push({name, status: S.APPROXIMATED, detail})
-        } else if (mappedMatcher(matcher, table) === null) {
+        } else if (mappedMatcher(matcher, table, H.DROID) === null) {
           const detail = 'no listed tool has a Claude Code counterpart, so the group is not delivered'
           lines.push({name, status: S.DROPPED, detail})
           continue
@@ -397,11 +449,12 @@ export function claudeHooksForDroid(document: unknown, table?: DialectTable): Li
       const matcher = matcherOf(group)
       const name = groupName(event, matcher)
       const approximated = (detail: string) => lines.push({name, status: S.APPROXIMATED, detail})
-      if (isToolEvent(event) && EXACT_NAMES.test(matcher)) {
+      const toolEvent = isToolEvent(event, H.CLAUDE_CODE, H.DROID)
+      if (toolEvent && EXACT_NAMES.test(matcher)) {
         const names = matcher.split(/[|,\s]+/)
         if (!table?.matcherAdditions && names.includes('Edit') && !names.includes('ApplyPatch'))
           approximated('Droid does not alias ApplyPatch to Edit, so this hook skips ApplyPatch edits')
-      } else if (isToolEvent(event)) {
+      } else if (toolEvent) {
         const claudeOnly = [...new Set(matcher.match(CLAUDE_ONLY_TOOLS))]
         if (claudeOnly.length)
           approximated(
@@ -416,6 +469,114 @@ export function claudeHooksForDroid(document: unknown, table?: DialectTable): Li
           lines.push({name, status: S.DROPPED, detail: `Droid ignores hook handlers of type "${String(handler.type)}"`})
         else if ('if' in handler)
           approximated(`Droid does not support the handler "if" field, so this hook runs on every matching call`)
+      }
+    }
+  }
+  return lines
+}
+
+/** Spec 0007 §5: the Codex handler types each harness runs as Codex does; Codex skips every other type. */
+const CODEX_HANDLERS: Readonly<Record<PluginHarnessId, readonly string[]>> = {
+  [H.DROID]: ['command'],
+  [H.CLAUDE_CODE]: ['command', 'mcp_tool'],
+}
+const removedHandler = (handler: unknown, harness: PluginHarnessId) =>
+  isObject(handler) && typeof handler.type === 'string' && !CODEX_HANDLERS[harness].includes(handler.type)
+
+/**
+ * Spec 0007 §5: a Codex hooks file as `harness` receives it, by targeted edits only. Events Codex does not run are
+ * removed, as are handlers the harness would run where Codex does not, with a group left without handlers and an
+ * event left without groups; then Codex's plugin variables become the `CLAUDE_` names. Tool names are compile's.
+ */
+export function codexHooksFor(text: string, harness: PluginHarnessId): string {
+  let document: unknown
+  try {
+    document = JSON.parse(text)
+  } catch {
+    return text
+  }
+  const map = eventMap(document)
+  const removals: Array<Array<string | number>> = []
+  for (const [event, groups] of Object.entries(map?.events ?? {})) {
+    const path = [...map!.path, event]
+    if (!runs(CODEX_DIALECT, event)) {
+      removals.push(path)
+      continue
+    }
+    if (!Array.isArray(groups)) continue
+    const emptied: number[] = []
+    groups.forEach((group, index) => {
+      const handlers = isObject(group) && Array.isArray(group.hooks) ? (group.hooks as unknown[]) : []
+      const removed = handlers.flatMap((handler, at) => (removedHandler(handler, harness) ? [at] : []))
+      if (removed.length && removed.length === handlers.length) emptied.push(index)
+      // From the last index back, so each remaining index still names its handler.
+      else for (const at of removed.reverse()) removals.push([...path, index, 'hooks', at])
+    })
+    if (emptied.length && emptied.length === groups.length) removals.push(path)
+    // After every handler edit, and from the last group back: removing a group shifts only the ones after it.
+    else removals.push(...emptied.reverse().map((index) => [...path, index]))
+  }
+  const out = removals.reduce((edited, path) => applyEdits(edited, modify(edited, path, undefined, {})), text)
+  return rewriteCodexVariables(out)
+}
+
+/** Spec 0007 §5: how a narrowing matcher's meaning changes between Codex and `harness`, when it does. */
+function matchedFieldDetail(event: string, harness: PluginHarnessId): string | undefined {
+  const [codex, field] = [HOOK_MATCH_FIELDS[CODEX_DIALECT][event], HOOK_MATCH_FIELDS[harness][event]]
+  const name = HARNESS_NAMES[harness]
+  if (codex === field) return undefined
+  if (field === null) return `${name} ignores the matcher, so this hook runs on every ${event}`
+  if (codex === null) return `Codex ignores this matcher; ${name} tests it against ${field}, so this hook may run less often`
+  return `${name} tests this matcher against ${field}, Codex against ${codex}`
+}
+
+/**
+ * Spec 0007 §5 report lines for a Codex hooks document delivered to `harness`: events either side does not run,
+ * matchers compile maps through `table` (none without it) or that change meaning, and handlers that change.
+ */
+export function codexHookLines(document: unknown, harness: PluginHarnessId, table?: DialectTable): Line[] {
+  const target = HARNESS_NAMES[harness]
+  const lines: Line[] = []
+  for (const [event, groups] of Object.entries(eventMap(document)?.events ?? {})) {
+    const skipping = !runs(CODEX_DIALECT, event) ? 'Codex' : !runs(harness, event) ? target : undefined
+    if (skipping) {
+      lines.push({name: event, status: S.DROPPED, detail: `${skipping} does not run ${event} hooks`})
+      continue
+    }
+    for (const group of Array.isArray(groups) ? groups : []) {
+      if (!isObject(group)) continue
+      const matcher = matcherOf(group)
+      const name = groupName(event, matcher)
+      const line = (status: Line['status'], detail: string) => lines.push({name, status, detail})
+      if (!narrows(matcher)) {
+        // A match-all matcher means the same everywhere; only its handlers can change.
+      } else if (table && isToolEvent(event, CODEX_DIALECT, harness)) {
+        const names = matcherNames(matcher, CODEX_DIALECT)
+        const servers = [...new Set(names ?? [])].filter((tool) =>
+          table.matcherPrefixes?.some((prefix) => tool.startsWith(prefix)),
+        )
+        if (!names) line(S.APPROXIMATED, `regex tested against ${target} tool names`)
+        else if (mappedMatcher(matcher, table, CODEX_DIALECT) === null) {
+          line(S.DROPPED, `no ${target} tool matches`)
+          continue
+        } else if (servers.length)
+          line(S.APPROXIMATED, `${servers.join(', ')} kept as written; plugin server names differ per harness`)
+      } else {
+        const detail = matchedFieldDetail(event, harness)
+        if (detail) line(S.APPROXIMATED, detail)
+      }
+      for (const handler of Array.isArray(group.hooks) ? group.hooks : []) {
+        if (!isObject(handler) || typeof handler.type !== 'string' || handler.type === 'command') continue
+        if (!removedHandler(handler, harness))
+          line(
+            S.APPROXIMATED,
+            `mcp_tool calls server "${String(handler.server)}"; check that ${target} names the plugin's server that way`,
+          )
+        else
+          line(
+            S.DROPPED,
+            `${handler.type} handler removed: ${handler.type === 'mcp_tool' ? `${target} does not run it` : 'Codex skips it'}`,
+          )
       }
     }
   }
@@ -469,8 +630,7 @@ function agentLines(component: PluginComponent, table: DialectTable): Line[] {
  * whether compile runs for the harness, which is what maps tool names.
  */
 export function dialectEntries(component: PluginComponent, harness: PluginHarnessId, compile: boolean): Line[] {
-  if (!component.dialect || component.dialect === harness) return []
-  if (component.dialect === CODEX_DIALECT) return codexLines(component, harness)
+  if (!component.dialect || component.dialect === harness || component.dialect === CODEX_DIALECT) return []
   const table = compile ? COMPILE_SUPPORT[harness]?.normalize.dialects[component.dialect] : undefined
   const hooks = () => parseJson(component.files.find((file) => file.path === `${component.root}/hooks.json`))
   if (harness === H.DROID) return component.kind === K.HOOK ? claudeHooksForDroid(hooks(), table) : []

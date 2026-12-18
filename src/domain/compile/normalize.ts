@@ -143,7 +143,7 @@ function normalizeHooks(unit: UnitComponent, table: NormalizeTable, harness: Plu
   } catch {
     return unit
   }
-  const plans = planMatchers(document, dialect)
+  const plans = planMatchers(document, dialect, component.dialect!, harness)
   if (!plans.length) return unit
   const content = encoder.encode(applyMatcherPlans(text, plans))
   return {

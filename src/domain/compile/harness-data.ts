@@ -1,6 +1,6 @@
 import type {CompileHarnessOverride} from '../config/types'
 import type {PluginDialect, PluginHarnessId} from '../plugins/types'
-import {PLUGIN_HARNESSES} from '../plugins/types'
+import {CODEX_DIALECT, PLUGIN_HARNESSES} from '../plugins/types'
 import type {ListingId} from './listing'
 import {LISTINGS} from './listing'
 import type {VersionSuffixStyle} from './version'
@@ -129,6 +129,23 @@ const DROID_TO_CLAUDE: DialectTable = {
 const CLAUDE_TO_DROID: DialectTable = {matcherAdditions: {Edit: 'ApplyPatch'}}
 
 /**
+ * Spec 0007 §5, Codex hook matchers. Codex aliases `apply_patch`, `Edit` and `Write` to its file edits, so each
+ * covers every file-edit tool here (Droid also has `ApplyPatch`); `spawn_agent` is Codex's subagent tool. Any other
+ * Codex name (`update_plan`, `WebSearch`, which Codex never hooks) drops out.
+ */
+const codexMatchers = (edits: readonly string[]) => ({
+  Bash: ['Bash'],
+  ...Object.fromEntries(['apply_patch', 'Edit', 'Write'].map((name) => [name, edits])),
+  Agent: ['Agent'],
+  spawn_agent: ['Agent'],
+})
+const CODEX_TO_CLAUDE: DialectTable = {matchers: codexMatchers(['Edit', 'Write']), matcherPrefixes: ['mcp__']}
+const CODEX_TO_DROID: DialectTable = {
+  matchers: codexMatchers(['Edit', 'Write', 'ApplyPatch']),
+  matcherPrefixes: ['mcp__'],
+}
+
+/**
  * Harnesses with compile support. An enabled plugin harness missing here gets the
  * "compile is not supported for `<harness>` yet" report line and v0.8-identical output.
  *
@@ -159,7 +176,7 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
         Bash: 'Execute',
         WebFetch: 'FetchUrl',
       },
-      dialects: {[PLUGIN_HARNESSES.CLAUDE_CODE]: CLAUDE_TO_DROID},
+      dialects: {[PLUGIN_HARNESSES.CLAUDE_CODE]: CLAUDE_TO_DROID, [CODEX_DIALECT]: CODEX_TO_DROID},
     },
     listings: {
       [LISTINGS.SKILLS]: {budget: DROID_SKILLS_DEFAULTS.budget, descriptionCap: 199},
@@ -174,7 +191,7 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
       fillDescription: false,
       modelAliases: null,
       tools: null,
-      dialects: {[PLUGIN_HARNESSES.DROID]: DROID_TO_CLAUDE},
+      dialects: {[PLUGIN_HARNESSES.DROID]: DROID_TO_CLAUDE, [CODEX_DIALECT]: CODEX_TO_CLAUDE},
     },
     listings: {
       [LISTINGS.SKILLS]: {budget: null, descriptionCap: 1_536},
