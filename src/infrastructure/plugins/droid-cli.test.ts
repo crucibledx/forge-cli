@@ -140,7 +140,8 @@ describe.skipIf(!posix)('0003 AC-30 AC-32 running droid', () => {
     const pidFile = join(dir, 'child.pid')
     const droid = await script(dir, `sleep 30 & echo $! > "${pidFile}"; echo started; exit 0`)
     const started = Date.now()
-    expect(await runDroid(droid, [], 500)).toMatchObject({outcome: 'timed-out', exitCode: null})
+    // The deadline leaves the script time to record the child's PID on a loaded machine.
+    expect(await runDroid(droid, [], 2000)).toMatchObject({outcome: 'timed-out', exitCode: null})
     expect(Date.now() - started).toBeLessThan(5000)
     expect(await waitGone(Number(await readFile(pidFile, 'utf8')))).toBe(true)
   })
@@ -149,7 +150,7 @@ describe.skipIf(!posix)('0003 AC-30 AC-32 running droid', () => {
     const dir = getDir()
     const pidFile = join(dir, 'child.pid')
     const droid = await script(dir, `sleep 30 & echo $! > "${pidFile}"; wait`)
-    expect(await runDroid(droid, [], 500)).toMatchObject({outcome: 'timed-out'})
+    expect(await runDroid(droid, [], 2000)).toMatchObject({outcome: 'timed-out'})
     expect(await waitGone(Number(await readFile(pidFile, 'utf8')))).toBe(true)
   })
 })
