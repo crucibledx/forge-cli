@@ -1,5 +1,5 @@
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
-import {droidHooksForClaude, isDialectConfig, rewriteDroidVariables} from '../dialect'
+import {commandRegexForClaude, isDialectConfig, rewriteDroidVariables} from '../dialect'
 import {isBareHookMap} from '../hooks'
 import type {DeliveredFiles, PluginComponent, PluginFile, PluginPackage} from '../types'
 import {PLUGIN_HARNESSES} from '../types'
@@ -42,8 +42,8 @@ export function emitClaude(source: PluginPackage): DeliveredFiles {
 }
 
 /**
- * Spec 0006 §4: a Droid-dialect component's JSON config with Droid's variables renamed, and its hooks without the
- * `commandRegex` Claude Code cannot honor. Droid sets both variable names, so only Claude's copy changes. Tool names
+ * Spec 0006 §4: a Droid-dialect component's JSON config with Droid's variables renamed, and its hooks' `commandRegex`
+ * mapped to handler `if` rules or removed. Droid sets both variable names, so only Claude's copy changes. Tool names
  * are compile's (§5).
  */
 function fromDroid(component: PluginComponent): PluginComponent {
@@ -51,10 +51,7 @@ function fromDroid(component: PluginComponent): PluginComponent {
   const files = component.files.map((file) => {
     if (!isDialectConfig(component, file)) return file
     const text = rewriteDroidVariables(decoder.decode(file.content))
-    if (component.kind !== K.HOOK) return {...file, content: encoder.encode(text)}
-    const document: unknown = JSON.parse(text)
-    const {changed} = droidHooksForClaude(document)
-    return {...file, content: encoder.encode(changed ? JSON.stringify(document, null, 2) + '\n' : text)}
+    return {...file, content: encoder.encode(component.kind === K.HOOK ? commandRegexForClaude(text) : text)}
   })
   return {...component, files}
 }

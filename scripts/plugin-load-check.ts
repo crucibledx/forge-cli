@@ -262,10 +262,14 @@ const hookGroups = z.object({
   hooks: z.record(z.string(), z.array(z.object({matcher: z.string().optional()}).passthrough())),
 })
 
+/** The handler `if` rules crucible-loop's `commandRegex` becomes in Claude Code's copy, one handler copy each. */
+export const CRUCIBLE_LOOP_IF_RULES = ['Bash(*git push*)', 'Bash(*gh pr merge*)', 'Bash(*gh api *merge*)']
+
 /**
  * Spec 0006 AC-14: crucible-loop's `PreToolUse` hook as each harness receives it. Claude Code's copy has the matcher
- * mapped to `Bash` and no `commandRegex`; Droid's keeps `Execute` with its `commandRegex`. Only Claude Code needs the
- * `{"hooks": …}` wrapper; Droid loads a bare event map too, and its copy keeps the source's shape.
+ * mapped to `Bash`, no `commandRegex` and the handler once per pattern with its `if` rule; Droid's keeps `Execute`
+ * with its `commandRegex`. Only Claude Code needs the `{"hooks": …}` wrapper; Droid loads a bare event map too, and
+ * its copy keeps the source's shape.
  */
 export function crucibleLoopHookChecks(hooks: unknown, harness: Harness, label: string): Check[] {
   const wrapped = hookGroups.safeParse(hooks)
@@ -283,7 +287,17 @@ export function crucibleLoopHookChecks(hooks: unknown, harness: Harness, label: 
       `${label} ${regex ? 'keeps' : 'has no'} commandRegex`,
       groups.every((group) => 'commandRegex' in group === regex),
     ),
+    ...(regex ? [] : [ifRulesCheck(label, groups[0]?.hooks)]),
   ]
+}
+
+function ifRulesCheck(label: string, handlers: unknown): Check {
+  const rules = Array.isArray(handlers) ? handlers.map((handler) => (handler as {if?: unknown} | null)?.if) : []
+  return check(
+    `${label} runs the handler once per pattern, with if ${CRUCIBLE_LOOP_IF_RULES.join(', ')}`,
+    JSON.stringify(rules) === JSON.stringify(CRUCIBLE_LOOP_IF_RULES),
+    JSON.stringify(rules),
+  )
 }
 
 /**

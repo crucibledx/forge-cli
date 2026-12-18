@@ -39,8 +39,11 @@ const MAPPED_LINES = [
   'approximated agent researcher: dropped LS: no Claude Code counterpart',
   'approximated agent spec-reviewer-product: dropped LS: no Claude Code counterpart',
   'approximated agent verifier: dropped LS: no Claude Code counterpart',
-  "warning hook PreToolUse/Execute: runs on every Bash call; the script must filter or add Claude Code's if field",
+  'approximated hook PreToolUse/Execute: commandRegex mapped to if Bash(*git push*), Bash(*gh pr merge*), ' +
+    'Bash(*gh api *merge*); Claude Code tests each subcommand and runs the hook when it cannot split a command; a ' +
+    'command matching several patterns runs it once per pattern',
 ]
+const IF_RULES = ['Bash(*git push*)', 'Bash(*gh pr merge*)', 'Bash(*gh api *merge*)']
 const AGENTS = ['code-reviewer', 'researcher', 'spec-reviewer-arch', 'spec-reviewer-product', 'verifier']
 const COMPILE_DISABLED_LINES = [...AGENTS, 'hooks'].map(
   (name) => `approximated ${name === 'hooks' ? 'hook' : 'agent'} ${name}: tool names not mapped (compile is disabled)`,
@@ -147,6 +150,8 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
       ['matcher', 'hooks'],
     ])
     expect(JSON.parse(hooks).hooks.PreToolUse[0].matcher).toBe('Bash')
+    // AC-6: the commandRegex became one handler copy per alternative, each with its if rule.
+    expect(JSON.parse(hooks).hooks.PreToolUse[0].hooks.map((handler: {if?: string}) => handler.if)).toEqual(IF_RULES)
 
     // AC-17: droids, the verifier with Droid tool names included, reach Droid byte-identical.
     for (const path of files(join(CRUCIBLE_LOOP_DIR, 'droids')))
@@ -172,6 +177,7 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
     expect(result.output).not.toContain('no Claude Code counterpart')
     const claudeHooks = await readJson(join(await tree('.claude-plugin'), 'hooks/hooks.json'))
     expect(claudeHooks.hooks.PreToolUse[0].matcher).toBe('Execute')
+    expect(claudeHooks.hooks.PreToolUse[0].hooks.map((handler: {if?: string}) => handler.if)).toEqual(IF_RULES)
     const droidTree = await tree('.factory-plugin')
     for (const [delivered, source] of [
       ['skills', 'skills'],
@@ -206,12 +212,12 @@ describe('forge plugin validate reports (AC-23)', () => {
   it('ends with one summary line per harness', async () => {
     const result = await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR])
     expect(result.output.trimEnd().split('\n').slice(-2)).toEqual([
-      '  claude-code: 6 skills, 5 agents (3 approximated), 1 hook (1 adapted, 1 warning)',
+      '  claude-code: 6 skills, 5 agents (3 approximated), 1 hook (approximated: commandRegex mapped to if)',
       '  droid: 6 skills, 5 agents, 1 hook',
     ])
     const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR, '--json'])).stdout)
     expect(json.summary).toEqual([
-      'claude-code: 6 skills, 5 agents (3 approximated), 1 hook (1 adapted, 1 warning)',
+      'claude-code: 6 skills, 5 agents (3 approximated), 1 hook (approximated: commandRegex mapped to if)',
       'droid: 6 skills, 5 agents, 1 hook',
     ])
   })
@@ -258,7 +264,10 @@ describe('docs/plugins.md native plugin sources (AC-15)', () => {
         '`compile.enabled: false`, skill, command, agent and output-style files are byte-identical. Under the ' +
         'defaults, only the edits listed in the compile manifest are allowed.',
       '| Feature | Droid | Claude Code | What forge does |',
-      '| `commandRegex` |',
+      '| `commandRegex` | Filters `Execute` calls | Handler `if`: one rule, tested per subcommand | Simple patterns ' +
+        'become `if` rules, one handler copy per alternative, `approximated`; one that does not compile drops the ' +
+        'group (Droid ignores it); others removed with a warning line. A Claude Code version that ignores `if` would ' +
+        'run every copy on each Bash call |',
       '| `DROID_`/`FACTORY_` variables |',
     ])
       expect(doc.replace(/ +\|/g, ' |').replace(/\| +/g, '| ')).toContain(text)
