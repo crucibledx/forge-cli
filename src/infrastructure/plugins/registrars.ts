@@ -3,7 +3,7 @@ import type {PluginScope} from '@domain/plugins'
 import {registerClaudeSettings} from './claude-settings'
 import type {PluginRegistrar} from './registrar'
 
-const DROID_SETTINGS: Readonly<Record<PluginScope, string>> = {
+export const DROID_SETTINGS: Readonly<Record<PluginScope, string>> = {
   project: '.factory/settings.local.json',
   user: '.factory/settings.json',
 }

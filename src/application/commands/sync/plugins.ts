@@ -16,11 +16,20 @@ import {
 import type {CompileConfigInput} from '@domain/config/types'
 import {effectiveCompileConfig} from '@domain/config/types'
 import {getHarness} from '@domain/harnesses'
-import type {CompileLockEntry, PluginConfig, PluginHarnessId, PluginLock, PluginScope} from '@domain/plugins'
+import type {
+  CompileLockEntry,
+  PluginActivation,
+  PluginConfig,
+  PluginHarnessId,
+  PluginLock,
+  PluginScope,
+} from '@domain/plugins'
 import {
+  activationLayout,
   buildPluginLock,
   FACTORY_PRINT_RULES_FILE,
   LOCK_ACTIONS,
+  PLUGIN_ACTIVATIONS,
   PLUGIN_EMITTERS,
   PLUGIN_HARNESS_IDS,
   PLUGIN_HARNESSES,
@@ -38,6 +47,9 @@ import {
   CACHE_GITIGNORE,
   COMPILE_MANIFEST_DIRS,
   COMPILE_MANIFEST_GITIGNORE,
+  DROID_ACTIVATION_ROOT,
+  droidRootCatalog,
+  droidRootDir,
   findDuplicatePlugins,
   listCacheFiles,
   listCompileManifests,
@@ -51,12 +63,15 @@ import {
   PLUGIN_REGISTRARS,
   pluginCacheFiles,
   readCompileManifest,
+  readDroidActivationRegistry,
   readPluginLock,
+  resolvedPath,
   serializePluginLock,
   SKIP_REASONS,
 } from '@infrastructure/plugins'
 
 import {CommandError} from '../types'
+import type {ActivationState} from './activation'
 import {harnessSummaries} from './compile-summary'
 import {SYNC_MESSAGES} from './messages'
 
@@ -104,6 +119,10 @@ export interface PluginReport {
   duplicates: DuplicateNote[]
   /** `compile.enabled`: compile maps tool names in components written for the other harness (spec 0006 §5). */
   compiled: boolean
+  /** Droid marketplace records of another name at forge's cache root or Droid-only root (the #125 workaround). */
+  marketplaceDuplicates?: Array<{name: string; path: string}>
+  /** User scope with Droid enabled: what the Droid CLI activation step decides from (spec 0003 §5). */
+  activation?: ActivationState
 }
 
 export interface DuplicateNote {
@@ -176,6 +195,8 @@ export async function planPlugins(input: {
   compileRun?: typeof compileUnit
   /** Test seam for the node prerequisite check; defaults to the runtime's PATH resolver. */
   hasExecutable?: (name: string) => boolean | Promise<boolean>
+  /** The user config's `plugin_activation` (spec 0003 §5); a project sync never activates through the CLI. */
+  activation?: PluginActivation
 }): Promise<PluginPlan> {
   const {root, scope} = input
   const cacheDir = PLUGIN_CACHE_DIRS[scope]
@@ -379,6 +400,14 @@ export async function planPlugins(input: {
       content: COMPILE_MANIFEST_GITIGNORE.content,
     })
   files.push(...manifestFiles.values())
+  const droidEnabled = capable.some((harness) => harness.id === PLUGIN_HARNESSES.DROID)
+  const droidRegistry = droidEnabled
+    ? await readDroidActivationRegistry(input.home, {root: join(input.home, DROID_ACTIVATION_ROOT), cacheRoot})
+    : undefined
+  const activation =
+    scope === PLUGIN_SCOPES.USER && droidRegistry
+      ? await activationRoot({root, cacheRoot, mode: input.activation, registry: droidRegistry, result, files})
+      : undefined
   const staleManifests = existsSync(manifestDir)
     ? (await listCompileManifests(manifestDir)).filter((name) => !manifestFiles.has(name))
     : []
@@ -390,10 +419,17 @@ export async function planPlugins(input: {
   const readSettings = await settingsReader(root, input.home)
   for (const harness of capable) {
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
-    if (!names.length) continue
+    const droidKey = harness.id === PLUGIN_HARNESSES.DROID ? activation?.state.layout.marketplaceKey : undefined
+    // While Droid has a stale record, the marketplace key stays (at the cache root) even with no plugin delivered.
+    if (!names.length && droidKey !== 'cache') continue
     const register = PLUGIN_REGISTRARS[harness.plugin!.register]
     if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
-    const registration = register({scope, marketplace, cacheRoot, plugins: names})
+    const registration = register({
+      scope,
+      marketplace,
+      cacheRoot: droidKey === 'root' ? activation!.state.root : cacheRoot,
+      plugins: names,
+    })
     keyed.push({path: registration.path, sourceName: PLUGIN_SOURCE_NAME, values: registration.values})
     const check = PLUGIN_INSTALL_CHECKS[harness.id as PluginHarnessId]
     if (check) {
@@ -429,6 +465,7 @@ export async function planPlugins(input: {
       ...cached.filter((path) => !desired.has(path) && !isFrozen(path)).map((path) => join(cacheDir, path)),
       ...staleManifests.map((name) => join(COMPILE_MANIFEST_DIRS[scope], name)),
       ...(staleGitignore ? [join(COMPILE_MANIFEST_DIRS[scope], '.gitignore')] : []),
+      ...(activation?.prune ?? []),
     ],
     keyed,
     targets: ruleTargets(result.plugins, scope),
@@ -445,7 +482,51 @@ export async function planPlugins(input: {
       harnessInstalled,
       duplicates,
       compiled: compileConfig.enabled,
+      marketplaceDuplicates: droidRegistry?.duplicates ?? [],
+      ...(activation ? {activation: activation.state} : {}),
     },
+  }
+}
+
+/**
+ * Spec 0003 §5 "Marketplace root": with `cli` and plugins for Droid, the Droid-only root holds a catalog and a copy of
+ * each Droid tree, planned in the sync transaction so a rollback restores it. While Droid records a stale marketplace
+ * there the root is kept as it is; otherwise forge removes it. Adds the root's files to `files`.
+ */
+async function activationRoot(input: {
+  root: string
+  cacheRoot: string
+  mode: PluginActivation | undefined
+  registry: ActivationState['registry']
+  result: Awaited<ReturnType<typeof lockPlugins>>
+  files: ManagedFile[]
+}): Promise<{state: ActivationState; prune: string[]}> {
+  const {root, registry, result, files} = input
+  const droid = PLUGIN_HARNESSES.DROID
+  const rootDir = join(root, DROID_ACTIVATION_ROOT)
+  const entries = result.plugins.map((plugin) => plugin.entry).filter((entry) => entry.outputs[droid] !== undefined)
+  const delivered = entries.map((entry) => ({name: entry.name, hash: entry.outputs[droid]!}))
+  const mode = input.mode ?? PLUGIN_ACTIVATIONS.SETTINGS
+  const resolvedRoot = await resolvedPath(rootDir)
+  const layout = activationLayout({run: mode, delivered, root: resolvedRoot, registry})
+  const wanted = new Set<string>()
+  const add = (path: string, content: string | Uint8Array, executable = false) => {
+    wanted.add(path)
+    files.push({path: join(DROID_ACTIVATION_ROOT, path), content, executable})
+  }
+  if (layout.root === 'write') {
+    for (const plugin of result.plugins) {
+      const output = plugin.outputs[droid]
+      if (!output) continue
+      for (const file of output.plugin)
+        add(`${droidRootDir(plugin.entry)}/${file.path}`, file.content, file.executable === true)
+    }
+    add(MARKETPLACE_CATALOGS[droid], droidRootCatalog(entries))
+  }
+  const existing = layout.root === 'keep' ? [] : await listCacheFiles(rootDir)
+  return {
+    state: {mode, delivered, root: rootDir, resolvedRoot, cacheRoot: input.cacheRoot, registry, layout},
+    prune: existing.filter((path) => !wanted.has(path)).map((path) => join(DROID_ACTIVATION_ROOT, path)),
   }
 }
 
@@ -537,6 +618,15 @@ function ruleTargets(plugins: readonly LockedPlugin[], scope: PluginScope): Reso
   )
 }
 
+function renderActivation(state: ActivationState | undefined, dryRun: boolean): void {
+  if (!state?.lines) return
+  const A = SYNC_MESSAGES.activation
+  if (state.lines.length || dryRun) renderer.render(`  ${A.header(dryRun)}`)
+  if (!state.lines.length && dryRun) renderer.renderDim(`    ${A.nothing}`)
+  state.lines.forEach((line) => renderer.renderDim(`    ${line}`))
+  state.warnings?.forEach(renderer.renderWarning)
+}
+
 const ACTIONS = {
   [LOCK_ACTIONS.RESOLVE]: () => M.resolved,
   [LOCK_ACTIONS.LOCKED]: () => M.locked,
@@ -547,6 +637,9 @@ const ACTIONS = {
 export function renderPluginReport(report: PluginReport, dryRun: boolean): void {
   report.plugins.forEach((plugin) => plugin.warnings.forEach(renderer.renderWarning))
   for (const duplicate of report.duplicates) renderer.renderWarning(M.duplicateEnabled(duplicate))
+  for (const {name, path} of report.marketplaceDuplicates ?? [])
+    renderer.renderWarning(M.marketplaceDuplicate(name, path))
+  const cli = report.activation?.mode === PLUGIN_ACTIVATIONS.CLI
   renderer.render(M.header(report.scope, report.marketplace, dryRun))
   for (const plugin of report.plugins) {
     const {name, version} = plugin.entry
@@ -557,13 +650,16 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     for (const harness of Object.keys(plugin.outputs)) {
       const definition = getHarness(harness)
       renderer.render(`    ${definition.name}: ${M.installed(`${name}@${report.marketplace}`)}`)
-      if (definition.plugin?.installNote)
-        renderer.renderDim(`      ${definition.name} ${definition.plugin.installNote}`)
+      const activates = cli && definition.plugin?.activate !== undefined
+      const note = activates ? M.cliInstallNote : definition.plugin?.installNote
+      if (note) renderer.renderDim(`      ${definition.name} ${note}`)
       const installed = report.harnessInstalled[harness as PluginHarnessId]
       if (installed?.includes(name)) renderer.renderDim(`      ${M.harnessInstalled(definition.name)}`)
       else if (installed) {
         renderer.renderWarning(M.notInstalled(definition.name, `${name}@${report.marketplace}`))
-        renderer.renderDim(`      ${M.notInstalledHint(definition.name, report.scope)}`)
+        renderer.renderDim(
+          `      ${activates ? M.notInstalledHintCli : M.notInstalledHint(definition.name, report.scope)}`,
+        )
       }
       for (const entry of portability[harness as PluginHarnessId] ?? [])
         renderer.renderDim(`      ${entry.status} ${entry.kind} ${entry.name}: ${entry.detail}`)
@@ -580,6 +676,7 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     }
   }
   report.removed.forEach((name) => renderer.render(`  ${name}: ${M.removed}`))
+  renderActivation(report.activation, dryRun)
   for (const note of report.compile) {
     if (note.unsupported) renderer.render(`  ${M.compileNotSupported(note.harness)}`)
     else if (note.upgrade)

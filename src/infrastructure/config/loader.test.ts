@@ -1,5 +1,6 @@
 import {existsSync, readFileSync} from 'node:fs'
-import {chmod, mkdir, symlink, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises'
+import {homedir} from 'node:os'
 import {dirname, join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -12,6 +13,7 @@ import {
   readProjectConfig,
   removeForgeFiles,
 } from './loader'
+import {MisplacedConfigKeyError, PLUGIN_ACTIVATION_MESSAGES} from './schema'
 
 const getDir = useTmpDir('config_loader')
 
@@ -198,4 +200,60 @@ describe('removeForgeFiles', () => {
       expect(readFileSync(join(root, '.crucible/other-tool.json'), 'utf8')).toBe('x')
     },
   )
+})
+
+describe('0003 AC-26 plugin_activation is valid only on the user config droid entry', () => {
+  const config = (harness: string, activation: string) =>
+    `version: "1"\nharnesses:\n  - id: ${harness}\n    enabled: true\n    plugin_activation: ${activation}\n`
+  const write = async (root: string, text: string) => {
+    await mkdir(join(root, '.crucible'), {recursive: true})
+    await writeFile(join(root, '.crucible', 'forge.config.yaml'), text)
+  }
+  /**
+   * Runs `body` with `text` as the config in the user's home, the root `forge --global` resolves. The test launcher
+   * gives the run a disposable home that other test files share, so whatever was there is put back afterwards.
+   */
+  const asHome = async (text: string, body: (home: string) => Promise<void>) => {
+    const home = homedir()
+    const dir = join(home, '.crucible')
+    const file = join(dir, 'forge.config.yaml')
+    const hadDir = existsSync(dir)
+    const previous = existsSync(file) ? await readFile(file, 'utf8') : null
+    await write(home, text)
+    try {
+      await body(home)
+    } finally {
+      if (previous !== null) await writeFile(file, previous)
+      else if (hadDir) await rm(file, {force: true})
+      else await rm(dir, {recursive: true, force: true})
+    }
+  }
+
+  it('loads cli and settings on the droid entry of the user config and does not report the key unread', async () => {
+    for (const activation of ['cli', 'settings'] as const)
+      await asHome(config('droid', activation), async (home) => {
+        const loaded = await readProjectConfig(home)
+        expect(loaded?.config.harnesses[0]).toEqual({id: 'droid', enabled: true, plugin_activation: activation})
+        expect(loaded?.ignoredKeys).toEqual([])
+      })
+  })
+
+  it('fails on another harness entry of the user config, naming where the key is valid', async () => {
+    await asHome(config('claude-code', 'cli'), async (home) => {
+      await expect(readProjectConfig(home)).rejects.toThrow(PLUGIN_ACTIVATION_MESSAGES.otherHarness('claude-code'))
+    })
+  })
+
+  it('fails in a project config, even on the droid entry', async () => {
+    const project = getDir()
+    await write(project, config('droid', 'cli'))
+    await expect(readProjectConfig(project)).rejects.toThrow(MisplacedConfigKeyError)
+    await expect(readProjectConfig(project)).rejects.toThrow(PLUGIN_ACTIVATION_MESSAGES.projectConfig)
+  })
+
+  it('rejects a value other than settings or cli', async () => {
+    const root = getDir()
+    await write(root, config('droid', 'auto'))
+    await expect(readProjectConfig(root)).rejects.toThrow()
+  })
 })

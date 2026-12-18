@@ -41,8 +41,11 @@ export const validationLanes: readonly ValidationLane[] = [
       '0003-AC-12',
       '0003-AC-14',
       '0003-AC-15',
+      '0003-AC-27',
+      '0003-AC-28',
+      '0003-AC-34',
     ],
-    br_ids: ['BR-01', 'BR-02', 'BR-03', 'BR-04', 'BR-06', 'BR-07', 'BR-10', 'BR-11'],
+    br_ids: ['BR-01', 'BR-02', 'BR-03', 'BR-04', 'BR-06', 'BR-07', 'BR-10', 'BR-11', 'BR-12'],
     checks: [run('test:unit'), run('test:properties'), run('check:contracts'), run('test:checkers')],
   },
   {
@@ -221,5 +224,9 @@ export const acceptanceIds = [
   '0003-AC-15',
   // Spec 0006's native MCP validation, owned by the confinement rule (BR-07).
   '0006-AC-5',
+  // Spec 0003's Droid CLI activation rows owned by BR-12.
+  '0003-AC-27',
+  '0003-AC-28',
+  '0003-AC-34',
 ]
-export const businessRuleIds = Array.from({length: 11}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)
+export const businessRuleIds = Array.from({length: 12}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)
