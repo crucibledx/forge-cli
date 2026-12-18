@@ -41,26 +41,66 @@ export interface DroidRun {
   stderr: string
 }
 
-/** Runs `droid` with an argument list, no shell and stdin closed; kills it once `timeoutMs` passes. */
+/** Reads a pipe to its end; `cancel` stops waiting for a pipe a descendant still holds open. */
+function drain(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  const done = (async () => {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return text + decoder.decode()
+      text += decoder.decode(chunk.value, {stream: true})
+    }
+  })()
+  return {done, cancel: () => reader.cancel().catch(() => {})}
+}
+
+/**
+ * Ends the command and everything it started. On POSIX it leads its own process group, so the group signal also
+ * reaches a descendant whose parent already exited; Windows has no groups, so `taskkill /T` ends the tree.
+ */
+function killTree(proc: Bun.Subprocess): void {
+  try {
+    if (process.platform !== 'win32') process.kill(-proc.pid, 'SIGKILL')
+    else Bun.spawnSync(['taskkill', '/pid', String(proc.pid), '/T', '/F'], {stdout: 'ignore', stderr: 'ignore'})
+  } catch {
+    // The group is already gone.
+  }
+  proc.kill('SIGKILL')
+}
+
+/**
+ * Runs `droid` with an argument list, no shell and stdin closed. The deadline covers the whole run, output included:
+ * a wrapper or helper that leaves a descendant holding an inherited pipe after the leader exits must not hang the
+ * sync. Once `timeoutMs` passes, the process tree is killed and its pipes abandoned.
+ */
 export async function runDroid(path: string, args: readonly string[], timeoutMs: number): Promise<DroidRun> {
-  const proc = Bun.spawn([path, ...args], {stdin: 'ignore', stdout: 'pipe', stderr: 'pipe'})
-  const stdout = new Response(proc.stdout).text()
-  const stderr = new Response(proc.stderr).text()
+  const proc = Bun.spawn([path, ...args], {
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    detached: process.platform !== 'win32',
+  })
+  const stdout = drain(proc.stdout)
+  const stderr = drain(proc.stderr)
   let timer: ReturnType<typeof setTimeout> | undefined
   const expired = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), timeoutMs)))
-  const winner = await Promise.race([proc.exited, expired])
+  const finished = Promise.all([proc.exited, stdout.done, stderr.done])
+  const winner = await Promise.race([finished, expired])
   clearTimeout(timer)
   if (winner === 'timeout') {
-    proc.kill('SIGKILL')
-    // Output is not awaited: a descendant that inherited the pipes could keep them open past the kill.
+    killTree(proc)
+    finished.catch(() => {})
+    await Promise.all([stdout.cancel(), stderr.cancel()])
     return {outcome: COMMAND_OUTCOMES.TIMED_OUT, exitCode: null, stdout: '', stderr: ''}
   }
-  const exitCode = proc.exitCode
+  const [exitCode, out, err] = winner
   return {
     outcome: exitCode === 0 ? COMMAND_OUTCOMES.SUCCEEDED : COMMAND_OUTCOMES.FAILED,
     exitCode,
-    stdout: await stdout,
-    stderr: await stderr,
+    stdout: out,
+    stderr: err,
   }
 }
 

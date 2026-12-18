@@ -4,7 +4,7 @@
  * does (one key per command, the object reformatted). Every call appends `{args, stdin}` to `FAKE_DROID_LOG`.
  *
  * Modes: `FAKE_DROID_VERSION` (default 1.27.0); `FAKE_DROID_FAIL=<verb>` exits 1; `FAKE_DROID_SLEEP=<verb>` hangs.
- * A verb is `add`, `remove`, `install`, `update` or `uninstall`.
+ * A verb is `version` (for `--version`), `add`, `remove`, `install`, `update` or `uninstall`.
  */
 import {appendFileSync, existsSync, fstatSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {basename, join} from 'node:path'
@@ -43,6 +43,8 @@ const marketplaceFile = (name: string) => join(registry, 'known_marketplaces', `
 const installFile = (id: string) => join(registry, 'installed_plugins', `${id.replace('@', '--')}.json`)
 
 if (args[0] === '--version') {
+  if (env.FAKE_DROID_SLEEP === 'version') await Bun.sleep(60_000)
+  if (env.FAKE_DROID_FAIL === 'version') fail('version refused')
   console.log(`droid ${env.FAKE_DROID_VERSION ?? '1.27.0'}`)
   process.exit(0)
 }

@@ -1,4 +1,4 @@
-import {chmod, writeFile} from 'node:fs/promises'
+import {chmod, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -69,5 +69,37 @@ describe.skipIf(!posix)('0003 AC-30 AC-32 running droid', () => {
     const started = Date.now()
     expect(await runDroid(droid, [], 300)).toMatchObject({outcome: 'timed-out', exitCode: null})
     expect(Date.now() - started).toBeLessThan(5000)
+  })
+
+  // A process that is gone answers signal 0 with ESRCH.
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const waitGone = async (pid: number) => {
+    for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(20)
+    return !alive(pid)
+  }
+
+  it('times out when the leader exits first but a descendant holds its output pipe, and kills the descendant', async () => {
+    const dir = getDir()
+    const pidFile = join(dir, 'child.pid')
+    const droid = await script(dir, `sleep 30 & echo $! > "${pidFile}"; echo started; exit 0`)
+    const started = Date.now()
+    expect(await runDroid(droid, [], 500)).toMatchObject({outcome: 'timed-out', exitCode: null})
+    expect(Date.now() - started).toBeLessThan(5000)
+    expect(await waitGone(Number(await readFile(pidFile, 'utf8')))).toBe(true)
+  })
+
+  it('kills the descendants of a command that outlives its timeout, not only the leader', async () => {
+    const dir = getDir()
+    const pidFile = join(dir, 'child.pid')
+    const droid = await script(dir, `sleep 30 & echo $! > "${pidFile}"; wait`)
+    expect(await runDroid(droid, [], 500)).toMatchObject({outcome: 'timed-out'})
+    expect(await waitGone(Number(await readFile(pidFile, 'utf8')))).toBe(true)
   })
 })

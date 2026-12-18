@@ -44,6 +44,7 @@ import {executableOnPath} from '@infrastructure/fs'
 import {createFileReader} from '@infrastructure/fs/reader'
 import type {LockedPlugin} from '@infrastructure/plugins'
 import {
+  ACTIVATION_RECORD_PATH,
   CACHE_GITIGNORE,
   COMPILE_MANIFEST_DIRS,
   COMPILE_MANIFEST_GITIGNORE,
@@ -151,12 +152,25 @@ export interface PluginPlan {
 }
 
 /**
- * True when an earlier sync left a plugin install behind in this scope (lock entries or cache files), so a config
- * without sources or plugins is still a valid sync: it removes what the install left.
+ * True when an earlier sync left a plugin install behind in this scope (lock entries or cache files, or at user scope
+ * the Droid-only root or the activation record), so a config without sources or plugins is still a valid sync: it
+ * removes what the install left, and retries a pending Droid teardown.
  */
 export async function pluginInstallExists(root: string, scope: PluginScope): Promise<boolean> {
   const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope]))
-  return lock.plugins.length > 0 || (await listCacheFiles(join(root, PLUGIN_CACHE_DIRS[scope]))).length > 0
+  if (lock.plugins.length > 0 || (await listCacheFiles(join(root, PLUGIN_CACHE_DIRS[scope]))).length > 0) return true
+  return scope === PLUGIN_SCOPES.USER && (await activationLeftovers(root))
+}
+
+/**
+ * What an earlier `plugin_activation: cli` can leave for a later user sync to tear down: the activation record, the
+ * Droid-only root, or Droid's record of `crucible-forge-user` at that root (also when the root was deleted by hand).
+ */
+async function activationLeftovers(home: string): Promise<boolean> {
+  const root = join(home, DROID_ACTIVATION_ROOT)
+  if (existsSync(join(home, ACTIVATION_RECORD_PATH)) || (await listCacheFiles(root)).length > 0) return true
+  const registry = await readDroidActivationRegistry(home, {root, cacheRoot: join(home, PLUGIN_CACHE_DIRS.user)})
+  return registry.marketplacePath === (await resolvedPath(root))
 }
 
 /**
@@ -210,7 +224,11 @@ export async function planPlugins(input: {
       throw new CommandError(M.lockFromNewerCompiler(harness, entry.compiler, COMPILER_VERSION))
   const cached = await listCacheFiles(cacheRoot)
   const empty: PluginPlan = {files: [], prune: [], keyed: [], targets: [], cacheDir, report: null}
-  if (!input.plugins.length && !lock.plugins.length && !cached.length) return empty
+  if (!input.plugins.length && !lock.plugins.length && !cached.length) {
+    const teardown =
+      scope === PLUGIN_SCOPES.USER && input.enabled.has(PLUGIN_HARNESSES.DROID) && (await activationLeftovers(root))
+    if (!teardown) return empty
+  }
 
   const compileConfig = effectiveCompileConfig(input.compile)
   const compileSupport = input.compileSupport ?? COMPILE_SUPPORT

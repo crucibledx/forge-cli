@@ -171,6 +171,10 @@ export const SYNC_MESSAGES = {
       'Droid CLI activation skipped: no droid on PATH. Install Droid 1.27.0 or later or put it on PATH, then run `forge sync --global` again.',
     droidNeedsShell: (path: string) =>
       `Droid CLI activation skipped: droid resolves to ${path}, which needs a shell to run. Put droid's executable on PATH ahead of it, then run \`forge sync --global\` again.`,
+    probeFailed: (command: string, exitCode: number | null, stderr: string) =>
+      `Droid CLI activation skipped: \`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}. Fix droid, then run \`forge sync --global\` again.`,
+    probeTimedOut: (command: string, seconds: number) =>
+      `Droid CLI activation skipped: \`${command}\` timed out after ${seconds}s. Run \`forge sync --global\` again.`,
     droidTooOld: (found: string | null, minimum: string) =>
       `Droid CLI activation skipped: found droid ${found ?? 'with an unreadable version'}, needs ${minimum} or later. Update Droid, then run \`forge sync --global\` again.`,
     recordUnreadable: (path: string) => `The activation record ${path} is unreadable; forge reads it as empty.`,
