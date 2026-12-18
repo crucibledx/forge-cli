@@ -1,5 +1,5 @@
 import type {Edit, Node} from 'jsonc-parser'
-import {applyEdits, findNodeAtLocation, modify, parseTree} from 'jsonc-parser'
+import {applyEdits, findNodeAtLocation, modify, parseTree, visit} from 'jsonc-parser'
 import {parse as parseYaml} from 'yaml'
 
 import type {DialectTable} from '../compile/harness-data'
@@ -492,6 +492,32 @@ export function claudeHooksForDroid(document: unknown, table?: DialectTable): Li
   return lines
 }
 
+/**
+ * Codex's plugin variables renamed inside the JSON string values of `text`, matched on the decoded value so an
+ * escaped `\u0024PLUGIN_ROOT` is renamed and `$PLUGIN_ROOT\u005fX` is not. Only the raw characters of each match are
+ * replaced; every other byte, escapes included, stays as written.
+ */
+function rewriteCodexVariablesInJson(text: string): string {
+  const edits: Edit[] = []
+  visit(text, {
+    onLiteralValue(value, offset, length) {
+      if (typeof value !== 'string') return
+      // starts[i] is the raw offset, inside the quotes, of the decoded value's UTF-16 unit i.
+      const raw = text.slice(offset + 1, offset + length - 1)
+      const starts: number[] = []
+      for (let at = 0; at < raw.length;) {
+        starts.push(at)
+        at += raw[at] !== '\\' ? 1 : raw[at + 1] === 'u' ? 6 : 2
+      }
+      starts.push(raw.length)
+      for (const match of value.matchAll(CODEX_VARIABLE)) {
+        const [from, to] = [starts[match.index], starts[match.index + match[0].length]]
+        edits.push({offset: offset + 1 + from, length: to - from, content: rewriteCodexVariables(match[0])})
+      }
+    },
+  })
+  return applyEdits(text, edits)
+}
 /** Spec 0007 §5: the Codex handler types each harness runs as Codex does; Codex skips every other type. */
 const CODEX_HANDLERS: Readonly<Record<PluginHarnessId, readonly string[]>> = {
   [H.DROID]: ['command'],
@@ -533,8 +559,7 @@ export function codexHooksFor(text: string, harness: PluginHarnessId): string {
     // After every handler edit, and from the last group back: removing a group shifts only the ones after it.
     else removals.push(...emptied.reverse().map((index) => [...path, index]))
   }
-  const out = removals.reduce(removeAt, text)
-  return rewriteCodexVariables(out)
+  return rewriteCodexVariablesInJson(removals.reduce(removeAt, text))
 }
 
 /** Spec 0007 §5: how a narrowing matcher's meaning changes between Codex and `harness`, when it does. */

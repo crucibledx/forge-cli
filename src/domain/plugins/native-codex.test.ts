@@ -275,6 +275,24 @@ describe('0007 AC-7 Codex hooks emit (spec 0007 §5)', () => {
     expect(codexHooksFor(text, 'droid')).toBe(claude.replace(', {"type": "mcp_tool", "server": "s", "tool": "t"}', ''))
   })
 
+  it('renames escaped variables by their decoded value and keeps the escapes and every other byte', () => {
+    const text =
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ' +
+      '"\\u0024PLUGIN_ROOT/a.sh $PLUGIN_ROOT\\u005fSUFFIX \\"$\\u0050LUGIN_DATA\\" \\u00e9 \\/ ${PLUGIN_DATA}"}]}]}}'
+    const expected =
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ' +
+      '"$CLAUDE_PLUGIN_ROOT/a.sh $PLUGIN_ROOT\\u005fSUFFIX \\"$CLAUDE_PLUGIN_DATA\\" \\u00e9 \\/ ${CLAUDE_PLUGIN_DATA}"}]}]}}'
+    expect(codexHooksFor(text, 'droid')).toBe(expected)
+    expect(JSON.parse(codexHooksFor(text, 'claude-code')).hooks.Stop[0].hooks[0].command).toBe(
+      '$CLAUDE_PLUGIN_ROOT/a.sh $PLUGIN_ROOT_SUFFIX "$CLAUDE_PLUGIN_DATA" é / ${CLAUDE_PLUGIN_DATA}',
+    )
+  })
+
+  it('leaves object keys alone and renames only string values', () => {
+    const text =
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "$PLUGIN_ROOT": "$PLUGIN_ROOT"}]}]}}'
+    expect(codexHooksFor(text, 'droid')).toBe(text.replace('": "$PLUGIN_ROOT', '": "$CLAUDE_PLUGIN_ROOT'))
+  })
   it('keeps a hooks file that is not JSON as written', () => {
     expect(codexHooksFor('{"hooks": ', 'droid')).toBe('{"hooks": ')
   })

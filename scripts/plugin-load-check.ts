@@ -508,8 +508,9 @@ async function crucibleLoopDelivered(ctx: Context, tree: string) {
 }
 
 /**
- * Spec 0007 AC-12: every copy Claude Code installed of a delivered file equals the emitted file. Claude Code may load a
- * directory marketplace in place, so no copy at all is reported, not failed.
+ * Spec 0007 AC-12: every copy Claude Code installed of the plugin holds each delivered file, equal to the emitted one.
+ * Claude Code installs a copy at `<cache>/<marketplace>/<plugin>/<version>`; it may load a directory marketplace in
+ * place, so no installed copy at all is reported, not failed.
  */
 export async function installedCopyChecks(
   tree: string,
@@ -517,25 +518,35 @@ export async function installedCopyChecks(
   plugin: string,
   files: readonly string[],
 ): Promise<Check[]> {
-  const entries = existsSync(installedRoot)
-    ? readdirSync(installedRoot, {recursive: true, encoding: 'utf8'}).map((entry) => entry.replaceAll('\\', '/'))
-    : []
+  const subdirectories = (dir: string) =>
+    existsSync(dir)
+      ? readdirSync(dir, {withFileTypes: true})
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort()
+      : []
+  const copies = subdirectories(installedRoot).flatMap((marketplace) =>
+    subdirectories(join(installedRoot, marketplace, plugin)).map((version) => `${marketplace}/${plugin}/${version}`),
+  )
   return Promise.all(
     files.map(async (file) => {
       const emitted = await readFile(join(tree, file), 'utf8')
-      const copies = entries.filter((entry) => entry.endsWith(`/${file}`) && entry.split('/').includes(plugin))
-      const differing: string[] = []
-      for (const copy of copies)
-        if ((await readFile(join(installedRoot, copy), 'utf8')) !== emitted) differing.push(copy)
+      const [missing, differing]: string[][] = [[], []]
+      for (const copy of copies) {
+        const path = join(installedRoot, copy, file)
+        if (!existsSync(path)) missing.push(`${copy}/${file}`)
+        else if ((await readFile(path, 'utf8')) !== emitted) differing.push(`${copy}/${file}`)
+      }
       return check(
         `installed copies of ${plugin}'s ${file} equal the emitted one`,
-        differing.length === 0,
-        copies.length ? `differing: ${differing.join(', ') || 'none'}` : 'no installed copy: loaded in place',
+        missing.length === 0 && differing.length === 0,
+        copies.length
+          ? `missing: ${missing.join(', ') || 'none'}; differing: ${differing.join(', ') || 'none'}`
+          : 'no installed copy: loaded in place',
       )
     }),
   )
 }
-
 /** Spec 0006 AC-14: native-claude's Claude Code tree, with `userConfig` and `${user_config.key}`, validates. */
 async function nativeClaudeValidates(ctx: Context) {
   const where = paths(ctx.job, ctx.project, ctx.home)

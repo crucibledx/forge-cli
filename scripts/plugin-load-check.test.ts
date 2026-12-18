@@ -226,8 +226,17 @@ describe('plugin load check (spec 0004)', () => {
     mkdirSync(join(cache, 'm', 'other'), {recursive: true})
     writeFileSync(join(cache, 'm', 'other', '.mcp.json'), '{}')
     expect(named(await installedCopyChecks(tree, cache, 'native-codex', files))).toEqual([
-      [true, 'differing: none'],
-      [false, 'differing: m/native-codex/1.2.0/hooks/hooks.json'],
+      [true, 'missing: none; differing: none'],
+      [false, 'missing: none; differing: m/native-codex/1.2.0/hooks/hooks.json'],
+    ])
+    // A copy without one of the files fails that file's check instead of reading as loaded in place.
+    const partial = join(cache, 'n', 'native-codex', '1.3.0')
+    mkdirSync(partial, {recursive: true})
+    writeFileSync(join(partial, '.mcp.json'), '{"mcpServers": {}}\n')
+    writeFileSync(join(copy, 'hooks', 'hooks.json'), '{"hooks": {}}\n')
+    expect(named(await installedCopyChecks(tree, cache, 'native-codex', files))).toEqual([
+      [true, 'missing: none; differing: none'],
+      [false, 'missing: n/native-codex/1.3.0/hooks/hooks.json; differing: none'],
     ])
   })
 })
