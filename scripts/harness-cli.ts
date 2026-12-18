@@ -9,7 +9,7 @@ import {terminateTree} from '../e2e/framework/process'
  * their sandbox, so local and CI runs fetch exactly these versions.
  */
 export const CLAUDE_VERSION = '2.1.332'
-export const DROID_VERSION = '1.20.0'
+export const DROID_VERSION = '1.27.0'
 export const claudeCli = ['bunx', `@anthropic-ai/claude-code@${CLAUDE_VERSION}`]
 export const droidCli = ['bunx', `droid@${DROID_VERSION}`]
 
