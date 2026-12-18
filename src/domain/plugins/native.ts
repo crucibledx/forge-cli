@@ -324,8 +324,9 @@ function codexField(
   if (CODEX_METADATA.has(key)) return
   const component = Object.hasOwn(CODEX_COMPONENT_KEYS, key) ? CODEX_COMPONENT_KEYS[key] : undefined
   if (component) {
-    const hooksList = key === 'hooks' && Array.isArray(value) && value.length > 1
-    const accepted = (key === 'hooks' && isEmptyHooks(value)) || (!hooksList && atDefault(value, component.defaults))
+    // A string or a one-element list; the empty list is a declaration only for hooks (`isEmptyHooks`).
+    const single = typeof value === 'string' || (Array.isArray(value) && value.length === 1)
+    const accepted = (key === 'hooks' && isEmptyHooks(value)) || (single && atDefault(value, component.defaults))
     if (!accepted) errors.push(M.componentPaths(path, key, value, component.kind, `./${component.defaults[0]}`))
   } else if (key === 'dependencies') errors.push(M.dependencies(path))
   else
@@ -448,8 +449,9 @@ function codexSlot(path: string, context: NativeContext): NativeSlot | string | 
   if (path === '.mcp.json')
     return {kind: K.MCP, name: K.MCP, root: path, origin: FORGE_NAMESPACE, dialect: CODEX_DIALECT}
   if (path === '.app.json') return context.codex?.apps ? undefined : M.codexApps
+  // A dropped directory is one line (groupLayers keeps each message once), a dropped file its own.
   if (path === DROID_ROOT_HOOKS || (RESERVED_NAMES.has(top) && !CODEX_SILENT_NAMES.has(top)))
-    return M.notDelivered(path, L.CODEX)
+    return M.notDelivered(parts.length > 1 ? `${top}/` : path, L.CODEX)
 }
 
 /** A file of a native package that is never shipped as an asset: a root `hooks.json` (spec 0006 §3, 0007 §3). */

@@ -111,8 +111,7 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
     ]
     expect(views(pkg)).toEqual({'claude-code': view, droid: view})
     expect(pkg.warnings).toEqual([
-      'agents/helper.md: not read from a codex plugin (not delivered)',
-      'agents/openai.yaml: not read from a codex plugin (not delivered)',
+      'agents/: not read from a codex plugin (not delivered)',
       'hooks.json: not read from a codex plugin (not delivered)',
     ])
     expect(layoutLines(pkg)).toEqual([
@@ -195,21 +194,25 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
     }
   })
 
-  it('reports .app.json without an "apps" key, and other harness folders, once each', () => {
+  it('reports .app.json without an "apps" key, each other harness folder once and each dropped file once', () => {
     const other = build([
       file(MANIFEST, JSON.stringify({name: 'native-codex'})),
       file('.app.json'),
       file('.claude-plugin/marketplace.json'),
+      file('.claude-plugin/plugin.json'),
       file('.factory-plugin/x.json'),
       file('droids/a.md'),
+      file('droids/b.md'),
+      file('output-styles/terse.md'),
       file('mcp.json'),
       file('.lsp.json'),
     ])
     expect(other.warnings).toEqual([
       '.app.json: Codex apps (connectors) are not delivered',
-      '.claude-plugin/marketplace.json: not read from a codex plugin (not delivered)',
-      '.factory-plugin/x.json: not read from a codex plugin (not delivered)',
-      'droids/a.md: not read from a codex plugin (not delivered)',
+      '.claude-plugin/: not read from a codex plugin (not delivered)',
+      '.factory-plugin/: not read from a codex plugin (not delivered)',
+      'droids/: not read from a codex plugin (not delivered)',
+      'output-styles/: not read from a codex plugin (not delivered)',
       'mcp.json: not read from a codex plugin (not delivered)',
       '.lsp.json: not read from a codex plugin (not delivered)',
     ])

@@ -89,6 +89,11 @@ describe('0007 AC-2 Codex manifests (spec 0007 §2)', () => {
     ['mcpServers', {notes: {command: 'notes'}}],
     ['hooks', {hooks: {SessionStart: []}}],
     ['hooks', ['./hooks/hooks.json', './hooks/hooks.json']],
+    ['skills', []],
+    ['commands', []],
+    ['mcpServers', []],
+    ['skills', ['./skills/', './skills']],
+    ['mcpServers', ['./.mcp.json', '.mcp.json']],
   ])('fails %s: %j with NativeComponentPaths', (key, value) => {
     expect(codex({...base, [key]: value}).errors).toEqual([
       M.componentPaths(CODEX, key, value, kind(key)!, location(key)!),
