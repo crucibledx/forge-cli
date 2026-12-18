@@ -315,20 +315,17 @@ export function commandRegexForClaude(text: string): string {
       edits.push(...modify(text, [...path, 'commandRegex'], undefined, {}))
       const handlers = findNodeAtLocation(root, [...path, 'hooks'])?.children ?? []
       if (outcome.kind !== 'mapped' || !handlers.length) return
-      const first = handlers[0]
-      const last = handlers.at(-1)!
-      const indent = indentBefore(text, first.offset)
-      const separator =
-        handlers.length > 1
-          ? text.slice(first.offset + first.length, handlers[1].offset)
-          : indent === undefined
-            ? ', '
-            : `,\n${indent}`
-      const copies = handlers.flatMap((handler) => outcome.rules.map((rule) => withIf(text, handler, rule)))
-      edits.push({
-        offset: first.offset,
-        length: last.offset + last.length - first.offset,
-        content: copies.join(separator),
+      // Each handler is edited on its own so the separators between original handlers keep their bytes; a copy is
+      // joined to its handler with the separator after that handler, else the one before it.
+      const between = handlers
+        .slice(1)
+        .map((next, i) => text.slice(handlers[i].offset + handlers[i].length, next.offset))
+      const indent = indentBefore(text, handlers[0].offset)
+      const fallback = indent === undefined ? ', ' : `,\n${indent}`
+      handlers.forEach((handler, i) => {
+        const copies = outcome.rules.map((rule) => withIf(text, handler, rule))
+        const separator = between[i] ?? between[i - 1] ?? fallback
+        edits.push({offset: handler.offset, length: handler.length, content: copies.join(separator)})
       })
     })
   }

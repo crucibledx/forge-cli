@@ -299,6 +299,20 @@ describe('AC-6 commandRegex as handler if rules (spec 0006 §4, part 3)', () => 
     expect(summary).toBe('claude-code: 1 hook (approximated: commandRegex mapped to if)')
   })
 
+  it('keeps each original separator between handlers when adding if (0006 AC-6)', () => {
+    const source =
+      '{"hooks": {"PreToolUse": [{"commandRegex": "git", "hooks": [' +
+      '{"type": "command", "command": "a.sh"}, {"type": "command", "command": "b.sh"},\n\t{"type": "command", "command": "c.sh"}' +
+      ']}]}}\n'
+    expect(handled(source).text).toBe(
+      '{"hooks": {"PreToolUse": [{"hooks": [' +
+        '{"type": "command", "if": "Bash(*git*)", "command": "a.sh"}, ' +
+        '{"type": "command", "if": "Bash(*git*)", "command": "b.sh"},\n\t' +
+        '{"type": "command", "if": "Bash(*git*)", "command": "c.sh"}' +
+        ']}]}}\n',
+    )
+  })
+
   it('removes a pattern that is not simple, or a group with a handler that sets if, with the warning line', () => {
     const groups = [
       {matcher: 'Execute', commandRegex: 'git\\s+[a-z]+', hooks: [{type: 'command', command: 'a.sh'}]},
