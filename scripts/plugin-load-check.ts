@@ -442,7 +442,7 @@ async function harnessProof(ctx: Context, id: string, version: string, forced: b
       )
     return undefined
   }
-  // The non-model trigger: a marketplace update. Droid 1.20.0 registers settings-declared marketplaces only when a
+  // The non-model trigger: a marketplace update. Droid (1.20.0 to 1.27.0) registers settings-declared marketplaces only when a
   // logged-in session starts, so without credentials the update finds nothing and the job falls back.
   const update = await exec(ctx, 'droid trigger', [...droidCli, 'plugin', 'marketplace', 'update'], ctx.cliEnv, 60000)
   ctx.checks.push(check('droid plugin marketplace update runs', succeeded(update), diagnostic(update)))

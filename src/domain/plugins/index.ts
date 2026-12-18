@@ -1,3 +1,4 @@
+export * from './activation'
 export * from './emitters'
 export * from './hash'
 export * from './lock'
