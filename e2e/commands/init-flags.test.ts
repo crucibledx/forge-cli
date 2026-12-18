@@ -10,6 +10,7 @@ import {join} from 'node:path'
 import {describe, expect, it} from 'bun:test'
 
 import {STATE_PATH} from '@domain/config/paths'
+import {HARNESS_PROMPT_MESSAGES} from '@application/commands/shared/harness.prompt'
 import {buildConfigYaml, writeConfig, writeSourceTree} from '@e2e/fixtures'
 import {
   configFilePath,
@@ -23,11 +24,31 @@ import {
   UNINSTALL_MESSAGES as UM,
   useTmpDir,
 } from '@e2e/framework'
+import {CLI_ENTRY} from '@e2e/framework/constants'
+import {runPipe} from '@e2e/framework/pipe'
 
 const getDir = useTmpDir('forge-init-flags')
 const GIT_URL = 'git@github.com:org/ai-configs.git'
 
 describe('forge init without prompts', () => {
+  it(
+    'writes no spinner or cursor control codes when stdout is not a terminal (#168)',
+    async () => {
+      const dir = getDir()
+      const result = await runPipe(
+        dir,
+        [process.execPath, CLI_ENTRY, '--global', 'init', '--yes', '--harness', 'droid', '--source', GIT_URL],
+        {env: {HOME: dir}},
+      )
+      expect(result.exitCode).toBe(0)
+      // Raw channels: the transcript runCommand returns would not show a stray escape code.
+      for (const stream of [result.stdout, result.stderr])
+        expect(stream).not.toMatch(/\x1b\[[?]?(?:2004|25)[hl]|\x1b\[[0-9;]*[ABCDHJK]/)
+      expect(result.stdout).toContain(HARNESS_PROMPT_MESSAGES.scanDone)
+    },
+    TIMEOUT_MS,
+  )
+
   it(
     'writes the config from --harness and --source with --yes, asking nothing and not syncing',
     async () => {

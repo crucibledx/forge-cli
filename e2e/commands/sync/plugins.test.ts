@@ -363,7 +363,7 @@ describe('forge sync — Droid plugin delivery', () => {
       const {exitCode, output} = await sync(...args)
       expect(exitCode).toBe(1)
       expect(flat(output)).toContain(blocked)
-      expect(flat(output)).toContain('or run `forge sync --force`')
+      expect(flat(output)).toContain('or run `forge sync --global --force`')
     }
     expect(await readFile(join(home, '.factory/settings.json'), 'utf8')).toBe(userSettings)
     expect(existsSync(join(home, '.crucible/forge/forge.lock'))).toBe(false)

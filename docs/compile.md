@@ -303,6 +303,7 @@ by any listing-wide warning and the priority hint:
 droid: 1 listed, 0 deferred (18/9,500 chars), guardian off
 ```
 
-`forge health` warns, for a scope whose lock records an enabled compile, when `forge` is not on `PATH` (or only as a
-Windows `.cmd`/`.bat` shim that harness hooks cannot wrap), since the compile guardian runs `forge` from harness
-hooks, and when an installed listing plus the foreign estimate exceeds its measured cap.
+`forge health` warns, for a scope whose lock records an installed compile guardian, when `forge` is not on `PATH`
+(or only as a Windows `.cmd`/`.bat` shim that harness hooks cannot wrap), since the guardian runs `forge` from
+harness hooks. With the guardian off there is nothing to warn about. It also warns when an installed listing plus the
+foreign estimate exceeds its measured cap.

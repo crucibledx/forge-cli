@@ -90,8 +90,9 @@ path; a credential header warns.
   They must not disappear silently, whether malformed or carrying unknown ownership. Rejection preserves
   protected bytes during apply/preview; ordinary `constructor` and `prototype` keys remain supported.
 - Newly generated backups are private, including under umask022. Reusing an existing identical backup does not
-  change its permissions. Status resolves upstream content for configured disabled harnesses as well as enabled
-  ones; disabling a harness does not imply that its source disappeared.
+  change its permissions. A sync or dry run that replaces or deletes bytes forge did not write says so on the file's
+  line and names the backup, or says `no backup`; `forge uninstall` keeps the backups of tracked files and names them.
+  Status resolves upstream content for configured disabled harnesses as well as enabled ones; disabling a harness does not imply that its source disappeared.
 - Silent mode suppresses normal presentation, not failure exits. Incomplete compensation always emits minimal
   recovery-required stderr, even if reports also fail. Preserve backups/recovery temporaries, restore targets,
   config and state from one known-good snapshot, then dry-run. Do not retry writes with untrusted metadata.

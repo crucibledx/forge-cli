@@ -1,9 +1,15 @@
+import {mkdir, writeFile} from 'node:fs/promises'
+import {dirname, join} from 'node:path'
+
+import {useTmpDir} from '@test-helpers/tmp'
 import {afterEach, beforeEach, describe, expect, it, mock} from 'bun:test'
 
+import {emptyPluginLock} from '@domain/plugins'
 import type {DriftSummary} from '@domain/sync/drift'
 import {DRIFT_STATUSES} from '@domain/sync/drift'
 import {emptySyncState} from '@domain/sync/state'
 import {hashContent} from '@domain/sync/state'
+import {PLUGIN_LOCK_PATHS, serializePluginLock} from '@infrastructure/plugins'
 
 import {CommandError} from '../types'
 import {STATUS_MESSAGES as M} from './messages'
@@ -15,6 +21,25 @@ let mockSyncState = emptySyncState()
 let mockDiskContents: Record<string, string | null> = {}
 let mockHasConfig = true
 
+const getDir = useTmpDir('forge-status-handler')
+let mockRoot = ''
+const writeLock = async (text: string) => {
+  const path = join(mockRoot, PLUGIN_LOCK_PATHS.project)
+  await mkdir(dirname(path), {recursive: true})
+  await writeFile(path, text)
+}
+const helloLock = serializePluginLock({
+  ...emptyPluginLock(),
+  plugins: [
+    {
+      name: 'hello',
+      version: '1.0.0',
+      source: {type: 'local', path: '/plugins/hello'},
+      contentHash: '0'.repeat(64),
+      outputs: {droid: '0'.repeat(64)},
+    },
+  ],
+})
 const track =
   (method: string) =>
   (...args: unknown[]) => {
@@ -68,9 +93,9 @@ mock.module('@infrastructure/source', () => ({
 
 mock.module('@infrastructure/io', () => ({
   default: {
-    resolveProjectRoot: () => '/fake',
+    resolveProjectRoot: () => mockRoot,
     buildContext: async () => ({
-      projectRoot: '/fake',
+      projectRoot: mockRoot,
       projectConfig: mockHasConfig ? {harnesses: [{id: 'claude-code', enabled: true}], sources: []} : null,
       hasProjectConfig: mockHasConfig,
     }),
@@ -89,6 +114,7 @@ beforeEach(() => {
   mockSyncState = emptySyncState()
   mockDiskContents = {}
   mockHasConfig = true
+  mockRoot = getDir()
 })
 
 afterEach(() => {
@@ -231,5 +257,32 @@ describe('runStatus', () => {
     // No warnings rendered when everything is in sync
     const warnings = rendererCalls.filter((c) => c.method === 'renderWarning')
     expect(warnings).toHaveLength(0)
+  })
+
+  it('shows plugins and their drift from the real lock and cache, also before the first sync (0003 AC-20)', async () => {
+    await writeLock(helloLock)
+
+    await runStatus({} as never)
+
+    const lines = rendererCalls.map((c) => `${c.method} ${String(c.args[0])}`)
+    expect(lines.some((line) => /^render Plugins \(project scope, marketplace crucible-forge-\w+\):$/.test(line))).toBe(
+      true,
+    )
+    expect(lines).toContain('render   hello 1.0.0 from local /plugins/hello')
+    expect(lines.some((line) => /^render {5}Droid: hello@crucible-forge-\w+ 1\.0\.0$/.test(line))).toBe(true)
+    expect(lines).toContain('renderWarning Droid has not installed it yet; start Droid and check again')
+    expect(lines).toContain('renderWarning .crucible/plugins/hello/1.0.0/droid is missing from the cache')
+    expect(lines.some((line) => line.startsWith('renderDim 4 plugin drift item(s). Run `forge sync`'))).toBe(true)
+  })
+
+  it('warns instead of failing when the plugin lock cannot be read', async () => {
+    mockSyncState = {lastSync: new Date().toISOString(), files: {}}
+    await writeLock('{not json')
+
+    await runStatus({} as never)
+
+    const warnings = rendererCalls.filter((c) => c.method === 'renderWarning').map((c) => String(c.args[0]))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toStartWith('Plugin state could not be read: ')
   })
 })

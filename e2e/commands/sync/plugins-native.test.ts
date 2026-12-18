@@ -4,16 +4,28 @@
  * Covers AC-7 (#108), AC-23, the e2e halves of AC-4, AC-11, AC-12, AC-15 and AC-17.
  */
 
-import {readdirSync} from 'node:fs'
-import {cp, mkdir, readFile} from 'node:fs/promises'
+import {existsSync, readdirSync} from 'node:fs'
+import {cp, mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join, relative} from 'node:path'
 
 import {snapshot} from '@test-helpers/snapshot'
+import {configFilePath} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
+import {hashPluginFiles} from '@domain/plugins'
 import {buildConfigYaml, writeConfig} from '@e2e/fixtures'
-import {CRUCIBLE_LOOP_DIR, CRUCIBLE_LOOP_GIT, NATIVE_CLAUDE_DIR} from '@e2e/fixtures/plugin-packages'
-import {createBareRepo, runCommand, useTmpDir} from '@e2e/framework'
+import {
+  CRUCIBLE_LOOP_DIR,
+  CRUCIBLE_LOOP_GIT,
+  fixtureFiles,
+  NATIVE_CLAUDE_BARE_DIR,
+  NATIVE_CLAUDE_DIR,
+  NATIVE_CLAUDE_VERSIONLESS_DIR,
+  VERSIONLESS_GIT_INSIDE,
+  VERSIONLESS_GIT_OUTSIDE,
+  VERSIONLESS_GIT_V1,
+} from '@e2e/fixtures/plugin-packages'
+import {addBranchToBareRepo, createBareRepo, runCommand, useTmpDir} from '@e2e/framework'
 
 const getDir = useTmpDir('forge-sync-native')
 
@@ -51,8 +63,8 @@ const COMPILE_DISABLED_LINES = [...AGENTS, 'hooks'].map(
 /** AC-21's part 1 lines, which the §5 tables replace. */
 const INTERIM = /tool names not mapped: |arrives with forge-cli#115 part 2/
 
-/** A project syncing crucible-loop to Droid and Claude Code from `source`, with a HOME of its own. */
-async function setup(source: string, extra = '', name = 'project') {
+/** A project syncing `plugin` (crucible-loop) to Droid and Claude Code from `source`, with a HOME of its own. */
+async function setup(source: string, extra = '', name = 'project', plugin = 'crucible-loop') {
   const dir = join(getDir(), name)
   const proj = join(dir, 'proj')
   const home = join(dir, 'home')
@@ -60,14 +72,14 @@ async function setup(source: string, extra = '', name = 'project') {
   await writeConfig(
     proj,
     buildConfigYaml({assistants: ['droid', 'claude-code']}) +
-      `plugins:\n  - name: crucible-loop\n    source: ${source}\n` +
+      `plugins:\n  - name: ${plugin}\n    source: ${source}\n` +
       extra,
   )
   const cache = join(proj, '.crucible', 'plugins')
   /** The tree a harness installs, from the catalog forge wrote for it. */
   const tree = async (catalog: '.factory-plugin' | '.claude-plugin') => {
     const {plugins} = await readJson(join(cache, catalog, 'marketplace.json'))
-    expect(plugins.map((plugin: {name: string}) => plugin.name)).toEqual(['crucible-loop'])
+    expect(plugins.map((entry: {name: string}) => entry.name)).toEqual([plugin])
     return join(cache, plugins[0].source)
   }
   return {dir, proj, home, cache, tree, sync: (...args: string[]) => runCommand(proj, 'sync', args, {HOME: home})}
@@ -208,6 +220,142 @@ describe('forge sync installs crucible-loop (AC-7, #108)', () => {
   })
 })
 
+describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
+  const VERSIONLESS = 'native-claude-versionless'
+  /** `0.0.0+content-<h>`, `<h>` from the fixture's skills-lock v2 hash computed here, not by the command. */
+  const synthesized = (dir: string) => `0.0.0+content-${hashPluginFiles(fixtureFiles(dir)).slice(0, 12)}`
+
+  it('validate prints the manifest-less layout line and the synthesized version line, in text and --json', async () => {
+    const version = synthesized(NATIVE_CLAUDE_BARE_DIR)
+    const result = await runCommand(getDir(), 'plugin', ['validate', NATIVE_CLAUDE_BARE_DIR])
+    expect(result.exitCode).toBe(0)
+    expect(result.output.trimEnd().split('\n')).toEqual([
+      `  ✓ Plugin native-claude-bare@${version} is valid`,
+      '  layout: claude-code (no manifest), read in place',
+      `    version: ${version} (synthesized: no manifest)`,
+      '  Portability for claude-code:',
+      '    every component is delivered natively',
+      '  Portability for droid:',
+      '    every component is delivered natively',
+      '  claude-code: 1 skill, 1 command',
+      '  droid: 1 skill, 1 command',
+    ])
+    const json = JSON.parse(
+      (await runCommand(getDir(), 'plugin', ['validate', NATIVE_CLAUDE_BARE_DIR, '--json'])).stdout,
+    )
+    expect(json).toEqual({
+      valid: true,
+      name: 'native-claude-bare',
+      version,
+      versionSynthesized: true,
+      layout: 'claude-code',
+      manifestPath: null,
+      errors: [],
+      warnings: [],
+      portability: {'claude-code': [], droid: []},
+      summary: ['claude-code: 1 skill, 1 command', 'droid: 1 skill, 1 command'],
+    })
+  })
+  it('validate names a manifest without "version", and --json says false for a declared version', async () => {
+    const version = synthesized(NATIVE_CLAUDE_VERSIONLESS_DIR)
+    const result = await runCommand(getDir(), 'plugin', ['validate', NATIVE_CLAUDE_VERSIONLESS_DIR])
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain(
+      [
+        `  ✓ Plugin ${VERSIONLESS}@${version} is valid`,
+        '  layout: claude-code (.claude-plugin/plugin.json), read in place',
+        `    version: ${version} (synthesized: .claude-plugin/plugin.json has no "version")`,
+      ].join('\n'),
+    )
+    const json = async (dir: string) =>
+      JSON.parse((await runCommand(getDir(), 'plugin', ['validate', dir, '--json'])).stdout)
+    expect(await json(NATIVE_CLAUDE_VERSIONLESS_DIR)).toMatchObject({version, versionSynthesized: true})
+    expect(await json(CRUCIBLE_LOOP_DIR)).toMatchObject({version: '0.1.0', versionSynthesized: false})
+  })
+
+  /** Each harness's catalog version and tree, and the lock entry. */
+  const installed = async (proj: string, cache: string) => {
+    const lock = await readJson(join(proj, '.crucible/forge.lock'))
+    const entry = lock.plugins[0]
+    const catalog = async (dir: string) => (await readJson(join(cache, dir, 'marketplace.json'))).plugins[0]
+    const [droid, claude] = await Promise.all([catalog('.factory-plugin'), catalog('.claude-plugin')])
+    const manifest = async (plugin: {source: string}) =>
+      readJson(join(cache, plugin.source, '.claude-plugin/plugin.json'))
+    return {entry, droid, claude, manifests: [await manifest(droid), await manifest(claude)]}
+  }
+
+  it('a local plugin: an edit gives both harnesses a new version, catalog entry and cache path, and prunes the old trees', async () => {
+    const source = join(getDir(), 'edit', VERSIONLESS)
+    await cp(NATIVE_CLAUDE_VERSIONLESS_DIR, source, {recursive: true})
+    const {proj, cache, sync} = await setup(local(source), '', 'edit', VERSIONLESS)
+    const first = await sync()
+    expect(first.exitCode).toBe(0)
+    const v1 = synthesized(source)
+    expect(first.output).toContain(
+      `${VERSIONLESS} (claude-code layout) ${v1}: resolved and locked (version synthesized from content)`,
+    )
+    const before = await installed(proj, cache)
+    expect(before.entry.version).toBe(v1)
+    expect(before.droid.version).toStartWith(v1)
+    expect(before.claude.version).toStartWith(v1.replace('+', '-'))
+    expect(before.entry.emitted['claude-code']).toBe(before.claude.version)
+    expect(before.manifests.map((m: {name: string; version: string}) => [m.name, m.version])).toEqual([
+      [VERSIONLESS, before.droid.version],
+      [VERSIONLESS, before.claude.version],
+    ])
+
+    await writeFile(
+      join(source, 'skills/hello/SKILL.md'),
+      '---\nname: hello\ndescription: Say hello.\n---\n\nEdited.\n',
+    )
+    const second = await sync()
+    expect(second.exitCode).toBe(0)
+    const v2 = synthesized(source)
+    expect(v2).not.toBe(v1)
+    const after = await installed(proj, cache)
+    expect(after.entry.version).toBe(v2)
+    expect(after.droid.version).toStartWith(v2)
+    expect(after.claude.version).toStartWith(v2.replace('+', '-'))
+    for (const harness of ['droid', 'claude'] as const) {
+      expect(after[harness].source).not.toBe(before[harness].source)
+      expect(existsSync(join(cache, after[harness].source))).toBe(true)
+      expect(existsSync(join(cache, before[harness].source))).toBe(false)
+    }
+  })
+
+  it('a git source: a commit outside the plugin path changes nothing, one inside it moves both versions', async () => {
+    const url = await createBareRepo(getDir(), VERSIONLESS_GIT_V1)
+    await addBranchToBareRepo(getDir(), url, 'outside', VERSIONLESS_GIT_OUTSIDE)
+    await addBranchToBareRepo(getDir(), url, 'inside', VERSIONLESS_GIT_INSIDE)
+    const git = (ref: string) => `{type: git, url: ${JSON.stringify(url)}, path: plugins/${VERSIONLESS}, ref: ${ref}}`
+    const first = await setup(git('main'), '', 'git', VERSIONLESS)
+    expect((await first.sync()).exitCode).toBe(0)
+    const v1 = await installed(first.proj, first.cache)
+
+    const project = configFilePath(first.proj)
+    const config = await readFile(project, 'utf8')
+    await writeFile(project, config.replace('ref: main', 'ref: outside'))
+    const outside = await first.sync()
+    expect(outside.output).toContain('relocked (source descriptor changed)')
+    const v2 = await installed(first.proj, first.cache)
+    expect(v2.entry.resolved).not.toBe(v1.entry.resolved)
+    expect([v2.entry.version, v2.entry.emitted, v2.droid, v2.claude, v2.manifests]).toEqual([
+      v1.entry.version,
+      v1.entry.emitted,
+      v1.droid,
+      v1.claude,
+      v1.manifests,
+    ])
+
+    await writeFile(project, config.replace('ref: main', 'ref: inside'))
+    expect((await first.sync()).exitCode).toBe(0)
+    const v3 = await installed(first.proj, first.cache)
+    expect(v3.entry.version).not.toBe(v1.entry.version)
+    expect(v3.droid.version).not.toBe(v1.droid.version)
+    expect(v3.claude.version).not.toBe(v1.claude.version)
+    expect(v3.manifests.map((m: {version: string}) => m.version)).toEqual([v3.droid.version, v3.claude.version])
+  })
+})
 describe('forge plugin validate reports (AC-23)', () => {
   it('ends with one summary line per harness', async () => {
     const result = await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR])
@@ -268,6 +416,9 @@ describe('docs/plugins.md native plugin sources (AC-15)', () => {
         'become `if` rules, one handler copy per alternative, `approximated`; one that does not compile drops the ' +
         'group (Droid ignores it); others removed with a warning line. A Claude Code version that ignores `if` would ' +
         'run every copy on each Bash call |',
+      '| Manifest without `version` | — | Versioned by commit SHA | Synthesized from the content hash: `0.0.0+content-<h>`, ' +
+        "Claude Code `0.0.0-content-<h>`; each edit moves the plugin's path, so open sessions need `/reload-plugins` " +
+        'or a restart |',
       '| `DROID_`/`FACTORY_` variables |',
     ])
       expect(doc.replace(/ +\|/g, ' |').replace(/\| +/g, '| ')).toContain(text)

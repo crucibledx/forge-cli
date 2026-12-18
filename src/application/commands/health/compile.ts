@@ -19,8 +19,9 @@ import {HEALTH_MESSAGES as M} from './messages'
 
 /**
  * Compile warnings for one scope (spec 0005 §10): `forge` missing from PATH, or present only as a Windows shim a
- * hook cannot wrap, and installed listings over their measured cap. The PATH check needs a lock that records an
- * enabled compile, since the compile guardian is what runs `forge` from the harness; the cap check covers every
+ * hook cannot wrap, and installed listings over their measured cap. The PATH check needs an installed guardian (the
+ * lock's generated package, delivered to a harness), since the guardian is what runs `forge` from the harness. An
+ * enabled compile alone delivers no guardian (the sync report says `guardian off`). The cap check covers every
  * harness with installed plugin output. The listing is the installed plugin trees plus the harness's own
  * directories, read-only.
  */
@@ -38,7 +39,10 @@ export async function compileHealth(input: {
     return [M.lockUnreadable(lockPath, redact(error instanceof Error ? error.message : String(error)))]
   }
   const warnings: string[] = []
-  if (PLUGIN_HARNESS_IDS.some((harness) => lock.compile?.[harness]?.enabled)) {
+  const guardian = lock.plugins.some(
+    (plugin) => plugin.source.type === 'generated' && Object.keys(plugin.outputs).length > 0,
+  )
+  if (guardian) {
     const forge = (input.which ?? resolveExecutable)('forge')
     if (forge === null) warnings.push(M.forgeNotOnPath)
     else if (/\.(cmd|bat)$/i.test(forge)) warnings.push(M.forgeShimOnly(forge))

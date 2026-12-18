@@ -41,23 +41,44 @@ export function renderDetectionResults(results: DetectionResult[]): void {
   }
 }
 
-const syncStatusRenderers: Record<string, (path: string, dryRun: boolean) => void> = {
+/** What happens to bytes forge did not write, for example `local edit replaced, backup: SKILL.md.bak`. */
+export interface SyncFileDetail {
+  localEdit?: true
+  backup?: string
+}
+
+function localEditNote(detail: SyncFileDetail, verb: string): string {
+  if (!detail.localEdit) return ''
+  const name = detail.backup?.split(/[/\\]/).pop()
+  return `, local edit ${verb}, ${name ? `backup: ${terminalText(name)}` : 'no backup'}`
+}
+
+const syncStatusRenderers: Record<string, (path: string, dryRun: boolean, detail: SyncFileDetail) => void> = {
   [SYNC_FILE_STATUSES.NEW]: (path, dryRun) =>
     log(`  ${dryRun ? pc.green('+') : pc.green('✓')}  ${pc.white(path)}  ${pc.dim('(new)')}`),
-  [SYNC_FILE_STATUSES.UPDATE]: (path, dryRun) =>
-    log(`  ${dryRun ? pc.yellow('~') : pc.green('✓')}  ${pc.white(path)}  ${pc.dim('(update)')}`),
+  [SYNC_FILE_STATUSES.UPDATE]: (path, dryRun, detail) =>
+    log(
+      `  ${dryRun ? pc.yellow('~') : pc.green('✓')}  ${pc.white(path)}  ${pc.dim(`(update${localEditNote(detail, 'replaced')})`)}`,
+    ),
   [SYNC_FILE_STATUSES.NO_CHANGE]: (path) => log(`  ${pc.dim('=')}  ${pc.dim(path)}  ${pc.dim('(no change)')}`),
   [SYNC_FILE_STATUSES.SKIPPED]: (path) => log(`  ${pc.yellow('⊘')}  ${pc.yellow(path)}  ${pc.dim('(local-wins)')}`),
-  [SYNC_FILE_STATUSES.DELETED]: (path, dryRun) =>
-    log(`  ${dryRun ? pc.red('-') : pc.red('✓')}  ${pc.red(path)}  ${pc.dim('(removed from source)')}`),
+  [SYNC_FILE_STATUSES.DELETED]: (path, dryRun, detail) =>
+    log(
+      `  ${dryRun ? pc.red('-') : pc.red('✓')}  ${pc.red(path)}  ${pc.dim(`(removed from source${localEditNote(detail, 'removed')})`)}`,
+    ),
   [SYNC_FILE_STATUSES.RELEASED]: (path) =>
     log(`  ${pc.dim('=')}  ${pc.white(path)}  ${pc.dim('(removed from source; kept, it existed before forge)')}`),
   [SYNC_FILE_STATUSES.ERROR]: (path) => log(`  ${pc.red('✗')}  ${pc.red(path)}  ${pc.red('(error)')}`),
 }
 
-export function renderSyncFile(path: string, status: SyncFileStatus, dryRun: boolean): void {
+export function renderSyncFile(
+  path: string,
+  status: SyncFileStatus,
+  dryRun: boolean,
+  detail: SyncFileDetail = {},
+): void {
   const render = syncStatusRenderers[status]
-  if (render) render(terminalText(path), dryRun)
+  if (render) render(terminalText(path), dryRun, detail)
 }
 
 const driftStatusRenderers: Record<string, (path: string) => void> = {

@@ -43,6 +43,10 @@ export interface SyncFileSummary {
   harnessId: HarnessId
   status: SyncFileStatus
   error?: string
+  /** The target holds bytes forge did not write, and this run replaces or deletes them. */
+  localEdit?: true
+  /** Where those bytes are backed up: the target's path plus `.bak`. */
+  backup?: string
 }
 
 export interface SourceFile {

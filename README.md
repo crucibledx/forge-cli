@@ -143,8 +143,8 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 | `forge sync`              | Fetch, transform, and place files for each harness                                |
 | `forge sync --dry-run`    | Preview all changes without writing                                               |
 | `forge sync --force`      | Overwrite edited forge-owned files and keys; allow duplicate plugins              |
-| `forge status`            | Show drift between last sync and filesystem                                       |
-| `forge health`            | SLI dashboard — sync frequency, drift, reachability                               |
+| `forge status`            | Show drift between last sync and filesystem, and each plugin with its drift       |
+| `forge health`            | SLI dashboard — sync frequency, drift, reachability, plugins                      |
 | `forge config`            | Interactive config editor                                                         |
 | `forge source list`       | List sources with sync counts                                                     |
 | `forge source add`        | Add a source interactively                                                        |
@@ -197,7 +197,9 @@ Forge auto-detects how your source is organized — no configuration needed:
 - **Multi-source** — collect every source outcome; any failed acquisition aborts the complete sync before protected writes
 - **SHA-256 change detection** — no unnecessary writes
 - **Conflict strategies** — source `first-wins`/`last-wins`/`error`; local `remote-wins`/`local-wins`/`error`
-- **Backup** — a `.bak` copy before forge overwrites or deletes bytes it did not write (local edits, untracked files)
+- **Backup** — a `.bak` copy before forge overwrites or deletes bytes it did not write (local edits, untracked files).
+  The file's line says so, for example `(update, local edit replaced, backup: SKILL.md.bak)`, in the dry run too, and
+  `forge uninstall` keeps these backups and names them
 - **Dry-run** — preview everything before writing
 - **Rollback** — handled failures compensate targets and metadata; incomplete recovery names untrusted paths instead of claiming success
 - **Auto-sync** — OS-level scheduling: launchd (macOS), crontab (Linux), Task Scheduler (Windows)

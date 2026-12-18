@@ -122,5 +122,8 @@ export function checkMcpConfig(path: string, raw: unknown): string[] {
 }
 
 /** Spec 0006 §2 with this package's name pattern and SemVer rule. */
-export const checkNativeManifest = (path: string, raw: unknown) =>
-  parseNativeManifest(path, raw, {name: PLUGIN_NAME, nameMax: PLUGIN_NAME_MAX, semver: SEMVER})
+export const checkNativeManifest = (path: string, raw: unknown, contentHash: string) =>
+  parseNativeManifest(path, raw, {name: PLUGIN_NAME, nameMax: PLUGIN_NAME_MAX, semver: SEMVER}, contentHash)
+
+/** Spec 0006 §2: a manifest-less package's name must still match the plugin name pattern. */
+export const isPluginName = (name: string) => PLUGIN_NAME.test(name) && name.length <= PLUGIN_NAME_MAX

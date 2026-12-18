@@ -26,6 +26,7 @@ export async function runPluginValidate(path: string | undefined, options: {json
       valid: !check.errors.length,
       name: check.pkg?.manifest.name ?? null,
       version: check.pkg?.manifest.version ?? null,
+      versionSynthesized: check.pkg?.manifest.synthesized !== undefined,
       layout: check.pkg?.layout ?? null,
       manifestPath: check.pkg?.manifestPath ?? null,
       errors: check.errors,

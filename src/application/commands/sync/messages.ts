@@ -1,7 +1,18 @@
 import {SHARED_MESSAGES} from '../shared'
+import {forgeCommand} from '../shared/scope'
 
 const chars = (count: number) => count.toLocaleString('en-US')
 
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** Local wall-clock time to the minute with its UTC offset, e.g. `2026-12-17 19:27 (UTC+01:00)`. */
+export const localTimestamp = (iso: string, offsetMinutes = -new Date(iso).getTimezoneOffset()): string => {
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) return iso
+  const local = new Date(time + offsetMinutes * 60_000).toISOString().replace('T', ' ').slice(0, 16)
+  const abs = Math.abs(offsetMinutes)
+  return `${local} (UTC${offsetMinutes < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)})`
+}
 /**
  * "M deferred", with the note spec 0005 §5 requires when `store` left skills out of their plugins: they are no longer
  * user-invocable, and `compile.keep` restores them.
@@ -38,10 +49,16 @@ export const SYNC_MESSAGES = {
   errors: {
     ...SHARED_MESSAGES.errors,
     noSource: 'No source configured',
-    noSourceHint: 'Run `forge init` to configure a source',
-    noSourceHintExisting: 'Run `forge config` to add a source',
+    get noSourceHint() {
+      return `Run \`${forgeCommand('init')}\` to configure a source`
+    },
+    get noSourceHintExisting() {
+      return `Run \`${forgeCommand('config')}\` to add a source`
+    },
     noHarnesses: 'No harnesses enabled',
-    noHarnessesHint: 'Run `forge init` to configure harnesses',
+    get noHarnessesHint() {
+      return `Run \`${forgeCommand('init')}\` to configure harnesses`
+    },
     aliasUndoFailed:
       'Could not undo the `assistants:` → `harnesses:` key rename in .crucible/forge.config.yaml; the config is still valid.',
     sourceFetchFailed: (name: string, error: string) => `Failed to fetch source "${name}": ${error}`,
@@ -63,7 +80,7 @@ export const SYNC_MESSAGES = {
     unmatchedMore: (count: number) => `... and ${count} more`,
     unmatchedHint:
       'Forge reads the skills/, rules/, workflows/ and agents/ folders, and harness folders such as .claude/ and .factory/.',
-    lastSync: (iso: string) => `Last sync: ${iso.replace('T', ' ').slice(0, 16)}`,
+    lastSync: (iso: string) => `Last sync: ${localTimestamp(iso)}`,
     forced: (item: string) => `--force overrides drift: ${item}`,
   },
 
@@ -80,6 +97,7 @@ export const SYNC_MESSAGES = {
       `Plugins (${scope} scope, marketplace ${marketplace})${dryRun ? ', would install' : ''}:`,
     resolved: 'resolved and locked',
     layout: (layout: string) => `(${layout} layout)`,
+    versionSynthesized: '(version synthesized from content)',
     locked: 'installed from the lock',
     relocked: (reason: string) => `relocked (${reason})`,
     installed: (id: string) => `installed as ${id}`,
@@ -98,8 +116,9 @@ export const SYNC_MESSAGES = {
     duplicateBlocked: (d: DuplicateMessage) =>
       `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
       `enabling forge's "${d.forgeKey}" as well would make ${d.harness} load two copies. ${duplicateFix(d)}`,
-    duplicateBlockedHint:
-      "Apply one of those fixes and sync again, or run `forge sync --force` to enable forge's copy next to the other one.",
+    get duplicateBlockedHint() {
+      return `Apply one of those fixes and sync again, or run \`${forgeCommand('sync', '--force')}\` to enable forge's copy next to the other one.`
+    },
     nodeRequired: (plugins: string) =>
       `the generated Droid rules hook of ${plugins} spawns "node", but node is not on PATH on this machine`,
     nodeRequiredHint:

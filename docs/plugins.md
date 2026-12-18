@@ -113,6 +113,20 @@ scope) to check again. If the warning stays after Droid has started, Droid is no
 your setup, and the plugin's skills, droids, hooks and MCP servers are not active in Droid. The check only reads
 Droid's files: forge never runs the droid CLI.
 
+## Check plugins
+
+`forge status` lists each locked plugin of the scope with its version, its source (a git source also shows the
+`ref` and the resolved commit), and per harness the `<name>@<marketplace>` id and the version that harness receives,
+with Droid's installed check. It then reports drift between the lock, the plugin cache and the harness settings:
+
+- a cached tree that is missing or whose contents no longer match the lock;
+- a marketplace catalog that no longer lists the plugin at its locked version;
+- a forge-owned settings key that is missing, was changed outside forge, no longer matches the lock, or is still in
+  the settings although the lock no longer names it.
+
+`forge health` shows the number of locked plugins and the same drift. `forge sync` restores drifted plugins; a key
+changed outside forge needs `forge sync --force`, as in a plain sync. Both commands only read.
+
 ## Update or remove
 
 To update, change the source, `ref` or the package itself and sync again; sync relocks and reports the change. To
@@ -136,17 +150,22 @@ below lists what does not carry over.
 
 Forge looks only at the package root:
 
-| Root contains                                                       | Layout                    | Manifest                      |
-| ------------------------------------------------------------------- | ------------------------- | ----------------------------- |
-| `plugin.json`                                                       | Agent Plugins             | `plugin.json`                 |
-| `.factory-plugin/plugin.json`                                       | `droid`                   | `.factory-plugin/plugin.json` |
-| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`   | `claude-code`             | `.claude-plugin/plugin.json`  |
-| `.codex-plugin/plugin.json` and none of the above                   | not read yet (#138)       | —                             |
-| none of these (including a `.claude-plugin/` without `plugin.json`) | error: no plugin manifest | —                             |
+| Root contains                                                                                                                  | Layout                     | Manifest                      |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ----------------------------- |
+| `plugin.json`                                                                                                                  | Agent Plugins              | `plugin.json`                 |
+| `.factory-plugin/plugin.json`                                                                                                  | `droid`                    | `.factory-plugin/plugin.json` |
+| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`                                                              | `claude-code`              | `.claude-plugin/plugin.json`  |
+| `.codex-plugin/plugin.json` and none of the above                                                                              | not read yet (#138)        | —                             |
+| none of these, no `.claude-plugin/` or `.factory-plugin/` directory, and `skills/`, `commands/`, `agents/` or `output-styles/` | `claude-code`, no manifest | —                             |
+| none of these (including a `.claude-plugin/` without `plugin.json`)                                                            | error: no plugin manifest  | —                             |
 
 A root `plugin.json` wins, and each native manifest next to it warns that it is ignored. With both native manifests
-the layout is `droid`, and both must carry the same `name` and `version`. A native manifest needs `name` and a SemVer
-`version`: forge locks and refreshes a plugin by its version, so add one in a fork or local copy if upstream has none.
+the layout is `droid`, and both must carry the same `name` and `version` (or both leave `version` out). A native
+manifest needs `name`; its `version`, when present, must be SemVer. Forge locks and refreshes a plugin by its version,
+so a manifest without `version`, and a Claude Code plugin without a manifest, get one synthesized from the content
+hash: `0.0.0+content-<h>`, `<h>` being the first 12 hex digits of the lock's `contentHash` (Claude Code gets
+`0.0.0-content-<h>`). A plugin without a manifest takes the name of its `plugins:` entry; `forge plugin validate` uses
+the directory's name. A folder with only `.mcp.json`, `.lsp.json` or `hooks/` still needs a manifest.
 Component keys may only name the default locations; `userConfig`, `channels` and an inline `lspServers` object are
 copied into the Claude Code tree's manifest and dropped for Droid; `dependencies` is not supported; any other field is
 reported as dropped. `.codex-plugin/` and `.app.json` are never delivered.
@@ -180,9 +199,12 @@ byte-identical. `forge plugin validate` prints the layout and each remapped path
     droids/ → Droid droids, Claude Code agents
 ```
 
-and `forge sync` shows `(<layout> layout)` after each native plugin's name. `validate` ends with one summary line per
-harness, counting the components of each kind and how many of them have a report line of each status. Hooks name what
-happened to each `commandRegex` instead (mapped, removed, dropped), joined with `; `:
+and `forge sync` shows `(<layout> layout)` after each native plugin's name. A synthesized version gets a line of its
+own in `validate`, such as `version: 0.0.0+content-5a92ad5f3410 (synthesized: no manifest)`, and `--json` has
+`versionSynthesized`; the sync plan ends the plugin's line with `(version synthesized from content)`. `validate` ends
+with one summary line per harness, counting the components of each kind and how many of them have a report line of
+each status. Hooks name what happened to each `commandRegex` instead (mapped, removed, dropped), joined
+with `; `:
 
 ```text
   claude-code: 6 skills, 5 agents (3 approximated), 1 hook (approximated: commandRegex mapped to if)
@@ -242,6 +264,7 @@ The same steps work in both directions, for a Droid plugin you also want in Clau
 | ----------------------------------------------- | ------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Skill descriptions over 199 chars               | Compile shortens them (default) | Unchanged                                     | Listed in the compile manifest; `compile.enabled: false` keeps them                                                                                                                                                                                                   |
 | `commandRegex`                                  | Filters `Execute` calls         | Handler `if`: one rule, tested per subcommand | Simple patterns become `if` rules, one handler copy per alternative, `approximated`; one that does not compile drops the group (Droid ignores it); others removed with a warning line. A Claude Code version that ignores `if` would run every copy on each Bash call |
+| Manifest without `version`                      | —                               | Versioned by commit SHA                       | Synthesized from the content hash: `0.0.0+content-<h>`, Claude Code `0.0.0-content-<h>`; each edit moves the plugin's path, so open sessions need `/reload-plugins` or a restart                                                                                      |
 | Handler `if`                                    | Not supported                   | Filters the call                              | `approximated` for Droid                                                                                                                                                                                                                                              |
 | Hook types `prompt`, `agent`, `http`            | Ignored                         | Run                                           | `dropped` for Droid                                                                                                                                                                                                                                                   |
 | Regex matchers                                  | Tested against Droid names      | Claude names                                  | `approximated`                                                                                                                                                                                                                                                        |

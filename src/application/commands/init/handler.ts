@@ -2,6 +2,7 @@ import {basename, relative} from 'node:path'
 
 import type {ProjectConfig, Source} from '@domain/config/types'
 import type {HarnessConfig} from '@domain/harnesses'
+import {isGlobalMode} from '@domain/scope'
 import * as prompts from '@infrastructure/cli/prompts'
 import * as renderer from '@infrastructure/cli/renderer'
 import {projectConfigExists, writeProjectConfig} from '@infrastructure/config'
@@ -12,6 +13,7 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {resolveForgeCommand} from '../shared'
 import {promptHarnessSelection, runHarnessScan} from '../shared/harness.prompt'
 import {promptSchedule, SCHEDULER_PROMPT_MESSAGES as SP} from '../shared/scheduler.prompt'
+import {configDisplayPath} from '../shared/scope'
 import {promptNewSource} from '../shared/source.prompt'
 import {promptSyncSettings, SYNC_PROMPT_MESSAGES as SyncP} from '../shared/sync.prompt'
 import {CommandError} from '../types'
@@ -113,9 +115,8 @@ export const runInit: InitCommandAction = async (options) => {
   const syncBlock = {...(schedule ? {schedule} : {}), ...(syncSettings ?? {})}
   const config: ProjectConfig = {
     version: `${++configVersion}`,
-    project: {
-      name: basename(projectRoot),
-    },
+    // The user config describes no project: its root is the home directory.
+    ...(isGlobalMode() ? {} : {project: {name: basename(projectRoot)}}),
     harnesses,
     sources,
     ...(Object.keys(syncBlock).length > 0 ? {sync: syncBlock} : {}),
@@ -130,7 +131,7 @@ export const runInit: InitCommandAction = async (options) => {
   })
 
   renderer.renderNewline()
-  renderer.renderSuccess(M.configWrittenTo(relative(projectRoot, configPath)))
+  renderer.renderSuccess(M.configWrittenTo(isGlobalMode() ? configDisplayPath() : relative(projectRoot, configPath)))
   renderer.renderNewline()
 
   // 8. Offer to install scheduler if schedule was set

@@ -1,3 +1,5 @@
+import {isGlobalMode} from '@domain/scope'
+
 import {SHARED_MESSAGES} from '../shared'
 
 export const UNINSTALL_MESSAGES = {
@@ -5,8 +7,11 @@ export const UNINSTALL_MESSAGES = {
     ...SHARED_MESSAGES.errors,
   },
   intro: 'Forge — Uninstall',
-  confirm:
-    "This will remove forge's config, state and plugin cache, the files forge created, and the scheduler. Files that were there before forge are kept. Continue?",
+  get confirm() {
+    return isGlobalMode()
+      ? "This will remove forge's user config, state and plugin cache under ~/.crucible, the files forge created in your home directory, and the scheduler. Files that were there before forge are kept. Continue?"
+      : "This will remove forge's config, state and plugin cache, the files forge created, and the scheduler. Files that were there before forge are kept. Continue?"
+  },
   schedulerRemoved: 'Scheduler uninstalled.',
   schedulerNotInstalled: 'Scheduler: not installed (skipped).',
   syncedFilesRemoved: (count: number) => `Removed ${count} synced file(s).`,
@@ -14,12 +19,18 @@ export const UNINSTALL_MESSAGES = {
   syncedFilesFailed: (count: number) => `Could not remove ${count} synced file(s); they are still on disk.`,
   preexistingKept: (paths: string[]) =>
     `Kept ${paths.length} synced file(s) that were there before forge first synced them: ${paths.join(', ')}`,
+  backupsKept: (paths: string[]) =>
+    `Kept ${paths.length} backup(s) of local edits that sync replaced: ${paths.join(', ')}`,
   ownedKeysRemoved: (count: number) => `Removed forge-owned keys from ${count} settings file(s).`,
   ownedKeyKept: (key: string) => `Kept ${key}: it was changed outside forge.`,
   configRemoved: "Removed forge's config, state and plugin cache.",
   crucibleKept: (paths: string[]) => `Kept files forge does not remove on uninstall: ${paths.join(', ')}`,
   crucibleUnreadable: (dirs: string[]) =>
     `Could not list ${dirs.join(', ')} to check what is left; it may still hold files forge did not remove.`,
-  done: 'Forge has been uninstalled from this project.',
+  get done() {
+    return isGlobalMode()
+      ? 'Forge has been uninstalled from your user scope (~/.crucible).'
+      : 'Forge has been uninstalled from this project.'
+  },
   cancelled: 'Uninstall cancelled.',
 } as const

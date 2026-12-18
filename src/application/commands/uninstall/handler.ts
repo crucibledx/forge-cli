@@ -1,3 +1,5 @@
+import {lstat} from 'node:fs/promises'
+
 import {CONFIG_PATH, STATE_PATH} from '@domain/config/paths'
 import type {SyncState} from '@domain/sync/state'
 import {isKeyedEntry} from '@domain/sync/state'
@@ -65,8 +67,10 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   if (settingsFiles) renderer.renderSuccess(M.ownedKeysRemoved(settingsFiles))
   keyRemoval.kept.forEach((key) => renderer.renderWarning(M.ownedKeyKept(key)))
 
-  // 3. Remove synced files
+  // 3. Remove synced files. Backups hold local edits forge replaced, so they stay and are named.
   await removeSyncedFiles(projectRoot, syncState)
+  const backups = await keptBackups(confinement, syncState)
+  if (backups.length) renderer.renderDim(M.backupsKept(backups))
 
   // 4. Remove forge's own files under .crucible, and the directory once nothing else is in it
   const {left, unreadable} = await removeForgeFiles(projectRoot, FORGE_PATHS)
@@ -93,6 +97,22 @@ async function uninstallScheduler(projectRoot: string): Promise<void> {
   } catch {
     renderer.renderDim(M.schedulerNotInstalled)
   }
+}
+
+async function keptBackups(
+  confinement: Awaited<ReturnType<typeof createConfinement>>,
+  syncState: SyncState,
+): Promise<string[]> {
+  const found: string[] = []
+  for (const path of Object.keys(syncState.files).sort()) {
+    const backup = `${path}.bak`
+    const info = await confinement
+      .resolve(backup)
+      .then((resolved) => lstat(resolved))
+      .catch(() => null)
+    if (info?.isFile()) found.push(backup)
+  }
+  return found
 }
 
 const createdFiles = (syncState: SyncState): string[] =>

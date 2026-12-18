@@ -19,6 +19,10 @@ created: 2026-12-03
 > removed (§4, §5, §9, AC-6, AC-14). Both ship as part 3 (Rollout); the reasons and catalog counts are in
 > [Amendment rationale](#amendment-rationale-v090). Every other acceptance row is unchanged.
 
+> **Superseded in part by [0007](0007-codex-plugin-sources.md) (v0.9.0, #138).** Codex layouts are read: the
+> `.codex-plugin/plugin.json` row of §1, `NativeLayoutUnsupported` (§2), §6, the Codex clause of AC-1 and AC-16
+> follow 0007, and part 3's manifest-less row also requires no `.codex-plugin/` directory.
+
 Builds on [0003](0003-plugin-packages-and-delivery.md) (package, sources, emitters) and
 [0005](0005-compile-and-guardian.md) (compile). Forge reads plugins written in a harness's own layout (Droid's
 `.factory-plugin/`, Claude Code's `.claude-plugin/`) as sources, in place, and delivers them to Droid and Claude Code

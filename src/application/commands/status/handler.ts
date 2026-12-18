@@ -1,11 +1,17 @@
+import {homedir} from 'node:os'
+
 import type {ProjectConfig} from '@domain/config/types'
 import {SYNC_CONFIG_DEFAULTS} from '@domain/config/types'
 import {formatShortDateTime} from '@domain/format'
 import {getHarness} from '@domain/harnesses'
+import {PLUGIN_SCOPES} from '@domain/plugins'
+import {redact} from '@domain/redact'
 import {describeCron, nextCronRun} from '@domain/scheduler'
+import {isGlobalMode} from '@domain/scope'
 import {detectDrift, detectFullDrift} from '@domain/sync/drift'
 import {resolveSourceConflicts} from '@domain/sync/merge'
 import {resolveTargets} from '@domain/sync/resolver'
+import type {SyncState} from '@domain/sync/state'
 import * as renderer from '@infrastructure/cli/renderer'
 import {loadSyncState} from '@infrastructure/config'
 import {readDiskContents} from '@infrastructure/fs'
@@ -14,8 +20,9 @@ import {createFileLogger} from '@infrastructure/logger'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {loadSourceFiles} from '@infrastructure/source'
 
+import {readPluginStatus} from '../shared/plugin-status'
 import {CommandError} from '../types'
-import {displayDrift} from './display'
+import {displayDrift, displayPlugins} from './display'
 import {STATUS_MESSAGES as M} from './messages'
 import type {StatusCommandAction} from './types'
 
@@ -34,6 +41,7 @@ export const runStatus: StatusCommandAction = async () => {
   if (!syncState.lastSync) {
     renderer.renderWarning(M.errors.neverSynced)
     await showConfigContext(config, projectRoot)
+    await showPlugins(projectRoot, syncState)
     return
   }
   const diskContents = await readDiskContents(projectRoot, syncState)
@@ -47,6 +55,18 @@ export const runStatus: StatusCommandAction = async () => {
 
   logger.debug('status checked', {driftCount: summary.files.length, hasRemote: !!remoteContents})
   displayDrift(summary)
+  await showPlugins(projectRoot, syncState)
+}
+
+async function showPlugins(root: string, state: SyncState): Promise<void> {
+  const global = isGlobalMode()
+  try {
+    const scope = global ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
+    const report = await readPluginStatus({root, home: homedir(), scope, state})
+    if (report) displayPlugins(report, global)
+  } catch (error) {
+    renderer.renderWarning(M.plugins.unreadable(redact(error instanceof Error ? error.message : String(error))))
+  }
 }
 
 async function showConfigContext(config: ProjectConfig, projectRoot: string): Promise<void> {

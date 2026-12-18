@@ -131,6 +131,7 @@ export function buildPluginPackage(
   manifest: PluginManifest,
   files: PluginFile[],
   layout: PluginLayout = PLUGIN_LAYOUTS.AGENT_PLUGINS,
+  manifestPath: string | null = MANIFEST_PATHS[layout],
 ): PluginPackage {
   const warnings: string[] = []
   const layers = groupLayers(files, warnings, layout)
@@ -145,7 +146,7 @@ export function buildPluginPackage(
       return [harness, list]
     }),
   ) as Record<PluginHarnessId, PluginComponent[]>
-  return {manifest, layout, manifestPath: MANIFEST_PATHS[layout], files, components, warnings}
+  return {manifest, layout, manifestPath, files, components, warnings}
 }
 
 export function compare(a: string, b: string): number {
