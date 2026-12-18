@@ -15,6 +15,7 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {getSourceLoader} from '@infrastructure/source'
 
 import {SHARED_MESSAGES} from '../shared'
+import {allDrift, readPluginStatus} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {compileHealth} from './compile'
 import {HEALTH_MESSAGES as M} from './messages'
@@ -84,8 +85,19 @@ export const runHealth: HealthCommandAction = async () => {
   const activeHarnesses = config.harnesses.filter((a) => a.enabled !== false).map((a) => a.id)
   renderer.renderDim(M.harnesses(activeHarnesses))
 
-  // Compile
+  // Plugins (spec 0003 §7, AC-20)
   const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
+  try {
+    const report = await readPluginStatus({root: projectRoot, home: homedir(), scope, state: syncState})
+    const drift = report ? allDrift(report) : []
+    renderer.renderDim(M.plugins(report?.plugins.length ?? 0, drift.length))
+    drift.forEach((line) => renderer.renderWarning(line))
+  } catch {
+    // compileHealth below names the unreadable lock.
+    renderer.renderDim(M.pluginsNotChecked)
+  }
+
+  // Compile
   for (const warning of await compileHealth({root: projectRoot, home: homedir(), scope}))
     renderer.renderWarning(warning)
 

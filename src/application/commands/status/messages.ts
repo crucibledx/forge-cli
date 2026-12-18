@@ -28,6 +28,17 @@ export const STATUS_MESSAGES = {
     allInSync: 'All files in sync ✓',
     hint: 'Run `forge sync` to apply remote changes.',
   },
+  plugins: {
+    header: (scope: string, marketplace: string) => `Plugins (${scope} scope, marketplace ${marketplace}):`,
+    plugin: (name: string, version: string, source: string) => `  ${name} ${version} from ${source}`,
+    harness: (harness: string, id: string, version: string, installed?: boolean) =>
+      `    ${harness}: ${id} ${version}${installed === undefined ? '' : installed ? ', installed' : ''}`,
+    notInstalled: (harness: string) => `${harness} has not installed it yet; start ${harness} and check again`,
+    inSync: 'Plugins match the lock ✓',
+    drift: (count: number, global: boolean) =>
+      `${count} plugin drift item(s). Run \`forge sync${global ? ' --global' : ''}\` to restore them; keys changed outside forge need --force.`,
+    unreadable: (reason: string) => `Plugin state could not be read: ${reason}`,
+  },
   summary: {
     modified: (count: number) => `${count} file(s) modified locally`,
     deleted: (count: number) => `${count} file(s) deleted locally`,

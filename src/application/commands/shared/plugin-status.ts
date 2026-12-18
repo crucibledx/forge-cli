@@ -1,0 +1,214 @@
+import {join} from 'node:path'
+
+import {getHarness} from '@domain/harnesses'
+import type {PluginHarnessId, PluginLock, PluginLockEntry, PluginScope} from '@domain/plugins'
+import {hashDelivered, PLUGIN_HARNESS_IDS, PLUGIN_SCOPES} from '@domain/plugins'
+import type {SyncState} from '@domain/sync/state'
+import type {OwnedKey} from '@infrastructure/config/keyed-merge'
+import {formatOwnedKey, hashOwnedValue, parseOwnedKey, readKeyedValues} from '@infrastructure/config/keyed-merge'
+import {createConfinement} from '@infrastructure/fs/confinement'
+import {createFileReader} from '@infrastructure/fs/reader'
+import {
+  MARKETPLACE_CATALOGS,
+  marketplaceName,
+  PLUGIN_CACHE_DIRS,
+  PLUGIN_INSTALL_CHECKS,
+  PLUGIN_LOCK_PATHS,
+  PLUGIN_REGISTRARS,
+  readCachedOutput,
+  readPluginLock,
+} from '@infrastructure/plugins'
+
+import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
+import {PLUGIN_STATUS_MESSAGES as M} from './messages'
+
+export interface PluginHarnessStatus {
+  harness: PluginHarnessId
+  /** `<name>@<marketplace>`, the key the harness enables. */
+  id: string
+  /** The version this harness receives: the emitted version when compile changed its tree. */
+  version: string
+  /** Whether the harness has installed the plugin; absent where forge has no read-only install check (#129). */
+  installed?: boolean
+}
+
+export interface PluginStatus {
+  name: string
+  version: string
+  source: string
+  harnesses: PluginHarnessStatus[]
+  drift: string[]
+}
+
+/** Spec 0003 §7 (AC-20): the locked plugins of one scope and their drift between lock, cache and harness settings. */
+export interface PluginStatusReport {
+  scope: PluginScope
+  marketplace: string
+  plugins: PluginStatus[]
+  /** Drift no single plugin owns: the marketplace key, or a forge-owned key the lock no longer names. */
+  drift: string[]
+}
+
+/** Every drift line of a report, plugin lines first. */
+export const allDrift = (report: PluginStatusReport) => [
+  ...report.plugins.flatMap((plugin) => plugin.drift.map((line) => `${plugin.name}: ${line}`)),
+  ...report.drift,
+]
+
+function describeSource(entry: PluginLockEntry): string {
+  const {source} = entry
+  if (source.type === 'generated') return M.sourceGenerated
+  if (source.type === 'local') return M.sourceLocal(source.path)
+  return M.sourceGit(source.url, source.path, source.ref, entry.resolved?.slice(0, 12))
+}
+
+/**
+ * Read-only. Null when the scope has neither a locked plugin nor a forge-owned plugin key to report; a lock that
+ * cannot be read throws, as everywhere else.
+ */
+export async function readPluginStatus(input: {
+  root: string
+  home: string
+  scope: PluginScope
+  state: SyncState
+}): Promise<PluginStatusReport | null> {
+  const {home, scope, state} = input
+  const root = (await createConfinement(input.root)).root
+  const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope]))
+  const ownedFiles = Object.entries(state.files).filter(
+    ([, entry]) => entry.sourceName === PLUGIN_SOURCE_NAME && Object.keys(entry.ownedKeys ?? {}).length,
+  )
+  if (!lock.plugins.length && !ownedFiles.length) return null
+  const shown = (path: string) => (scope === PLUGIN_SCOPES.USER ? `~/${path}` : path)
+  const cacheDir = PLUGIN_CACHE_DIRS[scope]
+  const cacheRoot = join(root, cacheDir)
+  const marketplace = marketplaceName(scope, root)
+  const delivered = (harness: PluginHarnessId) => lock.plugins.filter((entry) => entry.outputs[harness] !== undefined)
+  const harnesses = PLUGIN_HARNESS_IDS.filter((harness) => delivered(harness).length)
+  const installed = new Map<PluginHarnessId, ReadonlySet<string>>()
+  for (const harness of harnesses) {
+    const check = PLUGIN_INSTALL_CHECKS[harness]
+    if (check) installed.set(harness, await check(home))
+  }
+
+  const plugins: PluginStatus[] = []
+  for (const entry of lock.plugins) {
+    const drift: string[] = []
+    const statuses: PluginHarnessStatus[] = []
+    for (const harness of PLUGIN_HARNESS_IDS.filter((id) => entry.outputs[id] !== undefined)) {
+      const version = entry.emitted?.[harness] ?? entry.version
+      const id = `${entry.name}@${marketplace}`
+      const records = installed.get(harness)
+      statuses.push({harness, id, version, ...(records ? {installed: records.has(id)} : {})})
+      const tree = shown(join(cacheDir, entry.name, version, harness).replaceAll('\\', '/'))
+      const cached = await readCachedOutput(cacheRoot, entry, harness)
+      if (!cached) drift.push(M.cacheMissing(tree))
+      else if (hashDelivered(cached) !== entry.outputs[harness]) drift.push(M.cacheDiffers(tree))
+    }
+    plugins.push({name: entry.name, version: entry.version, source: describeSource(entry), harnesses: statuses, drift})
+  }
+  const report: PluginStatusReport = {scope, marketplace, plugins, drift: []}
+  await catalogDrift(report, lock, cacheRoot, (path) => shown(join(cacheDir, path).replaceAll('\\', '/')))
+  await keyDrift(report, lock, {root, cacheRoot, state, shown, delivered, harnesses})
+  return report
+}
+
+/** Each harness's marketplace catalog must list every plugin delivered to it at its version and tree. */
+async function catalogDrift(
+  report: PluginStatusReport,
+  lock: PluginLock,
+  cacheRoot: string,
+  shown: (path: string) => string,
+): Promise<void> {
+  const read = await createFileReader(cacheRoot)
+  for (const harness of PLUGIN_HARNESS_IDS) {
+    const entries = lock.plugins.filter((entry) => entry.outputs[harness] !== undefined)
+    if (!entries.length) continue
+    const path = MARKETPLACE_CATALOGS[harness]
+    let listed: unknown[] = []
+    try {
+      const content: unknown = JSON.parse((await read(path))?.toString('utf8') ?? 'null')
+      listed = Array.isArray((content as {plugins?: unknown} | null)?.plugins)
+        ? (content as {plugins: unknown[]}).plugins
+        : []
+    } catch {
+      // An unreadable catalog lists nothing.
+    }
+    for (const entry of entries) {
+      const version = entry.emitted?.[harness] ?? entry.version
+      const want = JSON.stringify({name: entry.name, version, source: `./${entry.name}/${version}/${harness}`})
+      const found = listed.some((item) => {
+        const {name, version: listedVersion, source} = (item ?? {}) as Record<string, unknown>
+        return JSON.stringify({name, version: listedVersion, source}) === want
+      })
+      if (!found) report.plugins.find((plugin) => plugin.name === entry.name)!.drift.push(M.catalogMissing(shown(path)))
+    }
+  }
+}
+
+/**
+ * Keyed-merge drift: each registrar key the lock implies against the settings file and the hash state recorded when
+ * forge wrote it, and each key state says forge owns that the lock no longer implies.
+ */
+async function keyDrift(
+  report: PluginStatusReport,
+  lock: PluginLock,
+  context: {
+    root: string
+    cacheRoot: string
+    state: SyncState
+    shown: (path: string) => string
+    delivered: (harness: PluginHarnessId) => PluginLockEntry[]
+    harnesses: PluginHarnessId[]
+  },
+): Promise<void> {
+  const {root, cacheRoot, state, shown} = context
+  const desired = new Map<string, Map<string, {key: OwnedKey; value: unknown}>>()
+  for (const harness of context.harnesses) {
+    const register = PLUGIN_REGISTRARS[getHarness(harness).plugin?.register ?? '']
+    if (!register) continue
+    const names = context.delivered(harness).map((entry) => entry.name)
+    const registration = register({scope: report.scope, marketplace: report.marketplace, cacheRoot, plugins: names})
+    const values = desired.get(registration.path) ?? new Map()
+    for (const item of registration.values) values.set(formatOwnedKey(item.key), item)
+    desired.set(registration.path, values)
+  }
+  for (const [path, entry] of Object.entries(state.files))
+    if (entry.sourceName === PLUGIN_SOURCE_NAME && entry.ownedKeys && !desired.has(path)) desired.set(path, new Map())
+
+  const read = await createFileReader(root)
+  const owner = (id: string) =>
+    lock.plugins.find(
+      (entry) =>
+        id === formatOwnedKey({kind: 'member', path: ['enabledPlugins', `${entry.name}@${report.marketplace}`]}),
+    )
+  const add = (id: string, line: string) => {
+    const plugin = owner(id) && report.plugins.find((item) => item.name === owner(id)!.name)
+    ;(plugin ? plugin.drift : report.drift).push(line)
+  }
+  for (const [path, values] of desired) {
+    const owned = state.files[path]?.ownedKeys ?? {}
+    const ids = [...new Set([...values.keys(), ...Object.keys(owned)])]
+    const file = shown(path)
+    const text = (await read(path))?.toString('utf8') ?? '{}'
+    let current: Array<{found: boolean; value?: unknown}>
+    try {
+      current = readKeyedValues(
+        text,
+        ids.map((id) => values.get(id)?.key ?? parseOwnedKey(id)),
+      )
+    } catch (error) {
+      report.drift.push(M.settingsUnreadable(file, error instanceof Error ? error.message : String(error)))
+      continue
+    }
+    ids.forEach((id, index) => {
+      const {found, value} = current[index]
+      const wanted = values.get(id)
+      const changed = found && hashOwnedValue(value) !== owned[id]
+      if (wanted && !found) add(id, M.keyMissing(file, id))
+      else if (wanted && hashOwnedValue(value) !== hashOwnedValue(wanted.value))
+        add(id, changed ? M.keyChanged(file, id) : M.keyStale(file, id))
+      else if (!wanted && found) add(id, changed ? M.keyChanged(file, id) : M.keyExtra(file, id))
+    })
+  }
+}

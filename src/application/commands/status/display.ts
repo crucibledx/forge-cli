@@ -5,6 +5,8 @@ import type {DriftSummary} from '@domain/sync/drift'
 import {DRIFT_STATUSES} from '@domain/sync/drift'
 import * as renderer from '@infrastructure/cli/renderer'
 
+import type {PluginStatusReport} from '../shared/plugin-status'
+import {allDrift} from '../shared/plugin-status'
 import {STATUS_MESSAGES as M} from './messages'
 
 export {formatTimeAgo}
@@ -71,4 +73,23 @@ export function displayDrift(summary: DriftSummary): void {
     renderer.renderNewline()
     renderer.renderDim(M.output.hint)
   }
+}
+
+/** Spec 0003 §7 (AC-20): each locked plugin, where it is delivered, and drift between lock, cache and settings. */
+export function displayPlugins(report: PluginStatusReport, global: boolean): void {
+  renderer.renderNewline()
+  renderer.render(M.plugins.header(report.scope, report.marketplace))
+  for (const plugin of report.plugins) {
+    renderer.render(M.plugins.plugin(plugin.name, plugin.version, plugin.source))
+    for (const {harness, id, version, installed} of plugin.harnesses) {
+      const name = getHarness(harness).name
+      renderer.render(M.plugins.harness(name, id, version, installed))
+      if (installed === false) renderer.renderWarning(M.plugins.notInstalled(name))
+    }
+    plugin.drift.forEach((line) => renderer.renderWarning(line))
+  }
+  report.drift.forEach((line) => renderer.renderWarning(line))
+  const drift = allDrift(report).length
+  if (drift) renderer.renderDim(M.plugins.drift(drift, global))
+  else renderer.renderSuccess(M.plugins.inSync)
 }

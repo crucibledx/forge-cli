@@ -341,13 +341,27 @@ describe('forge health compile warnings (AC-7)', () => {
     expect(result.output).not.toContain('is not on PATH')
   })
 
-  it('warns when forge is not on PATH once a compiled plugin is installed', async () => {
-    const {dir, run} = await setup()
+  it('warns when forge is not on PATH only once a compile guardian is installed (spec 0005 §10)', async () => {
+    const {dir, proj, run} = await setup()
     const missing = await pathFixture(join(dir, 'no-forge'), false)
     const present = await pathFixture(join(dir, 'with-forge'), true)
     expect((await run('health', [], {PATH: missing})).output).not.toContain('is not on PATH')
 
+    // A compiled plugin alone installs no guardian: the sync report says "guardian off".
     expect((await run('sync')).exitCode).toBe(0)
+    expect((await run('health', [], {PATH: missing})).output).not.toContain('is not on PATH')
+
+    // The guardian is the lock's generated package, delivered to a harness.
+    const lockPath = join(proj, '.crucible', 'forge.lock')
+    const lock = JSON.parse(await readFile(lockPath, 'utf8'))
+    lock.plugins.push({
+      name: 'crucible-guardian-project',
+      version: '1.0.0',
+      source: {type: 'generated'},
+      contentHash: '0'.repeat(64),
+      outputs: {droid: '0'.repeat(64)},
+    })
+    await writeFile(lockPath, JSON.stringify(lock, null, 2) + '\n')
     const warned = await run('health', [], {PATH: missing})
     expect(warned.exitCode).toBe(0)
     expect(warned.output).toContain('`forge` is not on PATH: a compile guardian runs `forge` from harness hooks')

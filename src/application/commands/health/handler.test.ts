@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, mock} from 'bun:test'
 
 import {emptySyncState} from '@domain/sync/state'
 
+import type {PluginStatusReport} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {HEALTH_MESSAGES as M} from './messages'
 
@@ -11,6 +12,7 @@ let rendererCalls: Array<{method: string; args: unknown[]}> = []
 let mockHasConfig = true
 let mockLatestReport: unknown = null
 let mockIgnoredKeys: string[] = []
+let mockPluginStatus: () => Promise<PluginStatusReport | null> = async () => null
 
 const track =
   (method: string) =>
@@ -102,6 +104,14 @@ mock.module('@infrastructure/source', () => ({
   }),
 }))
 
+mock.module('../shared/plugin-status', () => ({
+  readPluginStatus: () => mockPluginStatus(),
+  allDrift: (report: PluginStatusReport) => [
+    ...report.plugins.flatMap((p) => p.drift.map((line) => `${p.name}: ${line}`)),
+    ...report.drift,
+  ],
+}))
+
 // ─── Import after mocks ──────────────────────────────────────────────────────
 
 const {runHealth} = await import('./handler')
@@ -113,6 +123,7 @@ beforeEach(() => {
   mockHasConfig = true
   mockLatestReport = null
   mockIgnoredKeys = []
+  mockPluginStatus = async () => null
 })
 
 afterEach(() => {
@@ -171,5 +182,33 @@ describe('runHealth', () => {
     expect(rendererCalls.filter((c) => c.method === 'renderWarning').map((c) => c.args[0])).toEqual([
       'forge.config.yaml has keys forge does not read; they have no effect: targets, sync.conflict_strategy',
     ])
+  })
+  it('counts locked plugins and lists their drift (0003 AC-20)', async () => {
+    await runHealth({} as never)
+    expect(rendererCalls.map((c) => c.args[0])).toContain(M.plugins(0, 0))
+
+    rendererCalls = []
+    mockPluginStatus = async () => ({
+      scope: 'project',
+      marketplace: 'crucible-forge-abc',
+      plugins: [{name: 'hello', version: '1.0.0', source: 'local /p', harnesses: [], drift: ['cache tree missing']}],
+      drift: ['.claude/settings.local.json: x is missing'],
+    })
+    await runHealth({} as never)
+    expect(rendererCalls.map((c) => `${c.method} ${String(c.args[0])}`)).toEqual(
+      expect.arrayContaining([
+        'renderDim Plugins:          1 locked, 2 drift item(s)',
+        'renderWarning hello: cache tree missing',
+        'renderWarning .claude/settings.local.json: x is missing',
+      ]),
+    )
+  })
+
+  it('says plugins were not checked when the lock cannot be read', async () => {
+    mockPluginStatus = async () => {
+      throw new Error('bad lock')
+    }
+    await runHealth({} as never)
+    expect(rendererCalls.map((c) => c.args[0])).toContain(M.pluginsNotChecked)
   })
 })

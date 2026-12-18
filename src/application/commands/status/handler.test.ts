@@ -5,6 +5,7 @@ import {DRIFT_STATUSES} from '@domain/sync/drift'
 import {emptySyncState} from '@domain/sync/state'
 import {hashContent} from '@domain/sync/state'
 
+import type {PluginStatusReport} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {STATUS_MESSAGES as M} from './messages'
 
@@ -14,6 +15,7 @@ let rendererCalls: Array<{method: string; args: unknown[]}> = []
 let mockSyncState = emptySyncState()
 let mockDiskContents: Record<string, string | null> = {}
 let mockHasConfig = true
+let mockPluginStatus: () => Promise<PluginStatusReport | null> = async () => null
 
 const track =
   (method: string) =>
@@ -77,6 +79,11 @@ mock.module('@infrastructure/io', () => ({
   },
 }))
 
+mock.module('../shared/plugin-status', () => ({
+  readPluginStatus: () => mockPluginStatus(),
+  allDrift: (report: PluginStatusReport) => [...report.plugins.flatMap((p) => p.drift), ...report.drift],
+}))
+
 // ─── Import after mocks ──────────────────────────────────────────────────────
 
 const {runStatus} = await import('./handler')
@@ -89,6 +96,7 @@ beforeEach(() => {
   mockSyncState = emptySyncState()
   mockDiskContents = {}
   mockHasConfig = true
+  mockPluginStatus = async () => null
 })
 
 afterEach(() => {
@@ -231,5 +239,44 @@ describe('runStatus', () => {
     // No warnings rendered when everything is in sync
     const warnings = rendererCalls.filter((c) => c.method === 'renderWarning')
     expect(warnings).toHaveLength(0)
+  })
+
+  it('shows plugins and their drift, also before the first sync (0003 AC-20)', async () => {
+    mockPluginStatus = async () => ({
+      scope: 'project',
+      marketplace: 'crucible-forge-abc',
+      plugins: [
+        {
+          name: 'hello',
+          version: '1.0.0',
+          source: 'local /plugins/hello',
+          harnesses: [{harness: 'droid', id: 'hello@crucible-forge-abc', version: '1.0.0', installed: false}],
+          drift: ['.crucible/plugins/hello/1.0.0/droid is missing from the cache'],
+        },
+      ],
+      drift: ['.factory/settings.local.json: enabledPlugins.x is missing'],
+    })
+
+    await runStatus({} as never)
+
+    const lines = rendererCalls.map((c) => `${c.method} ${String(c.args[0])}`)
+    expect(lines).toContain('render Plugins (project scope, marketplace crucible-forge-abc):')
+    expect(lines).toContain('render     Droid: hello@crucible-forge-abc 1.0.0')
+    expect(lines).toContain('renderWarning Droid has not installed it yet; start Droid and check again')
+    expect(lines).toContain('renderWarning .crucible/plugins/hello/1.0.0/droid is missing from the cache')
+    expect(lines).toContain('renderWarning .factory/settings.local.json: enabledPlugins.x is missing')
+    expect(lines.some((line) => line.startsWith('renderDim 2 plugin drift item(s). Run `forge sync`'))).toBe(true)
+  })
+
+  it('warns instead of failing when plugin state cannot be read', async () => {
+    mockSyncState = {lastSync: new Date().toISOString(), files: {}}
+    mockPluginStatus = async () => {
+      throw new Error('lock is not JSON')
+    }
+
+    await runStatus({} as never)
+
+    const warnings = rendererCalls.filter((c) => c.method === 'renderWarning').map((c) => c.args[0])
+    expect(warnings).toEqual([M.plugins.unreadable('lock is not JSON')])
   })
 })

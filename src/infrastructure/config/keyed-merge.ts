@@ -520,3 +520,15 @@ export function mergeKeyed(input: KeyedMergeInput): KeyedMergeResult {
   if (input.text === null && !text.endsWith('\n')) text += style.eol
   return {content: text, owned, drifted}
 }
+
+/**
+ * Read-only: the current value of each key in a settings file, for reports that compare without editing. Throws a
+ * KeyedMergeError for an unparseable file or a key path blocked by a non-object.
+ */
+export function readKeyedValues(text: string, keys: readonly OwnedKey[]): Array<{found: boolean; value?: unknown}> {
+  const root = parseDocument(text.replace(/^\uFEFF/, ''))
+  return keys.map((key) => {
+    const {found, value} = locate(root, key)
+    return {found, value}
+  })
+}
