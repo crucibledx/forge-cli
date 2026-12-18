@@ -205,14 +205,14 @@ below lists what does not carry over.
 
 Forge looks only at the package root:
 
-| Root contains                                                                                                                  | Layout                     | Manifest                      |
-| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ----------------------------- |
-| `plugin.json`                                                                                                                  | Agent Plugins              | `plugin.json`                 |
-| `.factory-plugin/plugin.json`                                                                                                  | `droid`                    | `.factory-plugin/plugin.json` |
-| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`                                                              | `claude-code`              | `.claude-plugin/plugin.json`  |
-| `.codex-plugin/plugin.json` and none of the above                                                                              | not read yet (#138)        | —                             |
-| none of these, no `.claude-plugin/` or `.factory-plugin/` directory, and `skills/`, `commands/`, `agents/` or `output-styles/` | `claude-code`, no manifest | —                             |
-| none of these (including a `.claude-plugin/` without `plugin.json`)                                                            | error: no plugin manifest  | —                             |
+| Root contains                                                                                                                                    | Layout                     | Manifest                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ----------------------------- |
+| `plugin.json`                                                                                                                                    | Agent Plugins              | `plugin.json`                 |
+| `.factory-plugin/plugin.json`                                                                                                                    | `droid`                    | `.factory-plugin/plugin.json` |
+| `.claude-plugin/plugin.json` and no `.factory-plugin/plugin.json`                                                                                | `claude-code`              | `.claude-plugin/plugin.json`  |
+| `.codex-plugin/plugin.json` and none of the above                                                                                                | `codex`                    | `.codex-plugin/plugin.json`   |
+| none of these, no `.claude-plugin/`, `.factory-plugin/` or `.codex-plugin/` directory, and `skills/`, `commands/`, `agents/` or `output-styles/` | `claude-code`, no manifest | —                             |
+| none of these (including a `.claude-plugin/` or `.codex-plugin/` without `plugin.json`)                                                          | error: no plugin manifest  | —                             |
 
 A root `plugin.json` wins, and each native manifest next to it warns that it is ignored. With both native manifests
 the layout is `droid`, and both must carry the same `name` and `version` (or both leave `version` out). A native
@@ -223,7 +223,11 @@ hash: `0.0.0+content-<h>`, `<h>` being the first 12 hex digits of the lock's `co
 the directory's name. A folder with only `.mcp.json`, `.lsp.json` or `hooks/` still needs a manifest.
 Component keys may only name the default locations; `userConfig`, `channels` and an inline `lspServers` object are
 copied into the Claude Code tree's manifest and dropped for Droid; `dependencies` is not supported; any other field is
-reported as dropped. `.codex-plugin/` and `.app.json` are never delivered.
+reported as dropped. A Codex manifest may leave out `name`, as Codex then uses the directory's name: the plugin takes
+the name of its `plugins:` entry (`forge plugin validate`: the directory's name), and a different `name` fails. Its
+`version` is trimmed first. `apps` and `interface` are reported dropped, and so are `agents`, `lspServers` and
+`outputStyles`, which Codex does not read. Next to another manifest, `.codex-plugin/plugin.json` is ignored with one
+line. `.codex-plugin/` and `.app.json` are never delivered.
 
 ### Path mapping
 
@@ -231,18 +235,18 @@ Every file keeps its on-disk path, so the lock's content hash is the skills-lock
 the cache keeps the native layout. Each path maps onto a component; the dialect is the harness whose format the file
 is written in:
 
-| Native path                                                                                                | `droid` layout                                                                                                                                 | `claude-code` layout                 | Dialect          |
-| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------- |
-| `skills/<n>/**`                                                                                            | skill, both harnesses                                                                                                                          | skill, both harnesses                | — (Agent Skills) |
-| `commands/<n>.md`                                                                                          | command, both harnesses                                                                                                                        | command, both harnesses              | layout's         |
-| `output-styles/<n>.md`                                                                                     | output style, both harnesses                                                                                                                   | output style, both harnesses         | layout's         |
-| `hooks/hooks.json` and other `hooks/**` files; for `droid`, a root `hooks.json` without `hooks/hooks.json` | hooks, both harnesses                                                                                                                          | hooks, both harnesses                | layout's         |
-| `droids/<n>.md`                                                                                            | agent, both harnesses                                                                                                                          | Droid droid only (wins a name clash) | droid            |
-| `mcp.json`                                                                                                 | MCP, both harnesses                                                                                                                            | Droid only                           | droid            |
-| `agents/<n>.md`                                                                                            | Claude Code agent only                                                                                                                         | agent, both harnesses                | claude-code      |
-| `.mcp.json`                                                                                                | Claude Code only                                                                                                                               | MCP, both harnesses                  | claude-code      |
-| `.lsp.json`                                                                                                | Claude Code only                                                                                                                               | LSP, Claude Code                     | claude-code      |
-| anything else                                                                                              | asset; a reserved path that is not mapped (`monitors/`, nested `agents/<dir>/`, a non-`.md` file in `commands/`) is reported and not delivered | same                                 | —                |
+| Native path                                                                                                | `droid` layout                                                                                                                                 | `claude-code` layout                 | `codex` layout                                                                                                                     | Dialect          |
+| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `skills/<n>/**`                                                                                            | skill, both harnesses                                                                                                                          | skill, both harnesses                | skill, both harnesses; a `SKILL.md` below another skill ships as a file of it, and a skill folder without its own `SKILL.md` fails | — (Agent Skills) |
+| `commands/<n>.md`                                                                                          | command, both harnesses                                                                                                                        | command, both harnesses              | command, both harnesses, no dialect                                                                                                | layout's         |
+| `output-styles/<n>.md`                                                                                     | output style, both harnesses                                                                                                                   | output style, both harnesses         | not delivered                                                                                                                      | layout's         |
+| `hooks/hooks.json` and other `hooks/**` files; for `droid`, a root `hooks.json` without `hooks/hooks.json` | hooks, both harnesses                                                                                                                          | hooks, both harnesses                | hooks, reported `dropped` until Codex hooks are delivered; a root `hooks.json` is not delivered                                    | layout's         |
+| `droids/<n>.md`                                                                                            | agent, both harnesses                                                                                                                          | Droid droid only (wins a name clash) | not delivered                                                                                                                      | droid            |
+| `mcp.json`                                                                                                 | MCP, both harnesses                                                                                                                            | Droid only                           | not delivered                                                                                                                      | droid            |
+| `agents/<n>.md`                                                                                            | Claude Code agent only                                                                                                                         | agent, both harnesses                | not delivered                                                                                                                      | claude-code      |
+| `.mcp.json`                                                                                                | Claude Code only                                                                                                                               | MCP, both harnesses                  | MCP, both harnesses, converted to their format (`codex` dialect)                                                                   | claude-code      |
+| `.lsp.json`                                                                                                | Claude Code only                                                                                                                               | LSP, Claude Code                     | not delivered                                                                                                                      | claude-code      |
+| anything else                                                                                              | asset; a reserved path that is not mapped (`monitors/`, nested `agents/<dir>/`, a non-`.md` file in `commands/`) is reported and not delivered | same                                 | same; `.app.json` is not delivered                                                                                                 | —                |
 
 MCP servers are delivered as `.mcp.json` to both trees. An `mcp.json` declaring the Agent Plugins `$schema` next to a
 `.mcp.json` is reported and not delivered, as Droid then loads `.mcp.json`. A file already in the target harness's
@@ -313,6 +317,26 @@ The same steps work in both directions, for a Droid plugin you also want in Clau
 6. Optionally run `claude plugin validate` on the Claude Code tree, `.crucible/plugins/<plugin>/<version>/claude-code`
    (user scope: under `~/.crucible/forge/plugins/`).
 
+### From Codex
+
+A Codex plugin (`.codex-plugin/plugin.json`) is read the same way. A Codex marketplace is a repository, so point
+`path:` at the plugin's folder, not at the marketplace catalog:
+
+```yaml
+plugins:
+  - name: notes
+    source: {type: git, url: https://github.com/example/codex-plugins.git, path: plugins/notes}
+```
+
+Run `forge plugin validate` on a checkout first. It prints `layout: codex (.codex-plugin/plugin.json), read in place`,
+one report line per part Droid or Claude Code does not get as written (apps, display fields, a skill nested in another
+skill), and the summary lines per harness. Paths Codex never loads, such as `agents/` and a root `hooks.json`, are
+listed and left out, so Droid and Claude Code do not load them either.
+
+`.mcp.json` is converted to each harness's format, and each server key that does not carry over gets a report line.
+A Codex OAuth client is registered for Codex only, so the first time you use a server that signs in with OAuth, sign
+in once in each harness.
+
 ### Known differences
 
 | Feature                                         | Droid                           | Claude Code                                   | What forge does                                                                                                                                                                                                                                                       |
@@ -332,3 +356,14 @@ The same steps work in both directions, for a Droid plugin you also want in Clau
 | Non-Claude agent `model`                        | Native                          | Unknown                                       | `inherit` for Claude Code                                                                                                                                                                                                                                             |
 | `userConfig`, `channels`, inline `lspServers`   | Not supported                   | Native                                        | Passed to Claude Code, `dropped` for Droid                                                                                                                                                                                                                            |
 | `DROID_`/`FACTORY_` variables                   | Native                          | `CLAUDE_` names only                          | Rewritten in JSON configs; `approximated` in other files                                                                                                                                                                                                              |
+
+From Codex:
+
+| Feature                                | Codex                     | Droid / Claude Code                             | What forge does                                    |
+| -------------------------------------- | ------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| Apps (`.app.json`), `interface`        | Native                    | None                                            | `dropped`                                          |
+| Skills below another skill             | Loaded as skills          | Only `skills/<name>/SKILL.md`                   | Shipped as files of the parent, `approximated`     |
+| `agents/`, root `hooks.json`           | Not loaded                | Would load                                      | Not delivered                                      |
+| MCP `oauth.client_id`                  | Codex's client            | Own client                                      | Not carried; sign in once per harness              |
+| MCP `env_vars`, timeouts, tool filters | Supported                 | Not in plugin MCP files                         | Not carried, named (tool filters warn)             |
+| MCP `cwd`                              | Joined to the plugin root | Plugin root (Claude Code); Droid not documented | `${CLAUDE_PLUGIN_ROOT}` form, `./` paths rewritten |

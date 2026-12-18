@@ -10,6 +10,8 @@ export const COVER_ALL_EXPECTED = join(import.meta.dir, 'plugins', 'cover-all.ex
 /** Spec 0006 §3: every native path in Claude Code's layout, and the same content in Droid's. */
 export const NATIVE_CLAUDE_DIR = join(import.meta.dir, 'plugins', 'native-claude')
 export const NATIVE_DROID_DIR = join(import.meta.dir, 'plugins', 'native-droid')
+/** Spec 0007: every Codex manifest field and path, and an MCP server per §4 row. */
+export const NATIVE_CODEX_DIR = join(import.meta.dir, 'plugins', 'native-codex')
 /** Spec 0006 §2 part 3: a Claude Code manifest without `version`, and a Claude Code plugin with no manifest. */
 export const NATIVE_CLAUDE_VERSIONLESS_DIR = join(import.meta.dir, 'plugins', 'native-claude-versionless')
 export const NATIVE_CLAUDE_BARE_DIR = join(import.meta.dir, 'plugins', 'native-claude-bare')
@@ -44,6 +46,13 @@ export const HELLO_PLUGIN_V2 = helloPlugin('1.1.0', 'Hello v2')
 export const CRUCIBLE_LOOP_GIT = Object.fromEntries(
   fixtureFiles(CRUCIBLE_LOOP_DIR).map((file) => [
     `plugins/crucible-loop/${file.path}`,
+    new TextDecoder().decode(file.content),
+  ]),
+)
+/** Git fixture branch: `native-codex` under `plugins/native-codex`, as in a Codex marketplace repository. */
+export const NATIVE_CODEX_GIT = Object.fromEntries(
+  fixtureFiles(NATIVE_CODEX_DIR).map((file) => [
+    `plugins/native-codex/${file.path}`,
     new TextDecoder().decode(file.content),
   ]),
 )

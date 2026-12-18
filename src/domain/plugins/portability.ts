@@ -1,9 +1,10 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
+import {nestedSkillLines} from './codex'
 import {COMMAND_REGEX_REASONS, dialectEntries} from './dialect'
 import {hasBareHookMap} from './hooks'
 import type {PluginComponent, PluginHarnessId, PluginManifest, PluginPackage, PortabilityEntry} from './types'
-import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES} from './types'
+import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PLUGIN_LAYOUTS, PORTABILITY_STATUSES} from './types'
 
 type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'> | null
 const S = PORTABILITY_STATUSES
@@ -46,7 +47,9 @@ function manifestEntries(manifest: PluginManifest, harness: PluginHarnessId): Po
   })
   return [
     ...passed.map((field) => entry(field, `"${field}" is passed to Claude Code only; Droid plugins do not read it`)),
-    ...(manifest.droppedFields ?? []).map((field) => entry(field, `manifest field "${field}" is not delivered`)),
+    ...(manifest.droppedFields ?? []).map(({field, detail}) =>
+      entry(field, detail ?? `manifest field "${field}" is not delivered`),
+    ),
   ]
 }
 
@@ -61,6 +64,9 @@ function componentEntries(
   return [
     ...(entry ? [{kind: component.kind, name: component.name, ...entry}] : []),
     ...dialectEntries(component, harness, compile).map((line) => ({kind: component.kind, ...line})),
+    ...(pkg.layout === PLUGIN_LAYOUTS.CODEX && component.kind === K.SKILL ? nestedSkillLines(component) : []).map(
+      (line) => ({kind: component.kind, ...line}),
+    ),
   ]
 }
 

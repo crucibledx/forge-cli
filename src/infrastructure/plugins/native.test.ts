@@ -15,6 +15,7 @@ import {
   NATIVE_CLAUDE_BARE_DIR,
   NATIVE_CLAUDE_DIR,
   NATIVE_CLAUDE_VERSIONLESS_DIR,
+  NATIVE_CODEX_DIR,
   NATIVE_DROID_DIR,
 } from '@e2e/fixtures/plugin-packages'
 
@@ -91,7 +92,7 @@ describe('0006-AC-2 native manifests (§2)', () => {
   it('reads a field named like an inherited Object property as an unknown field, not a component key', () => {
     const raw = {...base, constructor: 'custom', toString: 1}
     expect(native(DROID, raw)).toEqual({
-      manifest: {...base, forge: {}, droppedFields: ['constructor', 'toString']},
+      manifest: {...base, forge: {}, droppedFields: [{field: 'constructor'}, {field: 'toString'}]},
       errors: [],
     })
   })
@@ -411,6 +412,7 @@ describe('0006-AC-4 nothing is renamed (§3)', () => {
   it.each([
     ['native-claude', NATIVE_CLAUDE_DIR],
     ['native-droid', NATIVE_DROID_DIR],
+    ['native-codex', NATIVE_CODEX_DIR],
   ])(
     '%s: contentHash is the directory hash, the cache keeps native paths, a cache hit keeps the outputs',
     async (name, fixture) => {

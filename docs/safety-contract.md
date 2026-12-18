@@ -65,6 +65,11 @@ BR-07 also covers the MCP files of native Droid and Claude Code plugins (`0006-A
 a fragment (https unless loopback), or whose header names are invalid or repeated, fails validation with its on-disk
 path; a credential header warns.
 
+The same rule covers Codex plugin MCP files (spec 0007 §4, `0007-AC-5` and `0007-AC-6`). A server's `cwd` must stay
+inside the plugin, written with `/`; an absolute, drive or UNC path, a `\` and a `..` that climbs out of the root fail
+on every OS. Each harness's converted servers then pass the native rules above, and a converted `args` or `cwd` that
+resolves outside the plugin root fails as well. A credential header that only references `${VAR}` names does not warn.
+
 ### Compatibility corrections
 
 - Source load/read/resolve errors now fail the whole sync with exit 1 before protected mutation. Diagnostics still

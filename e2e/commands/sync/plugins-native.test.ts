@@ -1,7 +1,8 @@
 /**
- * E2E tests for native plugin sources in `forge plugin validate` and `forge sync` (spec 0006).
+ * E2E tests for native plugin sources in `forge plugin validate` and `forge sync` (specs 0006 and 0007).
  *
- * Covers AC-7 (#108), AC-23, the e2e halves of AC-4, AC-11, AC-12, AC-15 and AC-17.
+ * Covers 0006 AC-7 (#108), AC-23, the e2e halves of AC-4, AC-11, AC-12, AC-15 and AC-17; 0007 AC-9 and the e2e half
+ * of AC-4.
  */
 
 import {existsSync, readdirSync} from 'node:fs'
@@ -21,6 +22,8 @@ import {
   NATIVE_CLAUDE_BARE_DIR,
   NATIVE_CLAUDE_DIR,
   NATIVE_CLAUDE_VERSIONLESS_DIR,
+  NATIVE_CODEX_DIR,
+  NATIVE_CODEX_GIT,
   VERSIONLESS_GIT_INSIDE,
   VERSIONLESS_GIT_OUTSIDE,
   VERSIONLESS_GIT_V1,
@@ -356,6 +359,108 @@ describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
     expect(v3.manifests.map((m: {version: string}) => m.version)).toEqual([v3.droid.version, v3.claude.version])
   })
 })
+describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
+  const CODEX_LAYOUT = '  layout: codex (.codex-plugin/plugin.json), read in place'
+  const LINES = [
+    'dropped hook hooks/hooks.json: Codex hooks are delivered from the next release',
+    'approximated mcp workspace: oauth.callback_port not carried',
+    'dropped mcp disabled: disabled in Codex',
+    'approximated skill skills/hello/deep/SKILL.md: Droid and Claude Code load only skills/<name>/SKILL.md; this ' +
+      'skill ships as a file of skill hello',
+  ]
+  const TREE = [
+    '.claude-plugin/plugin.json',
+    '.mcp.json',
+    'README.md',
+    'assets/notes.txt',
+    'commands/greet.md',
+    'mcp/server.js',
+    'scripts/start.sh',
+    'skills/hello/SKILL.md',
+    'skills/hello/deep/SKILL.md',
+    'skills/hello/reference.md',
+  ]
+
+  it('validate prints the codex layout line and the per-harness lines, in text and --json', async () => {
+    const result = await runCommand(getDir(), 'plugin', ['validate', NATIVE_CODEX_DIR])
+    expect(result.exitCode).toBe(0)
+    const lines = result.output.split('\n')
+    const at = lines.indexOf('  ✓ Plugin native-codex@1.2.0 is valid')
+    expect(lines.slice(at + 1, at + 4)).toEqual([
+      CODEX_LAYOUT,
+      '    .mcp.json → .mcp.json (converted)',
+      '  Portability for claude-code:',
+    ])
+    for (const line of LINES) expect(result.output).toContain(`    ${line}`)
+    const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', NATIVE_CODEX_DIR, '--json'])).stdout)
+    expect(json).toMatchObject({
+      valid: true,
+      name: 'native-codex',
+      version: '1.2.0',
+      versionSynthesized: false,
+      layout: 'codex',
+      manifestPath: '.codex-plugin/plugin.json',
+      errors: [],
+    })
+    expect(json.portability.droid).toContainEqual({
+      kind: 'mcp',
+      name: 'disabled',
+      status: 'dropped',
+      detail: 'disabled in Codex',
+    })
+  })
+
+  it('the sync plan and report show (codex layout); a second sync with the cache kept changes nothing', async () => {
+    const {proj, home, cache, tree, sync} = await setup(local(NATIVE_CODEX_DIR), '', 'codex', 'native-codex')
+    const plan = await runCommand(proj, 'sync', ['--dry-run'], {HOME: home})
+    expect(plan.exitCode).toBe(0)
+    expect(plan.output).toContain('native-codex (codex layout) 1.2.0')
+    const first = await sync()
+    expect(first.exitCode).toBe(0)
+    expect(first.output).toContain('native-codex (codex layout) 1.2.0: resolved and locked')
+    for (const line of LINES) expect(first.output).toContain(line)
+    for (const catalog of ['.factory-plugin', '.claude-plugin'] as const) {
+      const root = await tree(catalog)
+      expect(files(root).filter((path) => !path.startsWith('.factory-plugin/'))).toEqual(TREE)
+      expect(await readFile(join(root, 'skills/hello/deep/SKILL.md'))).toEqual(
+        await readFile(join(NATIVE_CODEX_DIR, 'skills/hello/deep/SKILL.md')),
+      )
+      const {mcpServers} = await readJson(join(root, '.mcp.json'))
+      expect(mcpServers.local).toMatchObject({type: 'stdio', command: '${CLAUDE_PLUGIN_ROOT}/scripts/start.sh'})
+      expect(mcpServers.disabled).toBeUndefined()
+    }
+    const lock = await readFile(join(proj, '.crucible/forge.lock'), 'utf8')
+    const cached = await snapshot(cache)
+    const second = await sync()
+    expect(second.exitCode).toBe(0)
+    expect(second.output).not.toContain('resolved and locked')
+    expect(await readFile(join(proj, '.crucible/forge.lock'), 'utf8')).toBe(lock)
+    expect(await snapshot(cache)).toEqual(cached)
+  })
+
+  it("from a git source with path:, locking the local copy's content; a second sync changes nothing (AC-4)", async () => {
+    const localSetup = await setup(local(NATIVE_CODEX_DIR), '', 'codex-local', 'native-codex')
+    expect((await localSetup.sync()).exitCode).toBe(0)
+    const localLock = await readJson(join(localSetup.proj, '.crucible/forge.lock'))
+
+    const url = await createBareRepo(getDir(), NATIVE_CODEX_GIT)
+    const source = `{type: git, url: ${JSON.stringify(url)}, path: plugins/native-codex}`
+    const {proj, cache, sync} = await setup(source, '', 'codex-git', 'native-codex')
+    const first = await sync()
+    expect(first.exitCode).toBe(0)
+    expect(first.output).toContain('native-codex (codex layout) 1.2.0: resolved and locked')
+    const lock = await readJson(join(proj, '.crucible/forge.lock'))
+    expect(lock.plugins[0]).toMatchObject({source: {type: 'git', path: 'plugins/native-codex'}})
+    expect(lock.plugins[0].contentHash).toBe(localLock.plugins[0].contentHash)
+    const text = await readFile(join(proj, '.crucible/forge.lock'), 'utf8')
+    const cached = await snapshot(cache)
+    const second = await sync()
+    expect(second.exitCode).toBe(0)
+    expect(second.output).not.toContain('resolved and locked')
+    expect(await readFile(join(proj, '.crucible/forge.lock'), 'utf8')).toBe(text)
+    expect(await snapshot(cache)).toEqual(cached)
+  })
+})
 describe('forge plugin validate reports (AC-23)', () => {
   it('ends with one summary line per harness', async () => {
     const result = await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR])
@@ -407,7 +512,7 @@ describe('docs/plugins.md native plugin sources (AC-15)', () => {
       '## Native plugin sources',
       '### Migrate a plugin',
       '### Known differences',
-      '| Native path | `droid` layout | `claude-code` layout | Dialect |',
+      '| Native path | `droid` layout | `claude-code` layout | `codex` layout | Dialect |',
       'Forge delivers one plugin to Droid and Claude Code and lists every change it made per harness. With ' +
         '`compile.enabled: false`, skill, command, agent and output-style files are byte-identical. Under the ' +
         'defaults, only the edits listed in the compile manifest are allowed.',
@@ -422,5 +527,35 @@ describe('docs/plugins.md native plugin sources (AC-15)', () => {
       '| `DROID_`/`FACTORY_` variables |',
     ])
       expect(doc.replace(/ +\|/g, ' |').replace(/\| +/g, '| ')).toContain(text)
+  })
+})
+
+describe('docs/plugins.md Codex plugin sources (0007 AC-11)', () => {
+  it('has the codex detection row, path-mapping column, how-to, Known differences rows and the 0006 note', async () => {
+    const read = async (path: string) =>
+      (await readFile(join(import.meta.dir, '../../..', path), 'utf8'))
+        .replace(/\s+/g, ' ')
+        .replace(/ +\|/g, ' |')
+        .replace(/\| +/g, '| ')
+    const doc = await read('docs/plugins.md')
+    for (const text of [
+      '| `.codex-plugin/plugin.json` and none of the above | `codex` | `.codex-plugin/plugin.json` |',
+      '| Native path | `droid` layout | `claude-code` layout | `codex` layout | Dialect |',
+      '### From Codex',
+      '| Feature | Codex | Droid / Claude Code | What forge does |',
+      '| Apps (`.app.json`), `interface` | Native | None | `dropped` |',
+      '| Skills below another skill | Loaded as skills | Only `skills/<name>/SKILL.md` | Shipped as files of the parent, ' +
+        '`approximated` |',
+      '| `agents/`, root `hooks.json` | Not loaded | Would load | Not delivered |',
+      "| MCP `oauth.client_id` | Codex's client | Own client | Not carried; sign in once per harness |",
+      '| MCP `env_vars`, timeouts, tool filters | Supported | Not in plugin MCP files | Not carried, named (tool filters warn) |',
+      '| MCP `cwd` | Joined to the plugin root | Plugin root (Claude Code); Droid not documented | ' +
+        '`${CLAUDE_PLUGIN_ROOT}` form, `./` paths rewritten |',
+    ])
+      expect(doc).toContain(text)
+    expect(doc).not.toContain('not read yet (#138)')
+    expect(await read('specs/0006-native-plugin-import.md')).toContain(
+      '> **Superseded in part by [0007](0007-codex-plugin-sources.md) (v0.9.0, #138).** Codex layouts are read',
+    )
   })
 })

@@ -1,0 +1,229 @@
+import {COMPONENT_KINDS as K} from '../harnesses/types'
+import {HARNESS_NAMES} from './native'
+import type {PluginComponent, PluginHarnessId, PluginPackage, PortabilityEntry} from './types'
+import {CODEX_DIALECT, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
+
+type Line = Omit<PortabilityEntry, 'kind'>
+type Server = Record<string, unknown>
+
+export const CODEX_MESSAGES = {
+  hooksLater: 'Codex hooks are delivered from the next release',
+  nestedSkill: (skill: string) =>
+    `Droid and Claude Code load only skills/<name>/SKILL.md; this skill ships as a file of skill ${skill}`,
+  cwd: (value: string) => `${value} must be a path inside the plugin, with /`,
+}
+
+const ROOT = '${CLAUDE_PLUGIN_ROOT}'
+const CODEX_VARIABLE = /\$\{PLUGIN_(ROOT|DATA)\}|\$PLUGIN_(ROOT|DATA)(?![A-Za-z0-9_])/g
+const CODEX_ROOT = /^(?:\$\{PLUGIN_ROOT\}|\$PLUGIN_ROOT(?![A-Za-z0-9_]))(?=\/|$)\/?/
+
+/** Codex's plugin variables, braced or bare, renamed to the `CLAUDE_` names Droid and Claude Code both set. */
+export const rewriteCodexVariables = (text: string) =>
+  text.replace(CODEX_VARIABLE, (_match, braced?: string, bare?: string) =>
+    braced ? '${CLAUDE_PLUGIN_' + braced + '}' : '$CLAUDE_PLUGIN_' + bare,
+  )
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+const isStringMap = (value: unknown): value is Record<string, string> =>
+  isObject(value) && Object.values(value).every((entry) => typeof entry === 'string')
+
+/** The transport each Codex `type` names, by the key that server must have. */
+const TYPES: Readonly<Record<string, 'command' | 'url'>> = {stdio: 'command', http: 'url', streamable_http: 'url'}
+const FIELD_SHAPES: ReadonlyArray<[string[], (value: unknown) => boolean, string]> = [
+  [['args', 'env_vars', 'scopes'], isStringList, 'must be a list of strings'],
+  [['env', 'http_headers', 'env_http_headers'], isStringMap, 'must map names to strings'],
+  [['cwd', 'bearer_token_env_var'], (value) => typeof value === 'string', 'must be a string'],
+  [['oauth'], isObject, 'must be an object'],
+]
+
+/** Spec 0007 §4's shape rules for one server, as `[field, message]` pairs; `''` names the server itself. */
+function shapeErrors(server: unknown): Array<[string, string]> {
+  if (!isObject(server)) return [['', 'must be an object']]
+  const [command, url] = [typeof server.command === 'string', typeof server.url === 'string']
+  if (command && url) return [['', 'must have a "command" or a "url", not both']]
+  if (!command && !url) return [['', 'must have a string "command" or a string "url"']]
+  const errors: Array<[string, string]> = []
+  if (server.type !== undefined) {
+    const transport = typeof server.type === 'string' && Object.hasOwn(TYPES, server.type) && TYPES[server.type]
+    if (!transport) errors.push(['type', 'must be stdio, http or streamable_http'])
+    else if ((transport === 'command') !== command)
+      errors.push(['type', `${String(server.type)} does not match a server with a "${command ? 'command' : 'url'}"`])
+  }
+  for (const [fields, valid, message] of FIELD_SHAPES)
+    for (const field of fields) if (server[field] !== undefined && !valid(server[field])) errors.push([field, message])
+  return errors
+}
+
+/** Walks the segments and fails as soon as `..` climbs above the root, as `checkNativeMcp` does. */
+function staysInside(path: string): boolean {
+  let depth = 0
+  for (const segment of path.split('/')) {
+    if (segment === '..') depth--
+    else if (segment !== '' && segment !== '.') depth++
+    if (depth < 0) return false
+  }
+  return true
+}
+
+/**
+ * A Codex `cwd`, which Codex joins to the plugin root, as the `${CLAUDE_PLUGIN_ROOT}` form forge emits; `null` for a
+ * value outside the plugin or with `\`, rejected on every OS so a package validates the same everywhere.
+ */
+function codexCwd(value: string): string | null {
+  if (/^[/\\]|^[A-Za-z]:|\\/.test(value)) return null
+  const rest = value.replace(CODEX_ROOT, '')
+  if (rest.startsWith('$') || !staysInside(rest)) return null
+  const dir = rest
+    .split('/')
+    .filter((segment) => segment !== '' && segment !== '.')
+    .join('/')
+  return dir ? `${ROOT}/${dir}` : ROOT
+}
+
+const NOT_CARRIED = new Set(['startup_timeout_sec', 'startup_timeout_ms', 'tool_timeout_sec', 'required'])
+const UNREPORTED = new Set(['type', 'command', 'args', 'env', 'cwd', 'url', 'http_headers', 'enabled'])
+const METADATA = new Set(['title', 'description', 'icons'])
+
+/** The report lines for one server's Codex keys, in source order (spec 0007 §4's table). */
+function serverLines(server: Server, harness: PluginHarnessId): Array<[Line['status'], string]> {
+  const name = HARNESS_NAMES[harness]
+  const droid = harness === H.DROID
+  return Object.entries(server).flatMap(([key, value]): Array<[Line['status'], string]> => {
+    if (UNREPORTED.has(key) || METADATA.has(key)) return []
+    if (key === 'bearer_token_env_var' || key === 'env_http_headers')
+      return droid ? [[S.WARNING, `${key} not carried; set the header in Droid's MCP settings`]] : []
+    if (key === 'scopes')
+      return droid ? [[S.APPROXIMATED, "scopes not carried; Droid requests the server's scopes"]] : []
+    if (key === 'oauth')
+      return Object.keys(value as Server).map((field): [Line['status'], string] => [
+        S.APPROXIMATED,
+        field === 'client_id'
+          ? `OAuth client for Codex not carried; ${name} registers its own`
+          : `oauth.${field} not carried`,
+      ])
+    if (key === 'oauth_resource' || NOT_CARRIED.has(key)) return [[S.APPROXIMATED, `${key} not carried`]]
+    if (key === 'env_vars')
+      return [[S.APPROXIMATED, `env_vars not carried; ${name} starts the server with its own environment`]]
+    if (key === 'enabled_tools' || key === 'disabled_tools')
+      return [[S.WARNING, `${key} not carried; every tool of the server is available`]]
+    return [[S.DROPPED, `${key} not carried`]]
+  })
+}
+
+/** One enabled, well-formed Codex server as the harness's `.mcp.json` server, keys in spec 0007 §4's order. */
+function convertServer(server: Server, cwd: string | undefined, harness: PluginHarnessId): Server {
+  const rooted = (value: string) =>
+    rewriteCodexVariables(cwd !== undefined && value.startsWith('./') ? `${cwd}/${value.slice(2)}` : value)
+  // Object.fromEntries keeps a header or variable named __proto__ as an own property; assignment would not.
+  const strings = (map: Record<string, string>) =>
+    Object.fromEntries(Object.entries(map).map(([key, value]) => [key, rewriteCodexVariables(value)]))
+  const headers = Object.entries((server.http_headers as Record<string, string> | undefined) ?? {})
+  const scopes = server.scopes as string[] | undefined
+  if (harness === H.CLAUDE_CODE) {
+    if (typeof server.bearer_token_env_var === 'string')
+      headers.push(['Authorization', `Bearer \${${server.bearer_token_env_var}}`])
+    for (const [header, variable] of Object.entries((server.env_http_headers as Record<string, string>) ?? {}))
+      headers.push([header, `\${${variable}}`])
+  }
+  const out: Server = {type: typeof server.command === 'string' ? 'stdio' : 'http'}
+  if (typeof server.command === 'string') out.command = rooted(server.command)
+  if (server.args !== undefined) out.args = (server.args as string[]).map(rooted)
+  if (server.env !== undefined) out.env = strings(server.env as Record<string, string>)
+  if (cwd !== undefined) out.cwd = rewriteCodexVariables(cwd)
+  if (typeof server.url === 'string') out.url = rewriteCodexVariables(server.url)
+  if (headers.length) out.headers = strings(Object.fromEntries(headers))
+  if (harness === H.CLAUDE_CODE && scopes?.length) out.oauth = {scopes: rewriteCodexVariables(scopes.join(' '))}
+  return out
+}
+
+/** The servers of a Codex MCP file, wrapped in `mcpServers` or a plain server map (Codex reads both). */
+function serverMap(path: string, json: unknown): Record<string, unknown> | string {
+  if (!isObject(json)) return `${path}: must be a JSON object of MCP servers, optionally wrapped in "mcpServers"`
+  const keys = Object.keys(json)
+  return keys.length === 1 && keys[0] === 'mcpServers' && isObject(json.mcpServers) ? json.mcpServers : json
+}
+
+export interface CodexMcp {
+  servers: Record<string, Server>
+  /** Per server, what the harness does not get: `name` is the server. */
+  lines: Line[]
+  errors: string[]
+}
+
+/**
+ * Spec 0007 §4: a Codex MCP file as one harness's `.mcp.json` servers, with a report line per key the harness does
+ * not receive as written. Errors name `<path>/mcpServers/<name>/<field>`; a server with errors is left out.
+ */
+export function convertCodexMcp(path: string, json: unknown, harness: PluginHarnessId): CodexMcp {
+  const map = serverMap(path, json)
+  if (typeof map === 'string') return {servers: {}, lines: [], errors: [map]}
+  // Server names are user keys: a null prototype keeps one named __proto__ or constructor as an own property.
+  const result: CodexMcp = {servers: Object.create(null) as Record<string, Server>, lines: [], errors: []}
+  for (const [name, server] of Object.entries(map)) {
+    const report = (field: string, message: string) =>
+      result.errors.push(`${path}/mcpServers/${name}${field && `/${field}`}: ${message}`)
+    const shape = shapeErrors(server)
+    shape.forEach(([field, message]) => report(field, message))
+    if (shape.length) continue
+    const valid = server as Server
+    const cwd = valid.cwd === undefined ? undefined : codexCwd(valid.cwd as string)
+    if (cwd === null) {
+      report('cwd', CODEX_MESSAGES.cwd(valid.cwd as string))
+      continue
+    }
+    if (valid.enabled === false) {
+      result.lines.push({name, status: S.DROPPED, detail: 'disabled in Codex'})
+      continue
+    }
+    result.servers[name] = convertServer(valid, cwd, harness)
+    result.lines.push(...serverLines(valid, harness).map(([status, detail]) => ({name, status, detail})))
+  }
+  return result
+}
+
+const decoder = new TextDecoder()
+const encoder = new TextEncoder()
+
+const parsed = (component: PluginComponent): unknown => {
+  try {
+    return JSON.parse(decoder.decode(component.files[0].content))
+  } catch {
+    return undefined
+  }
+}
+
+/** Spec 0007 §3–§4 report lines for a Codex-dialect component delivered to `harness`. */
+export function codexLines(component: PluginComponent, harness: PluginHarnessId): Line[] {
+  if (component.kind === K.HOOK)
+    return [{name: `${component.root}/hooks.json`, status: S.DROPPED, detail: CODEX_MESSAGES.hooksLater}]
+  if (component.kind === K.MCP) return convertCodexMcp(component.root, parsed(component), harness).lines
+  return []
+}
+
+/** Spec 0007 §3: a `SKILL.md` below a skill's own, which Droid and Claude Code never load as a skill. */
+export function nestedSkillLines(component: PluginComponent): Line[] {
+  return component.files
+    .filter((file) => file.path.endsWith('/SKILL.md') && file.path !== `${component.root}/SKILL.md`)
+    .map((file) => ({name: file.path, status: S.APPROXIMATED, detail: CODEX_MESSAGES.nestedSkill(component.name)}))
+}
+
+/**
+ * The harness's view of a package with its Codex-dialect components as the emitters write them: `.mcp.json`
+ * converted (spec 0007 §4). Codex hooks are not delivered yet.
+ */
+export function codexForHarness(pkg: PluginPackage, harness: PluginHarnessId): PluginPackage {
+  const components = pkg.components[harness]
+  if (!components.some((component) => component.dialect === CODEX_DIALECT)) return pkg
+  const converted = components.flatMap((component): PluginComponent[] => {
+    if (component.dialect !== CODEX_DIALECT) return [component]
+    if (component.kind === K.HOOK) return []
+    if (component.kind !== K.MCP) return [component]
+    const {servers} = convertCodexMcp(component.root, parsed(component), harness)
+    const content = encoder.encode(JSON.stringify({mcpServers: servers}, null, 2) + '\n')
+    return [{...component, files: [{...component.files[0], content}]}]
+  })
+  return {...pkg, components: {...pkg.components, [harness]: converted}}
+}

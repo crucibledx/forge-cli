@@ -3,7 +3,15 @@ import {parse as parseYaml} from 'yaml'
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import {MANIFEST_PATHS, NATIVE_MESSAGES, nativeContext, nativeSlot} from './native'
-import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
+import type {
+  PluginComponent,
+  PluginDialect,
+  PluginFile,
+  PluginHarnessId,
+  PluginLayout,
+  PluginManifest,
+  PluginPackage,
+} from './types'
 import {FORGE_NAMESPACE, PLUGIN_HARNESS_IDS, PLUGIN_LAYOUTS, VENDOR_NAMESPACES} from './types'
 
 const PORTABLE_KINDS = new Set<ComponentKind>([K.SKILL, K.MCP])
@@ -26,7 +34,7 @@ interface Slot {
   kind: ComponentKind
   name: string
   root: string
-  dialect?: PluginHarnessId
+  dialect?: PluginDialect
 }
 
 function classify(rel: string): Slot | undefined {
@@ -39,6 +47,8 @@ function classify(rel: string): Slot | undefined {
   const kind = Object.hasOwn(MARKDOWN_DIRS, top) ? MARKDOWN_DIRS[top] : undefined
   if (kind && parts.length === 2 && second.endsWith('.md')) return {kind, name: second.slice(0, -3), root: rel}
 }
+
+const isSkillFile = (file: PluginFile) => file.path.endsWith('/SKILL.md')
 
 /** Read as YAML: `paths` may be quoted or sit in a flow mapping. Frontmatter that is not YAML scopes nothing. */
 function isPathScoped(content: Uint8Array): boolean {
@@ -75,14 +85,16 @@ function groupLayers(
       errors.push(NATIVE_MESSAGES.collision(diskPath, component.root, slot.kind, slot.name))
     }
   }
-  const native = layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? undefined : {layout, context: nativeContext(files)}
+  const native = layout === PLUGIN_LAYOUTS.AGENT_PLUGINS ? undefined : {layout, context: nativeContext(files, layout)}
   for (const file of files) {
     const [top] = file.path.split('/')
     const origin = LAYERS.has(top) ? top : ''
     if (native && !origin) {
       const mapped = nativeSlot(file.path, native.layout, native.context)
-      if (typeof mapped === 'string') warnings.push(mapped)
-      else if (mapped) {
+      // One line per message: a directory the mapping drops whole is reported once.
+      if (typeof mapped === 'string') {
+        if (!warnings.includes(mapped)) warnings.push(mapped)
+      } else if (mapped) {
         const {origin: layer, path, ...slot} = mapped
         add(layer, slot, slot.root, path ? {...file, path} : file, file.path)
       }
@@ -104,7 +116,10 @@ function groupLayers(
     for (const [key, component] of layer) {
       const required = REQUIRED_FILE[component.kind]
       if (required && !component.files.some((file) => file.path === `${component.root}/${required}`)) {
-        warnings.push(`${component.root} has no ${required} (ignored)`)
+        // Spec 0007 §3: Codex finds skills at any depth, so a folder of skills without its own SKILL.md is an error.
+        if (layout === PLUGIN_LAYOUTS.CODEX && component.kind === K.SKILL && component.files.some(isSkillFile))
+          errors.push(NATIVE_MESSAGES.codexSkillGroup(component.root))
+        else warnings.push(`${component.root} has no ${required} (ignored)`)
         layer.delete(key)
       } else if (component.kind === K.RULE) component.pathScoped = isPathScoped(component.files[0].content)
     }
