@@ -1,3 +1,4 @@
+export * from './activation-record'
 export * from './cache'
 export * from './check'
 export * from './compile-manifest'
