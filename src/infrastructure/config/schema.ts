@@ -2,7 +2,10 @@ import {z} from 'zod'
 
 import type {LocalConflictStrategy, SourceConflictStrategy} from '@domain/config/types'
 import {LOCAL_CONFLICT_STRATEGIES, SOURCE_CONFLICT_STRATEGIES} from '@domain/config/types'
+import type {HarnessConfig} from '@domain/harnesses'
 import {getHarnessIds} from '@domain/harnesses'
+import type {PluginActivation} from '@domain/plugins'
+import {PLUGIN_ACTIVATIONS, PLUGIN_HARNESSES} from '@domain/plugins'
 import {isValidCron} from '@domain/scheduler'
 import {sourceConfigSchema, sourceSchemaKeys} from '@infrastructure/source'
 
@@ -28,8 +31,32 @@ const harnessIdSchema = z.enum(getHarnessIds() as [string, ...string[]])
 const harnessConfigSchema = z.object({
   id: harnessIdSchema,
   enabled: z.boolean(),
+  plugin_activation: z.enum(Object.values(PLUGIN_ACTIVATIONS) as [PluginActivation, ...PluginActivation[]]).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
 })
+
+const WHERE_VALID = 'it is valid only on the droid entry of the user config (~/.crucible/forge.config.yaml)'
+export const PLUGIN_ACTIVATION_MESSAGES = {
+  otherHarness: (id: string) => `\`plugin_activation\` is set on the ${id} harness entry, but ${WHERE_VALID}.`,
+  projectConfig: `\`plugin_activation\` is set in a project config, but ${WHERE_VALID}: project plugins are always activated through settings.`,
+}
+
+/** A config key the schema accepts but this config file may not use. */
+export class MisplacedConfigKeyError extends Error {
+  override name = 'MisplacedConfigKeyError'
+}
+
+/**
+ * Spec 0003 §5: `plugin_activation` covers user-scope plugins only, since Droid's CLI writes a project install into
+ * the shared `.factory/settings.json`. Returns the error message, or null when the key is where it may be.
+ */
+export function misplacedPluginActivation(harnesses: readonly HarnessConfig[], userConfig: boolean): string | null {
+  const entry = harnesses.find(
+    (harness) => harness.plugin_activation !== undefined && (!userConfig || harness.id !== PLUGIN_HARNESSES.DROID),
+  )
+  if (!entry) return null
+  return userConfig ? PLUGIN_ACTIVATION_MESSAGES.otherHarness(entry.id) : PLUGIN_ACTIVATION_MESSAGES.projectConfig
+}
 
 const syncConfigObject = z.object({
   source_conflict_strategy: z.enum(sourceConflictValues).optional(),
@@ -88,7 +115,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** A harness entry's `config:` map is accepted, so configs copied from the old reference still load, but never read. */
-const HARNESS_KEYS_READ = ['id', 'enabled']
+const HARNESS_KEYS_READ = ['id', 'enabled', 'plugin_activation']
 
 /**
  * Keys the config schema drops without an error, as dotted paths: unknown top-level keys, unknown keys inside

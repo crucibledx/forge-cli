@@ -29,6 +29,7 @@ export const droid: HarnessDefinition = {
     emit: 'factory',
     register: 'droid-settings',
     installNote: 'reads it from settings; sync checks whether Droid installed it',
+    activate: 'droid-cli',
   },
 }
 

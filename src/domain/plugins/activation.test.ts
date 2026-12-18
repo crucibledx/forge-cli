@@ -450,6 +450,13 @@ describe('recordAfter and keepRecord', () => {
     expect(recordAfter({alpha: 'h1'}, uninstall, O.SUCCEEDED)).toEqual({})
   })
 
+  it('adds a pending entry for an uninstall that did not succeed when the record had none', () => {
+    for (const outcome of [O.FAILED, O.TIMED_OUT, O.SKIPPED])
+      expect(recordAfter({beta: 'b'}, uninstall, outcome)).toEqual({beta: 'b', alpha: ''})
+    expect(recordAfter({}, uninstall, O.SKIPPED_OWNER)).toEqual({})
+    expect(keepRecord('cli', recordAfter({}, uninstall, O.FAILED), false)).toBe(true)
+  })
+
   it('a sync keeps the record while it has entries or Droid has a stale record; an uninstall never keeps it', () => {
     expect(keepRecord('settings', {}, false)).toBe(false)
     expect(keepRecord('settings', {}, true)).toBe(true)

@@ -105,6 +105,12 @@ export const SYNC_MESSAGES = {
     notInstalled: (harness: string, id: string) => `${id} is declared in ${harness}'s settings but not installed yet`,
     notInstalledHint: (harness: string, scope: string) =>
       `Start ${harness}, then run \`forge sync${scope === 'user' ? ' --global' : ''} --dry-run\` to check again. If it is still not installed, see "After sync" in docs/plugins.md.`,
+    cliInstallNote: 'forge installs it with the droid CLI after sync',
+    notInstalledHintCli:
+      'Run `forge sync --global` again to retry the activation. If it is still not installed, see "After sync" in docs/plugins.md.',
+    marketplaceDuplicate: (name: string, path: string) =>
+      `Droid also records forge's marketplace as "${name}" (${path}), so it installs a second copy of forge's plugins. ` +
+      `Remove it with \`droid plugin marketplace remove ${name}\`; forge does not remove it.`,
     notSupported: (harness: string) => `plugins are not supported for ${harness} yet`,
     notEnabled: (harness: string) => `not enabled in this config; not delivered to ${harness}`,
     notInManifest: (plugin: string, harness: string) =>
@@ -144,5 +150,42 @@ export const SYNC_MESSAGES = {
       `The plugin lock's compile[${harness}] was written by compiler ${compiler}, newer than this forge's ${current}; upgrade forge. Nothing was changed.`,
     compileMismatch: (plugin: string, harness: string, manifestPath: string) =>
       `Recompiled output for plugin "${plugin}" (${harness}) does not match the locked outputs, though the compile inputs are unchanged (manifest: ${manifestPath}). Nothing was changed. Report this as a forge bug.`,
+  },
+
+  /** Spec 0003 §5 "Droid CLI activation". Every failure is a warning: the committed sync stands and exits 0. */
+  activation: {
+    header: (cli: boolean, dryRun: boolean) =>
+      `${cli ? 'Droid CLI activation (plugin_activation: cli)' : 'Droid CLI teardown (left by an earlier plugin_activation: cli)'}${dryRun ? ', would run:' : ':'}`,
+    staleKept:
+      'Droid still records crucible-forge-user at ~/.crucible/forge/marketplaces/crucible-forge-user, so the marketplace key and that directory stay until `droid plugin marketplace remove crucible-forge-user` succeeds.',
+    keyRestoreFailed: (error: string) =>
+      `Could not restore forge's keys in ~/.factory/settings.json after the droid commands: ${error}. The next \`forge sync --global\` writes them.`,
+    nothing: 'no droid command to run',
+    ran: (command: string) => `ran ${command}`,
+    wouldSkip: (command: string, key: string) =>
+      `${command} (skipped: ${key} in ~/.factory/settings.json was changed outside forge)`,
+    ownerSkipped: (command: string, key: string) =>
+      `Skipped \`${command}\`: ${key} in ~/.factory/settings.json was changed outside forge, so it belongs to you now.`,
+    failed: (command: string, exitCode: number | null, stderr: string) =>
+      `\`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}. The next \`forge sync --global\` retries it.`,
+    timedOut: (command: string, seconds: number) =>
+      `\`${command}\` timed out after ${seconds}s. The next \`forge sync --global\` retries it.`,
+    skipped: (commands: readonly string[]) =>
+      `Not run, left for the next \`forge sync --global\`: ${commands.map((command) => `\`${command}\``).join(', ')}.`,
+    droidMissing:
+      'Droid CLI activation skipped: no droid on PATH. Install Droid 1.27.0 or later or put it on PATH, then run `forge sync --global` again.',
+    droidNeedsShell: (path: string) =>
+      `Droid CLI activation skipped: droid resolves to ${path}, which needs a shell to run. Put droid's executable on PATH ahead of it, then run \`forge sync --global\` again.`,
+    probeFailed: (command: string, exitCode: number | null, stderr: string) =>
+      `Droid CLI activation skipped: \`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}. Fix droid, then run \`forge sync --global\` again.`,
+    probeTimedOut: (command: string, seconds: number) =>
+      `Droid CLI activation skipped: \`${command}\` timed out after ${seconds}s. Run \`forge sync --global\` again.`,
+    droidTooOld: (found: string | null, minimum: string) =>
+      `Droid CLI activation skipped: found droid ${found ?? 'with an unreadable version'}, needs ${minimum} or later. Update Droid, then run \`forge sync --global\` again.`,
+    recordUnreadable: (path: string) => `The activation record ${path} is unreadable; forge reads it as empty.`,
+    recordWriteFailed: (path: string, error: string) =>
+      `Could not write the activation record ${path}: ${error}. The next \`forge sync --global\` decides again from Droid's registry.`,
+    stepFailed: (error: string) =>
+      `Droid CLI activation stopped: ${error}. The sync itself is committed; run \`forge sync --global\` again to retry.`,
   },
 } as const

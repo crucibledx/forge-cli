@@ -16,6 +16,7 @@ import type {IOService} from '@infrastructure/io'
 import io from '@infrastructure/io'
 import {PLUGIN_LOCK_PATHS, readListingSources} from '@infrastructure/plugins'
 
+import {pluginActivation} from '../sync/activation'
 import type {HarnessSummary} from '../sync/compile-summary'
 import {harnessSummaries} from '../sync/compile-summary'
 import {validateConfig} from '../sync/handler'
@@ -90,6 +91,7 @@ async function compile(options: CompileOptions, dependencies: CompileDependencie
     enabled: new Set(config.harnesses.filter((harness) => harness.enabled).map((harness) => harness.id)),
     compile: config.compile,
     compileRun: dependencies.compileRun,
+    activation: pluginActivation(config),
   })
   const report = plan.report
   if (!report) {

@@ -1,3 +1,4 @@
+import type {PluginActivation} from '../plugins/activation'
 import type {TransformStep} from '../transforms/types'
 import type {ComponentFormatId} from './formats'
 
@@ -43,6 +44,8 @@ export interface DetectionResult {
 export interface HarnessConfig {
   id: HarnessId
   enabled: boolean
+  /** Spec 0003 §5: valid only on the user config's `droid` entry; the loader rejects it anywhere else. */
+  plugin_activation?: PluginActivation
   config?: Record<string, unknown>
 }
 
@@ -76,4 +79,6 @@ export interface HarnessPluginCapability {
   register: string
   /** Shown under the harness's plugin lines in the sync plan and report, e.g. when the harness picks plugins up. */
   installNote?: string
+  /** The opt-in CLI activation that runs after a committed user sync with `plugin_activation: cli`. */
+  activate?: string
 }

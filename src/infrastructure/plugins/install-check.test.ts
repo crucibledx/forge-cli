@@ -1,5 +1,5 @@
 import {mkdir, realpath, symlink, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {join, relative} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
@@ -120,9 +120,14 @@ describe('readDroidActivationRegistry', () => {
     expect(read.installed).toEqual(['alpha'])
   })
 
-  it('compares a deleted root by its absolute path', async () => {
+  it('compares a deleted root by its absolute path, with symlinks in its existing ancestors resolved', async () => {
     await write('known_marketplaces', 'm.json', marketplace('crucible-forge-user', roots().root))
-    expect((await readDroidActivationRegistry(home(), roots())).marketplacePath).toBe(roots().root)
+    const expected = join(await realpath(dir()), relative(dir(), roots().root))
+    expect((await readDroidActivationRegistry(home(), roots())).marketplacePath).toBe(expected)
+    await symlink(dir(), join(dir(), 'linked'), 'junction')
+    const linked = join(dir(), 'linked', relative(dir(), roots().root))
+    await write('known_marketplaces', 'm.json', marketplace('crucible-forge-user', linked))
+    expect((await readDroidActivationRegistry(home(), roots())).marketplacePath).toBe(expected)
   })
 
   it('reads the legacy installed_plugins.json, user-scope entries only', async () => {
