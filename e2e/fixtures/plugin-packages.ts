@@ -10,6 +10,9 @@ export const COVER_ALL_EXPECTED = join(import.meta.dir, 'plugins', 'cover-all.ex
 /** Spec 0006 §3: every native path in Claude Code's layout, and the same content in Droid's. */
 export const NATIVE_CLAUDE_DIR = join(import.meta.dir, 'plugins', 'native-claude')
 export const NATIVE_DROID_DIR = join(import.meta.dir, 'plugins', 'native-droid')
+/** Spec 0006 §2 part 3: a Claude Code manifest without `version`, and a Claude Code plugin with no manifest. */
+export const NATIVE_CLAUDE_VERSIONLESS_DIR = join(import.meta.dir, 'plugins', 'native-claude-versionless')
+export const NATIVE_CLAUDE_BARE_DIR = join(import.meta.dir, 'plugins', 'native-claude-bare')
 /**
  * The plugin of #108: crucibledx/factory-loop `plugins/crucible-loop` at 8b13be2c2687 (MIT, Copyright (c) 2026
  * Crucible DX), copied byte for byte. Prettier leaves it alone, so the bytes stay the upstream bytes.
@@ -43,4 +46,21 @@ export const CRUCIBLE_LOOP_GIT = Object.fromEntries(
     `plugins/crucible-loop/${file.path}`,
     new TextDecoder().decode(file.content),
   ]),
+)
+const versionlessAt = (readme: string, skill?: string) => ({
+  'README.md': readme,
+  ...Object.fromEntries(
+    fixtureFiles(NATIVE_CLAUDE_VERSIONLESS_DIR).map((file) => [
+      `plugins/native-claude-versionless/${file.path}`,
+      new TextDecoder().decode(file.content),
+    ]),
+  ),
+  ...(skill ? {'plugins/native-claude-versionless/skills/hello/SKILL.md': skill} : {}),
+})
+/** Git fixture branches: a versionless plugin in a monorepo, a commit outside its path, then one inside it. */
+export const VERSIONLESS_GIT_V1 = versionlessAt('# Monorepo v1\n')
+export const VERSIONLESS_GIT_OUTSIDE = versionlessAt('# Monorepo v2\n')
+export const VERSIONLESS_GIT_INSIDE = versionlessAt(
+  '# Monorepo v2\n',
+  '---\nname: hello\ndescription: Say hello.\n---\n\nHello, edited upstream.\n',
 )

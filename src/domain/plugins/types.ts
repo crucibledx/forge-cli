@@ -28,7 +28,12 @@ export interface PluginManifest {
   passThrough?: Record<string, unknown>
   /** Native manifests only: behavior fields neither harness receives. */
   droppedFields?: string[]
+  /** Why `version` was synthesized from the content hash (spec 0006 §2); absent for a declared version. */
+  synthesized?: VersionSynthesized
 }
+
+export const VERSION_SYNTHESIZED = {NO_VERSION: 'no-version', NO_MANIFEST: 'no-manifest'} as const
+export type VersionSynthesized = (typeof VERSION_SYNTHESIZED)[keyof typeof VERSION_SYNTHESIZED]
 
 /** Spec 0006 §1: the source layout a package is read in. Native layouts are read in place, never written. */
 export const PLUGIN_LAYOUTS = {AGENT_PLUGINS: 'agent-plugins', DROID: 'droid', CLAUDE_CODE: 'claude-code'} as const
@@ -52,7 +57,8 @@ export interface PluginComponent {
 export interface PluginPackage {
   manifest: PluginManifest
   layout: PluginLayout
-  manifestPath: string
+  /** `null` for a Claude Code plugin without a manifest (spec 0006 §1). */
+  manifestPath: string | null
   files: PluginFile[]
   components: Record<PluginHarnessId, PluginComponent[]>
   warnings: string[]

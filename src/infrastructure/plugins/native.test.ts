@@ -6,14 +6,22 @@ import {basename, join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import type {PluginFile, PluginLock} from '@domain/plugins'
+import {COMPILE_SUPPORT, UNPRICED_BUDGET} from '@domain/compile'
+import {effectiveCompileConfig} from '@domain/config/types'
+import type {PluginFile, PluginLock, PluginPackage} from '@domain/plugins'
 import {emptyPluginLock, hashDelivered, NATIVE_MESSAGES as M, PLUGIN_EMITTERS, portabilityReport} from '@domain/plugins'
-import {fixtureFiles, NATIVE_CLAUDE_DIR, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
+import {
+  fixtureFiles,
+  NATIVE_CLAUDE_BARE_DIR,
+  NATIVE_CLAUDE_DIR,
+  NATIVE_CLAUDE_VERSIONLESS_DIR,
+  NATIVE_DROID_DIR,
+} from '@e2e/fixtures/plugin-packages'
 
-import {lockPlugins, pluginCacheFiles, serializePluginLock} from '.'
+import {lockPlugins, marketplaceCatalog, pluginCacheFiles, serializePluginLock} from '.'
 import {readCachedPlugin} from './cache'
-import {checkPluginFiles} from './check'
-import {checkNativeManifest} from './manifest'
+import {checkPluginDirectory, checkPluginFiles} from './check'
+import {checkNativeManifest, SEMVER} from './manifest'
 import {installedCopyCheck} from './source'
 
 const DROID = '.factory-plugin/plugin.json'
@@ -25,6 +33,7 @@ const file = (path: string, value: unknown): PluginFile => ({
 const base = {name: 'demo', version: '1.0.0'}
 const {claude: emitClaude, factory: emitFactory} = PLUGIN_EMITTERS
 const droidPackage = (...files: PluginFile[]) => checkPluginFiles([file(DROID, base), ...files])
+const native = (path: string, raw: unknown) => checkNativeManifest(path, raw, '0123456789abcdef'.repeat(4))
 
 describe('0006-AC-2 native manifests (§2)', () => {
   it('carries name, version and description; ignores metadata; accepts default component locations', () => {
@@ -41,37 +50,47 @@ describe('0006-AC-2 native manifests (§2)', () => {
       mcpServers: './.mcp.json',
       outputStyles: 'output-styles/',
     }
-    expect(checkNativeManifest(CLAUDE, raw)).toEqual({
+    expect(native(CLAUDE, raw)).toEqual({
       manifest: {name: 'demo', version: '1.0.0', description: 'Demo', forge: {}},
       errors: [],
     })
   })
 
-  it('fails a missing or non-SemVer version with the spec text and the JSON line to add', () => {
-    expect(checkNativeManifest(DROID, {name: 'demo'}).errors).toEqual([
-      '.factory-plugin/plugin.json: "version" is missing. Forge locks and refreshes a plugin by its version. Add it in a fork or local copy, not upstream (Claude Code pins a plugin that declares a version until the version changes): "version": "0.1.0",',
-    ])
-    expect(checkNativeManifest(DROID, {name: 'demo', version: '1.0'}).errors[0]).toStartWith(
-      '.factory-plugin/plugin.json: "1.0" is not SemVer. Forge locks',
-    )
+  it('fails a non-SemVer version, rendered as JSON, with the spec text (null, "" and non-strings too)', () => {
+    const cases: Array<[unknown, string]> = [
+      ['1.0', '"1.0"'],
+      [null, 'null'],
+      ['', '""'],
+      [1, '1'],
+    ]
+    for (const [version, shown] of cases)
+      expect(native(DROID, {name: 'demo', version}).errors).toEqual([
+        `.factory-plugin/plugin.json: ${shown} is not SemVer. Forge locks and refreshes a plugin by its version: use SemVer, such as "version": "0.1.0", or remove "version" so forge synthesizes one.`,
+      ])
   })
 
+  it('synthesizes the version of a manifest without a "version" key from the content hash (part 3)', () => {
+    expect(native(CLAUDE, {name: 'demo'})).toEqual({
+      manifest: {name: 'demo', version: '0.0.0+content-0123456789ab', forge: {}, synthesized: 'no-version'},
+      errors: [],
+    })
+  })
   it('fails a bad name, dependencies and non-default component paths with their texts', () => {
-    expect(checkNativeManifest(CLAUDE, {...base, name: 'Bad Name'}).errors).toEqual([M.name(CLAUDE, 'Bad Name')])
-    expect(checkNativeManifest(CLAUDE, {...base, dependencies: ['other']}).errors).toEqual([
+    expect(native(CLAUDE, {...base, name: 'Bad Name'}).errors).toEqual([M.name(CLAUDE, 'Bad Name')])
+    expect(native(CLAUDE, {...base, dependencies: ['other']}).errors).toEqual([
       '.claude-plugin/plugin.json: "dependencies" is not supported: forge does not resolve plugin dependencies. Add each one as its own plugins: entry.',
     ])
-    expect(checkNativeManifest(CLAUDE, {...base, commands: ['./commands/', './extra/']}).errors).toEqual([
+    expect(native(CLAUDE, {...base, commands: ['./commands/', './extra/']}).errors).toEqual([
       '.claude-plugin/plugin.json: "commands" points at ["./commands/","./extra/"]; forge reads commands only from ./commands. Move the files there in a fork or local copy, or remove the key.',
     ])
-    expect(checkNativeManifest(CLAUDE, {...base, mcpServers: {notes: {command: 'notes'}}}).errors[0]).toContain(
+    expect(native(CLAUDE, {...base, mcpServers: {notes: {command: 'notes'}}}).errors[0]).toContain(
       '"mcpServers" points at {"notes":{"command":"notes"}}; forge reads MCP servers only from ./.mcp.json',
     )
   })
 
   it('reads a field named like an inherited Object property as an unknown field, not a component key', () => {
     const raw = {...base, constructor: 'custom', toString: 1}
-    expect(checkNativeManifest(DROID, raw)).toEqual({
+    expect(native(DROID, raw)).toEqual({
       manifest: {...base, forge: {}, droppedFields: ['constructor', 'toString']},
       errors: [],
     })
@@ -102,6 +121,18 @@ describe('0006-AC-1 checks that need both native manifests', () => {
     ])
   })
 
+  it('fails a version in only one manifest, shown as missing, and synthesizes one in neither (part 3)', () => {
+    expect(droidPackage(file(CLAUDE, {name: 'demo'})).errors).toEqual([
+      '.factory-plugin/plugin.json and .claude-plugin/plugin.json disagree on "version": "1.0.0" vs missing',
+    ])
+    expect(checkPluginFiles([file(DROID, {name: 'demo'}), file(CLAUDE, base)]).errors).toEqual([
+      '.factory-plugin/plugin.json and .claude-plugin/plugin.json disagree on "version": missing vs "1.0.0"',
+    ])
+    const versionless = checkPluginFiles([file(DROID, {name: 'demo'}), file(CLAUDE, {name: 'demo'})])
+    expect(versionless.errors).toEqual([])
+    expect(versionless.pkg?.manifest.synthesized).toBe('no-version')
+    expect(versionless.pkg?.manifest.version).toMatch(/^0\.0\.0\+content-[0-9a-f]{12}$/)
+  })
   it('warns once per native manifest next to plugin.json and reads plugin.json', () => {
     const manifest = {$schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', ...base}
     const check = checkPluginFiles([file('plugin.json', manifest), file(DROID, base), file(CLAUDE, base)])
@@ -247,6 +278,120 @@ describe('0006-AC-19 userConfig, channels and inline lspServers (§2)', () => {
   })
 })
 
+describe('0006-AC-2 synthesized versions per harness (§2, part 3)', () => {
+  const dir = useTmpDir('native-synthesized')
+  const fakeCompile = (changed: boolean) => (input: {packages: PluginPackage[]}) => ({
+    packages: input.packages.map((pkg) => ({pkg, changed})),
+    links: {},
+    components: [],
+    diagnostics: [],
+    budget: UNPRICED_BUDGET,
+    stored: [],
+  })
+  const sync = async (fixture: string, name: string, changed: boolean) => {
+    const source = join(dir(), basename(fixture))
+    await cp(fixture, source, {recursive: true})
+    const result = await lockPlugins({
+      plugins: [{name, source: {type: 'local', path: source}}],
+      lock: emptyPluginLock(),
+      context: {root: dir(), home: dir()},
+      cacheRoot: join(dir(), '.crucible', 'plugins'),
+      defaultHarnesses: ['claude-code', 'droid'],
+      deliver: {'claude-code': emitClaude, droid: emitFactory},
+      compile: {
+        scope: 'project',
+        config: effectiveCompileConfig(),
+        support: COMPILE_SUPPORT,
+        run: fakeCompile(changed) as never,
+      },
+    })
+    return result.plugins[0]
+  }
+  const treeManifest = (files: PluginFile[]) =>
+    JSON.parse(new TextDecoder().decode(files.find((f) => f.path === CLAUDE)!.content))
+
+  it.each([
+    ['native-claude-versionless', NATIVE_CLAUDE_VERSIONLESS_DIR, 'native-claude-versionless', 'no-version'],
+    ['native-claude-bare', NATIVE_CLAUDE_BARE_DIR, 'configured-name', 'no-manifest'],
+  ])('%s: compile changed no byte', async (_label, fixture, name, synthesized) => {
+    const {entry, pkg, outputs} = await sync(fixture, name, false)
+    const h = entry.contentHash.slice(0, 12)
+    expect(pkg.manifest).toMatchObject({name, synthesized})
+    expect(entry.version).toBe(`0.0.0+content-${h}`)
+    expect(entry.emitted).toEqual({'claude-code': `0.0.0-content-${h}`})
+    const versions = {droid: `0.0.0+content-${h}`, 'claude-code': `0.0.0-content-${h}`}
+    for (const harness of ['droid', 'claude-code'] as const) {
+      expect(SEMVER.test(versions[harness])).toBe(true)
+      expect(treeManifest(outputs[harness].plugin)).toMatchObject({name, version: versions[harness]})
+      expect(JSON.parse(marketplaceCatalog('m', harness, [entry])).plugins).toEqual([
+        {name, version: versions[harness], source: `./${name}/${versions[harness]}/${harness}`},
+      ])
+      const paths = pluginCacheFiles(entry, pkg.files, outputs).map((f) => f.path)
+      expect(paths).toContain(`${name}/${versions[harness]}/${harness}/${CLAUDE}`)
+      for (const path of ['skills/hello/SKILL.md', 'commands/greet.md'])
+        expect(outputs[harness].plugin.map((f) => f.path)).toContain(path)
+    }
+    expect(pkg.manifestPath).toBe(synthesized === 'no-manifest' ? null : CLAUDE)
+  })
+
+  it.each([
+    ['native-claude-versionless', NATIVE_CLAUDE_VERSIONLESS_DIR, 'native-claude-versionless'],
+    ['native-claude-bare', NATIVE_CLAUDE_BARE_DIR, 'configured-name'],
+  ])('%s: compile changed bytes', async (_label, fixture, name) => {
+    const {entry, pkg, outputs} = await sync(fixture, name, true)
+    const h = entry.contentHash.slice(0, 12)
+    // The suffix hashes each harness's unstamped tree with that harness's source version in place.
+    const unstamped = {
+      droid: emitFactory(pkg),
+      'claude-code': emitClaude({...pkg, manifest: {...pkg.manifest, version: `0.0.0-content-${h}`}}),
+    }
+    const versions = {
+      droid: `0.0.0+content-${h}.c.${hashDelivered(unstamped.droid).slice(0, 8)}`,
+      'claude-code': `0.0.0-content-${h}.c-${hashDelivered(unstamped['claude-code']).slice(0, 8)}`,
+    }
+    expect(entry.version).toBe(`0.0.0+content-${h}`)
+    expect(entry.emitted).toEqual(versions)
+    for (const harness of ['droid', 'claude-code'] as const) {
+      expect(SEMVER.test(versions[harness])).toBe(true)
+      expect(treeManifest(outputs[harness].plugin)).toMatchObject({name, version: versions[harness]})
+      expect(JSON.parse(marketplaceCatalog('m', harness, [entry])).plugins[0].source).toBe(
+        `./${name}/${versions[harness]}/${harness}`,
+      )
+    }
+  })
+
+  it('names a manifest-less package by its basename in validate, and fails a basename that is not a plugin name', async () => {
+    const good = join(dir(), 'my-plugin')
+    const bad = join(dir(), 'Bad Name')
+    for (const target of [good, bad]) await cp(NATIVE_CLAUDE_BARE_DIR, target, {recursive: true})
+    expect((await checkPluginDirectory(good)).pkg?.manifest.name).toBe('my-plugin')
+    expect((await checkPluginDirectory(bad)).errors).toEqual([M.name(bad, 'Bad Name')])
+  })
+  it('counts empty manifest and component directories on disk in layout detection (§1)', async () => {
+    for (const manifestDir of ['.claude-plugin', '.factory-plugin']) {
+      const root = join(dir(), `with-${manifestDir}`, 'my-plugin')
+      await cp(NATIVE_CLAUDE_BARE_DIR, root, {recursive: true})
+      await mkdir(join(root, manifestDir))
+      expect((await checkPluginDirectory(root)).errors).toEqual([M.noManifest])
+      const synced = lockPlugins({
+        plugins: [{name: 'my-plugin', source: {type: 'local', path: root}}],
+        lock: emptyPluginLock(),
+        context: {root: dir(), home: dir()},
+        cacheRoot: join(dir(), '.crucible', 'plugins'),
+        defaultHarnesses: ['claude-code'],
+        deliver: {'claude-code': emitClaude},
+      })
+      expect(await synced.catch((error: unknown) => String(error))).toContain(M.noManifest)
+    }
+    const empty = join(dir(), 'empty-skills', 'my-plugin')
+    await mkdir(join(empty, 'skills'), {recursive: true})
+    await writeFile(join(empty, 'README.md'), 'Nothing yet\n')
+    expect((await checkPluginDirectory(empty)).pkg?.manifest).toMatchObject({
+      name: 'my-plugin',
+      synthesized: 'no-manifest',
+    })
+  })
+})
 describe('0006-AC-4 nothing is renamed (§3)', () => {
   const dir = useTmpDir('native-plugin-lock')
   /** skills-lock v2 framing over the directory as it is on disk, independent of the package reader. */

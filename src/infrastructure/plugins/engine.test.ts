@@ -333,6 +333,38 @@ describe('local plugin sources', () => {
     expect(Object.keys(dropped.lock.plugins[0].outputs)).toEqual(['claude-code'])
   })
 
+  it('keeps the tree version of a frozen harness when the source version moves on (BR-02)', async () => {
+    // A package without a manifest: its synthesized version changes with every edit.
+    await write(dir(), {'skills/hello/SKILL.md': 'Hello\n'})
+    const first = await lock([plugin])
+    const frozen = first.lock.plugins[0]
+    expect(frozen.version).toMatch(/^0\.0\.0\+content-/)
+    const retainDroid = {
+      plugins: [plugin],
+      context: {root: dir(), home: dir()},
+      cacheRoot: join(dir(), '.crucible', 'plugins'),
+      defaultHarnesses: ['claude-code'],
+      retain: ['droid'],
+      deliver,
+    }
+    await write(dir(), {'skills/hello/SKILL.md': 'Hello again\n'})
+    const once = await lockPlugins({...retainDroid, lock: first.lock})
+    const twice = await lockPlugins({...retainDroid, lock: once.lock})
+    for (const {lock: next} of [once, twice]) {
+      const entry = next.plugins[0]
+      expect(entry.version).not.toBe(frozen.version)
+      expect(entry.emitted?.droid).toBe(frozen.emitted?.droid ?? frozen.version)
+      expect(entry.outputs.droid).toBe(frozen.outputs.droid)
+      const droidVersion = entry.emitted!.droid
+      expect(JSON.parse(marketplaceCatalog('m', 'droid', [entry])).plugins[0].source).toBe(
+        `./hello/${droidVersion}/droid`,
+      )
+      const cacheRoot = retainDroid.cacheRoot
+      await mkdir(join(cacheRoot, 'hello', droidVersion), {recursive: true})
+      expect(await unreferencedCacheDirs(cacheRoot, next)).not.toContain(`hello/${droidVersion}`)
+    }
+  })
+
   it.skipIf(process.platform === 'win32')('keeps the executable bit through acquisition and the cache', async () => {
     await write(dir(), {...hello, 'bin/server': '#!/bin/sh\n'})
     await chmod(join(dir(), 'plugins/hello/bin/server'), 0o755)

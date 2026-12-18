@@ -6,7 +6,7 @@ import {installedCopyRoots, installedCopyWarning, lockedSource} from '@domain/pl
 import {redact} from '@domain/redact'
 
 import {PluginSourceError} from './errors'
-import {readPluginFiles} from './files'
+import {readPluginFiles, readRootDirs} from './files'
 import {readGitPlugin, resolveGitCommit} from './git'
 
 export interface PluginSourceContext {
@@ -17,6 +17,8 @@ export interface PluginSourceContext {
 
 export interface AcquiredPlugin {
   files: PluginFile[]
+  /** The package root's directories, empty ones included; absent for git, which keeps no empty directory. */
+  dirs?: string[]
   resolved?: string
   warnings?: string[]
 }
@@ -47,7 +49,11 @@ export async function acquirePluginSource(
       if (!(await stat(dir).catch(() => null))?.isDirectory())
         throw new PluginSourceError(plugin.name, `local path does not exist or is not a directory: ${source.path}`)
       const warning = await installedCopyCheck(source.path, dir, context.home)
-      return {files: await readPluginFiles(dir), ...(warning && {warnings: [warning]})}
+      return {
+        files: await readPluginFiles(dir),
+        dirs: await readRootDirs(dir),
+        ...(warning && {warnings: [warning]}),
+      }
     }
     if (source.type === 'generated')
       throw new PluginSourceError(plugin.name, 'generated plugins cannot be installed from config')
