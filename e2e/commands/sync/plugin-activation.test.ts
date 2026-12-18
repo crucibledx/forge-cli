@@ -5,80 +5,17 @@
  */
 
 import {existsSync} from 'node:fs'
-import {chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises'
+import {mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {delimiter, join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
 
-import {writeConfig, writeSourceTree} from '@e2e/fixtures'
-import {pluginManifest} from '@e2e/fixtures/plugin-packages'
+import {writeConfig} from '@e2e/fixtures'
+import {config, flat, readJson, RECORD, ROOT, setupDroidHome, writePlugin} from '@e2e/fixtures/droid-activation'
 import {runCommand, useTmpDir} from '@e2e/framework'
 
 const getDir = useTmpDir('forge-plugin-activation')
-const FAKE_DROID = join(import.meta.dir, '../../fixtures/fake-droid.ts')
-const ROOT = '.crucible/forge/marketplaces/crucible-forge-user'
-const RECORD = '.crucible/forge/marketplaces/activation.json'
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const readJson = async (path: string): Promise<any> => JSON.parse(await readFile(path, 'utf8'))
-const flat = (text: string) => text.replace(/\s+/g, ' ')
-
-const config = (activation: string | null, plugins: string[], harnesses = ['droid']) =>
-  [
-    'version: "1"',
-    'harnesses:',
-    ...harnesses.map(
-      (id) =>
-        `  - id: ${id}\n    enabled: true${id === 'droid' && activation ? `\n    plugin_activation: ${activation}` : ''}`,
-    ),
-    'sources: []',
-    plugins.length ? 'plugins:' : '',
-    ...plugins.map(
-      (path) => `  - name: ${path.split('/').pop()}\n    source: {type: local, path: ${JSON.stringify(path)}}`,
-    ),
-  ].join('\n') + '\n'
-
-const writePlugin = (dir: string, name: string, body = 'Hello') =>
-  writeSourceTree(dir, {
-    'plugin.json': pluginManifest(name, '1.0.0'),
-    skills: {[name]: {'SKILL.md': `---\nname: ${name}\ndescription: Say ${name}.\n---\n\n${body}\n`}},
-  })
-
-/**
- * A home with a `bin/` holding the fake droid, and `nodroid/` holding only what the framework's cleanup probe needs
- * (`ps`). `run` syncs with only those on PATH, so a droid installed on the machine never answers.
- */
-async function setup() {
-  const home = getDir()
-  const bin = join(home, 'bin')
-  const bare = join(home, 'nodroid')
-  await mkdir(bin, {recursive: true})
-  await mkdir(bare, {recursive: true})
-  await writeFile(join(bin, 'droid'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_DROID}" "$@"\n`)
-  await chmod(join(bin, 'droid'), 0o755)
-  const ps = Bun.which('ps')
-  if (ps === null) throw new Error('ps is not on the test PATH; the framework cleanup probe needs it')
-  for (const dir of [bin, bare]) await symlink(ps, join(dir, 'ps'))
-  const log = join(home, 'droid.log')
-  const calls = async () =>
-    existsSync(log)
-      ? (await readFile(log, 'utf8'))
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line) as {args: string[]; stdin: string})
-      : []
-  const commands = async () => (await calls()).map(({args}) => args.join(' ')).filter((line) => line !== '--version')
-  const run = async (args: string[] = [], env: Record<string, string> = {}, droid = true) => {
-    await rm(log, {force: true})
-    return runCommand(home, '--global', ['sync', ...args], {
-      HOME: home,
-      PATH: droid ? [bin, bare].join(delimiter) : bare,
-      FAKE_DROID_LOG: log,
-      ...env,
-    })
-  }
-  return {home, bin, run, calls, commands, real: await realpath(home)}
-}
+const setup = () => setupDroidHome(getDir)
 
 describe.skipIf(process.platform === 'win32')('forge sync --global — Droid CLI activation (spec 0003 §5)', () => {
   it('0003-AC-27: runs no harness CLI with settings, the key absent, or in a project sync', async () => {

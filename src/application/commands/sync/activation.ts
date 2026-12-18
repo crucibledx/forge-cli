@@ -30,7 +30,7 @@ import {
 import type {SyncStateEntry} from '@domain/sync/state'
 import type {Mutation} from '@domain/sync/types'
 import {MUTATION_TYPES} from '@domain/sync/types'
-import type {OwnedKey} from '@infrastructure/config/keyed-merge'
+import type {KeyedValue, OwnedKey} from '@infrastructure/config/keyed-merge'
 import {formatOwnedKey, hashOwnedValue, readKeyedValues} from '@infrastructure/config/keyed-merge'
 import {
   ACTIVATION_RECORD_PATH,
@@ -49,6 +49,7 @@ import {
 } from '@infrastructure/plugins'
 import {writeActivationRecord} from '@infrastructure/plugins'
 
+import {restoreKeys} from './key-restore'
 import {SYNC_MESSAGES} from './messages'
 import type {PluginReport} from './plugins'
 
@@ -72,6 +73,8 @@ export interface ActivationState {
   /** Droid's registry as read before planning the transaction. */
   registry: DroidRegistry
   layout: ActivationLayout
+  /** The Droid registrar's desired keys for this run with the marketplace key where `layout` puts it. */
+  keys: (marketplaceKey: ActivationLayout['marketplaceKey']) => KeyedValue[]
   settings?: SettingsSnapshot
   /** Dry run: the commands the step would run. Committed run: the commands that succeeded. */
   lines?: string[]
@@ -83,9 +86,11 @@ export const pluginActivation = (config: ProjectConfig): PluginActivation =>
   config.harnesses.find((harness) => harness.id === PLUGIN_HARNESSES.DROID)?.plugin_activation ??
   PLUGIN_ACTIVATIONS.SETTINGS
 
-/** The step runs after a committed user sync with `cli`, and the dry run previews it. */
-export const stepRuns = (state: ActivationState | undefined): state is ActivationState =>
-  state?.mode === PLUGIN_ACTIVATIONS.CLI
+/**
+ * The step follows every committed user sync with Droid enabled, and the dry run previews it. With `settings` it only
+ * runs a command to tear down what an earlier `cli` left (the record's plugins or a stale marketplace record).
+ */
+export const stepRuns = (state: ActivationState | undefined): state is ActivationState => state !== undefined
 
 export async function plannedDroidSettings(
   root: string,
@@ -203,6 +208,7 @@ export async function runActivation(
   }
   const first = planActivation(inputFor(state, read.record, state.registry))
   plugins = without(plugins, first.dropped)
+  let executed = 0
   if (first.commands.length) {
     const resolved = (dependencies.resolve ?? resolveDroid)(read.record.droid)
     const run = dependencies.run ?? runDroid
@@ -230,6 +236,7 @@ export async function runActivation(
             } else if (!mayRun(command, done)) outcome = COMMAND_OUTCOMES.SKIPPED
             else {
               const result = await run(path, command.args, timeout)
+              executed++
               outcome = result.outcome
               if (outcome === COMMAND_OUTCOMES.SUCCEEDED) lines.push(M.ran(commandLine(command)))
               else if (outcome === COMMAND_OUTCOMES.FAILED)
@@ -259,6 +266,10 @@ export async function runActivation(
     }
   }
   const after = await readDroidActivationRegistry(home, roots)
+  if (executed)
+    await restoreKeys(state, home, after).catch((error: unknown) =>
+      warnings.push(M.keyRestoreFailed(error instanceof Error ? error.message : String(error))),
+    )
   const stale = isStale({run: state.mode, delivered: state.delivered, root: state.resolvedRoot, registry: after})
   if (!keepRecord(state.mode, plugins, stale)) {
     if (read.state !== RECORD_STATES.MISSING || saved !== null) await deleteActivationRecord(home)

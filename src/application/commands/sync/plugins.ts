@@ -437,11 +437,22 @@ export async function planPlugins(input: {
   const readSettings = await settingsReader(root, input.home)
   for (const harness of capable) {
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
+    const register = PLUGIN_REGISTRARS[harness.plugin!.register]
+    if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
+    if (harness.id === PLUGIN_HARNESSES.DROID && activation)
+      // `none` only happens with no plugin delivered to Droid, so forge then owns no Droid key at all.
+      activation.state.keys = (key) =>
+        key === 'none'
+          ? []
+          : register({
+              scope,
+              marketplace,
+              cacheRoot: key === 'root' ? activation.state.root : cacheRoot,
+              plugins: names,
+            }).values
     const droidKey = harness.id === PLUGIN_HARNESSES.DROID ? activation?.state.layout.marketplaceKey : undefined
     // While Droid has a stale record, the marketplace key stays (at the cache root) even with no plugin delivered.
     if (!names.length && droidKey !== 'cache') continue
-    const register = PLUGIN_REGISTRARS[harness.plugin!.register]
-    if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
     const registration = register({
       scope,
       marketplace,
@@ -543,7 +554,7 @@ async function activationRoot(input: {
   }
   const existing = layout.root === 'keep' ? [] : await listCacheFiles(rootDir)
   return {
-    state: {mode, delivered, root: rootDir, resolvedRoot, cacheRoot: input.cacheRoot, registry, layout},
+    state: {mode, delivered, root: rootDir, resolvedRoot, cacheRoot: input.cacheRoot, registry, layout, keys: () => []},
     prune: existing.filter((path) => !wanted.has(path)).map((path) => join(DROID_ACTIVATION_ROOT, path)),
   }
 }
@@ -639,9 +650,12 @@ function ruleTargets(plugins: readonly LockedPlugin[], scope: PluginScope): Reso
 function renderActivation(state: ActivationState | undefined, dryRun: boolean): void {
   if (!state?.lines) return
   const A = SYNC_MESSAGES.activation
-  if (state.lines.length || dryRun) renderer.render(`  ${A.header(dryRun)}`)
-  if (!state.lines.length && dryRun) renderer.renderDim(`    ${A.nothing}`)
+  const cli = state.mode === PLUGIN_ACTIVATIONS.CLI
+  // With `settings` the step is a teardown: silent unless an earlier `cli` left something to do.
+  if (state.lines.length || (dryRun && cli)) renderer.render(`  ${A.header(cli, dryRun)}`)
+  if (!state.lines.length && dryRun && cli) renderer.renderDim(`    ${A.nothing}`)
   state.lines.forEach((line) => renderer.renderDim(`    ${line}`))
+  if (dryRun && state.layout.root === 'keep') renderer.renderDim(`    ${A.staleKept}`)
   state.warnings?.forEach(renderer.renderWarning)
 }
 
