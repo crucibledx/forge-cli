@@ -236,6 +236,42 @@ describe('0007-AC-5 Codex MCP conversion (spec 0007 §4)', () => {
       headers: {'X-Root': '$CLAUDE_PLUGIN_ROOT'},
     })
   })
+
+  it('renames them in the strings forge generates: oauth.scopes and headers from env_http_headers', () => {
+    const remote = {
+      url: 'https://x.example/mcp',
+      scopes: ['read', '${PLUGIN_DATA}/scope'],
+      bearer_token_env_var: 'PLUGIN_DATA',
+      env_http_headers: {'X-Root': 'PLUGIN_ROOT'},
+    }
+    expect(convert({s: remote}, 'claude-code').servers.s).toEqual({
+      type: 'http',
+      url: 'https://x.example/mcp',
+      headers: {Authorization: 'Bearer ${CLAUDE_PLUGIN_DATA}', 'X-Root': '${CLAUDE_PLUGIN_ROOT}'},
+      oauth: {scopes: 'read ${CLAUDE_PLUGIN_DATA}/scope'},
+    })
+  })
+
+  it('keeps a server or header named __proto__ or constructor as its own entry in the emitted file', () => {
+    const json = JSON.parse(
+      '{"mcpServers": {"__proto__": {"command": "notes"}, "constructor": {"url": "https://x.example/mcp",' +
+        ' "env_http_headers": {"__proto__": "ORG"}, "http_headers": {"constructor": "c"}}}}',
+    )
+    for (const harness of ['droid', 'claude-code'] as const) {
+      const {servers, errors} = convertCodexMcp(P, json, harness)
+      expect(errors).toEqual([])
+      expect(Object.keys(servers)).toEqual(['__proto__', 'constructor'])
+      const emitted = JSON.parse(JSON.stringify({mcpServers: servers}))
+      expect(Object.hasOwn(emitted.mcpServers, '__proto__')).toBe(true)
+      expect(Object.getOwnPropertyDescriptor(emitted.mcpServers, '__proto__')?.value).toEqual({
+        type: 'stdio',
+        command: 'notes',
+      })
+      const headers = emitted.mcpServers.constructor.headers
+      expect(Object.keys(headers)).toEqual(harness === 'claude-code' ? ['constructor', '__proto__'] : ['constructor'])
+      if (harness === 'claude-code') expect(Object.getOwnPropertyDescriptor(headers, '__proto__')?.value).toBe('${ORG}')
+    }
+  })
 })
 
 describe('0007-AC-6 Codex MCP shape rules (spec 0007 §4)', () => {

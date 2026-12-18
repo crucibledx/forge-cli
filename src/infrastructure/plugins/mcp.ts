@@ -104,14 +104,23 @@ export function checkMcpServers(path: string, config: McpConfig): string[] {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const PLUGIN_ROOT_PREFIX = /^(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$\{DROID_PLUGIN_ROOT\}|\.\/)/
-const CLAUDE_ROOT = '${CLAUDE_PLUGIN_ROOT}/'
+/** The plugin root variable, braced or bare, where a path starts: followed by `/`, `\` or the end. */
+const ROOT_VARIABLE =
+  /^(?:\$\{(?:CLAUDE|DROID)_PLUGIN_ROOT\}|\$(?:CLAUDE|DROID)_PLUGIN_ROOT(?![A-Za-z0-9_]))(?=[/\\]|$)/
 /** A credential header that only names environment variables, after an optional auth scheme: no secret in the file. */
 const VARIABLE_ONLY = /^(?:[A-Za-z][A-Za-z0-9-]* +)?(?:\$\{[A-Za-z_][A-Za-z0-9_]*\})+$/
 
-/** A value below `${CLAUDE_PLUGIN_ROOT}/` that climbs out of it, as `./../x` does once a Codex `cwd` is joined. */
-const escapesRoot = (value: unknown) =>
-  typeof value === 'string' && value.startsWith(CLAUDE_ROOT) && !staysInside(value.slice(CLAUDE_ROOT.length))
+/** The rest of `value` after a leading plugin root variable; `undefined` when it does not start with one. */
+const belowRoot = (value: string) => {
+  const root = ROOT_VARIABLE.exec(value)
+  return root ? value.slice(root[0].length) : undefined
+}
+
+/** A value below the plugin root that climbs out of it, as `./../x` does once a Codex `cwd` is joined. */
+const escapesRoot = (value: unknown) => {
+  const rest = typeof value === 'string' ? belowRoot(value) : undefined
+  return rest !== undefined && !staysInside(rest)
+}
 
 /**
  * Spec 0006 §4: a Droid or Claude Code MCP file. The shape, then the URL, header and root-escape rules of
@@ -135,7 +144,9 @@ export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; w
     if (typeof server.command === 'string' && /[/\\]/.test(server.command))
       at(errors)(
         'command',
-        staysInside(server.command.replace(PLUGIN_ROOT_PREFIX, '')) ? undefined : 'resolves outside the plugin root',
+        staysInside(belowRoot(server.command) ?? server.command.replace(/^\.[/\\]/, ''))
+          ? undefined
+          : 'resolves outside the plugin root',
       )
     if (Array.isArray(server.args) && server.args.some(escapesRoot))
       at(errors)('args', 'resolves outside the plugin root')

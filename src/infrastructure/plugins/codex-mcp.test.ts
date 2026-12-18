@@ -46,6 +46,26 @@ describe('0007-AC-6 Codex MCP validation (spec 0007 §4)', () => {
       {command: 'node', args: ['./../x'], cwd: '.'},
       at('s', 'args', 'resolves outside the plugin root'),
     ],
+    [
+      'an args value escaping the root with backslashes',
+      {command: 'node', args: ['${PLUGIN_ROOT}\\..\\outside.js']},
+      at('s', 'args', 'resolves outside the plugin root'),
+    ],
+    [
+      'an args value escaping a bare $PLUGIN_ROOT',
+      {command: 'node', args: ['$PLUGIN_ROOT/../outside.js']},
+      at('s', 'args', 'resolves outside the plugin root'),
+    ],
+    [
+      'a command escaping a bare $PLUGIN_ROOT',
+      {command: '$PLUGIN_ROOT/../outside'},
+      at('s', 'command', 'resolves outside the plugin root'),
+    ],
+    [
+      'a command escaping the root with backslashes',
+      {command: '${PLUGIN_ROOT}\\bin\\..\\..\\outside'},
+      at('s', 'command', 'resolves outside the plugin root'),
+    ],
   ])('rejects %s, naming .mcp.json', (_label, server, error) => {
     expect(check({s: server}).errors).toEqual([error])
   })
@@ -60,6 +80,15 @@ describe('0007-AC-6 Codex MCP validation (spec 0007 §4)', () => {
     expect(checkNativeMcp('.mcp.json', {mcpServers: {s: {command: 'node', args: [`${root}/a/../b`]}}}).errors).toEqual(
       [],
     )
+  })
+
+  it('accepts root-relative values in every spelling that stay inside the plugin', () => {
+    const inside = {
+      command: '$PLUGIN_ROOT/bin/server',
+      args: ['${PLUGIN_ROOT}\\lib\\..\\main.js', '$PLUGIN_ROOT/a', '$PLUGIN_ROOTS/../x', '--flag=../x'],
+    }
+    expect(check({s: inside}).errors).toEqual([])
+    expect(check({s: {command: '${PLUGIN_ROOT}\\bin\\server'}}).errors).toEqual([])
   })
 
   it('warns on a literal credential header, not on one that only references ${VAR} names', () => {

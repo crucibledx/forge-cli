@@ -117,15 +117,16 @@ function serverLines(server: Server, harness: PluginHarnessId): Array<[Line['sta
 function convertServer(server: Server, cwd: string | undefined, harness: PluginHarnessId): Server {
   const rooted = (value: string) =>
     rewriteCodexVariables(cwd !== undefined && value.startsWith('./') ? `${cwd}/${value.slice(2)}` : value)
+  // Object.fromEntries keeps a header or variable named __proto__ as an own property; assignment would not.
   const strings = (map: Record<string, string>) =>
     Object.fromEntries(Object.entries(map).map(([key, value]) => [key, rewriteCodexVariables(value)]))
-  const headers: Record<string, string> = strings((server.http_headers as Record<string, string> | undefined) ?? {})
+  const headers = Object.entries((server.http_headers as Record<string, string> | undefined) ?? {})
   const scopes = server.scopes as string[] | undefined
   if (harness === H.CLAUDE_CODE) {
     if (typeof server.bearer_token_env_var === 'string')
-      headers.Authorization = `Bearer \${${server.bearer_token_env_var}}`
+      headers.push(['Authorization', `Bearer \${${server.bearer_token_env_var}}`])
     for (const [header, variable] of Object.entries((server.env_http_headers as Record<string, string>) ?? {}))
-      headers[header] = `\${${variable}}`
+      headers.push([header, `\${${variable}}`])
   }
   const out: Server = {type: typeof server.command === 'string' ? 'stdio' : 'http'}
   if (typeof server.command === 'string') out.command = rooted(server.command)
@@ -133,8 +134,8 @@ function convertServer(server: Server, cwd: string | undefined, harness: PluginH
   if (server.env !== undefined) out.env = strings(server.env as Record<string, string>)
   if (cwd !== undefined) out.cwd = cwd
   if (typeof server.url === 'string') out.url = rewriteCodexVariables(server.url)
-  if (Object.keys(headers).length) out.headers = headers
-  if (harness === H.CLAUDE_CODE && scopes?.length) out.oauth = {scopes: scopes.join(' ')}
+  if (headers.length) out.headers = strings(Object.fromEntries(headers))
+  if (harness === H.CLAUDE_CODE && scopes?.length) out.oauth = {scopes: rewriteCodexVariables(scopes.join(' '))}
   return out
 }
 
@@ -159,7 +160,8 @@ export interface CodexMcp {
 export function convertCodexMcp(path: string, json: unknown, harness: PluginHarnessId): CodexMcp {
   const map = serverMap(path, json)
   if (typeof map === 'string') return {servers: {}, lines: [], errors: [map]}
-  const result: CodexMcp = {servers: {}, lines: [], errors: []}
+  // Server names are user keys: a null prototype keeps one named __proto__ or constructor as an own property.
+  const result: CodexMcp = {servers: Object.create(null) as Record<string, Server>, lines: [], errors: []}
   for (const [name, server] of Object.entries(map)) {
     const report = (field: string, message: string) =>
       result.errors.push(`${path}/mcpServers/${name}${field && `/${field}`}: ${message}`)
