@@ -1,3 +1,5 @@
+import {convertCodexMcp, PLUGIN_HARNESS_IDS} from '@domain/plugins'
+
 interface StdioServer {
   type: 'stdio'
   command: string
@@ -102,12 +104,40 @@ export function checkMcpServers(path: string, config: McpConfig): string[] {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const PLUGIN_ROOT_PREFIX = /^(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$\{DROID_PLUGIN_ROOT\}|\.\/)/
+/** The plugin root variable where a value starts: braced, or bare and not part of a longer name. */
+const ROOT_VARIABLE = /^(?:\$\{(?:CLAUDE|DROID)_PLUGIN_ROOT\}|\$(?:CLAUDE|DROID)_PLUGIN_ROOT(?![A-Za-z0-9_]))/
+/** A credential header that only names environment variables, after an optional auth scheme: no secret in the file. */
+const VARIABLE_ONLY = /^(?:[A-Za-z][A-Za-z0-9-]* +)?(?:\$\{[A-Za-z_][A-Za-z0-9_]*\})+$/
+
+/**
+ * The rest of `value` after a leading plugin root variable; `undefined` when it does not start with one, and `null`
+ * when text other than `/` or `\` follows the variable: `${CLAUDE_PLUGIN_ROOT}./../x` expands to a sibling of the root
+ * (`<root>.`), never a path below it.
+ */
+const belowRoot = (value: string): string | null | undefined => {
+  const root = ROOT_VARIABLE.exec(value)
+  if (!root) return undefined
+  const rest = value.slice(root[0].length)
+  return rest === '' || /^[/\\]/.test(rest) ? rest : null
+}
+
+/** A value starting with the plugin root that leaves it, as `./../x` does once a Codex `cwd` is joined. */
+const escapesRoot = (value: unknown) => {
+  const rest = typeof value === 'string' ? belowRoot(value) : undefined
+  return rest === null || (rest !== undefined && !staysInside(rest))
+}
+
+/** A command that is a path, root-relative or `./`-relative, and leaves the plugin root. */
+const commandEscapes = (command: string) => {
+  const rest = belowRoot(command)
+  if (rest !== undefined) return escapesRoot(command)
+  return /[/\\]/.test(command) && !staysInside(command.replace(/^\.[/\\]/, ''))
+}
 
 /**
  * Spec 0006 §4: a Droid or Claude Code MCP file. The shape, then the URL, header and root-escape rules of
  * `checkMcpServers`; native formats pass `args` separately and infer the transport, so neither the single-token nor
- * the `type` rule applies, and a credential header warns.
+ * the `type` rule applies, and a credential header warns unless it only references `${VAR}` names (spec 0007 §4).
  */
 export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; warnings: string[]} {
   const [errors, warnings] = [[] as string[], [] as string[]]
@@ -123,13 +153,37 @@ export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; w
       at(errors)('', 'must be an object with a string "command" or a string "url"')
       continue
     }
-    if (typeof server.command === 'string' && /[/\\]/.test(server.command))
-      at(errors)(
-        'command',
-        staysInside(server.command.replace(PLUGIN_ROOT_PREFIX, '')) ? undefined : 'resolves outside the plugin root',
-      )
+    if (typeof server.command === 'string' && commandEscapes(server.command))
+      at(errors)('command', 'resolves outside the plugin root')
+    if (Array.isArray(server.args) && server.args.some(escapesRoot))
+      at(errors)('args', 'resolves outside the plugin root')
+    if (escapesRoot(server.cwd)) at(errors)('cwd', 'resolves outside the plugin root')
     if (typeof server.url === 'string') at(errors)('url', urlError(server.url))
-    if (isObject(server.headers)) checkHeaders(server.headers, at(errors), at(warnings))
+    if (isObject(server.headers)) {
+      const headers = server.headers
+      const credential: Report = (field, message) => {
+        const value = headers[field.slice('headers/'.length)]
+        if (!(typeof value === 'string' && VARIABLE_ONLY.test(value))) at(warnings)(field, message)
+      }
+      checkHeaders(headers, at(errors), credential)
+    }
   }
   return {errors, warnings}
+}
+
+/**
+ * Spec 0007 §4: a Codex MCP file, converted for each harness, then each result checked as that harness's
+ * `.mcp.json`. Both harnesses share the shape errors, so every message appears once.
+ */
+export function checkCodexMcp(path: string, raw: unknown): {errors: string[]; warnings: string[]} {
+  const [errors, warnings] = [new Set<string>(), new Set<string>()]
+  for (const harness of PLUGIN_HARNESS_IDS) {
+    const converted = convertCodexMcp(path, raw, harness)
+    converted.errors.forEach((error) => errors.add(error))
+    if (converted.errors.length) continue
+    const check = checkNativeMcp(path, {mcpServers: converted.servers})
+    check.errors.forEach((error) => errors.add(error))
+    check.warnings.forEach((warning) => warnings.add(warning))
+  }
+  return {errors: [...errors], warnings: [...warnings]}
 }

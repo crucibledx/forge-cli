@@ -133,7 +133,7 @@ describe('0007 AC-2 Codex manifests (spec 0007 §2)', () => {
 describe('0007 AC-2 and AC-3 Codex packages', () => {
   const dir = useTmpDir('native-codex')
 
-  it('reports native-codex per harness: dropped fields, the nested skill, the interim hook and MCP drops', () => {
+  it('reports native-codex per harness: dropped fields, the nested skill, the interim hook drop and the MCP lines', () => {
     const check = checkPluginFiles(fixtureFiles(NATIVE_CODEX_DIR), {name: 'native-codex'})
     expect(check.errors).toEqual([])
     expect(check.pkg?.manifest).toMatchObject({name: 'native-codex', version: '1.2.0'})
@@ -144,12 +144,30 @@ describe('0007 AC-2 and AC-3 Codex packages', () => {
       'dropped manifest interface: manifest field "interface": Codex display fields are not delivered',
       'dropped manifest codexSecurity: manifest field "codexSecurity" is not delivered',
       'dropped hook hooks/hooks.json: Codex hooks are delivered from the next release',
-      'dropped mcp .mcp.json: Codex MCP servers are delivered from the next release',
     ]
     const skill =
       'approximated skill skills/hello/deep/SKILL.md: Droid and Claude Code load only skills/<name>/SKILL.md; this skill ships as a file of skill hello'
-    expect(lines('claude-code')).toEqual([...shared, skill])
-    expect(lines('droid')).toEqual([...shared, skill])
+    const mcp = (harness: string) => [
+      `approximated mcp workspace: OAuth client for Codex not carried; ${harness} registers its own`,
+      'approximated mcp workspace: oauth.callback_port not carried',
+      'approximated mcp workspace: oauth_resource not carried',
+      `approximated mcp envvars: env_vars not carried; ${harness} starts the server with its own environment`,
+      'warning mcp filtered: enabled_tools not carried; every tool of the server is available',
+      'warning mcp filtered: disabled_tools not carried; every tool of the server is available',
+      'approximated mcp slow: startup_timeout_sec not carried',
+      'approximated mcp slow: startup_timeout_ms not carried',
+      'approximated mcp slow: tool_timeout_sec not carried',
+      'approximated mcp slow: required not carried',
+      'dropped mcp disabled: disabled in Codex',
+      'dropped mcp extra: experimental_feature not carried',
+    ]
+    expect(lines('claude-code')).toEqual([...shared, ...mcp('Claude Code'), skill])
+    const droidOnly = [
+      "warning mcp remote: bearer_token_env_var not carried; set the header in Droid's MCP settings",
+      "warning mcp remote: env_http_headers not carried; set the header in Droid's MCP settings",
+      "approximated mcp workspace: scopes not carried; Droid requests the server's scopes",
+    ]
+    expect(lines('droid')).toEqual([...shared, ...droidOnly, ...mcp('Droid'), skill])
   })
 
   it('names a nameless Codex manifest by its basename in validate, and fails an invalid basename', async () => {

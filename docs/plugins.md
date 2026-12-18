@@ -189,7 +189,7 @@ is written in:
 | `droids/<n>.md`                                                                                            | agent, both harnesses                                                                                                                          | Droid droid only (wins a name clash) | not delivered                                                                                                                      | droid            |
 | `mcp.json`                                                                                                 | MCP, both harnesses                                                                                                                            | Droid only                           | not delivered                                                                                                                      | droid            |
 | `agents/<n>.md`                                                                                            | Claude Code agent only                                                                                                                         | agent, both harnesses                | not delivered                                                                                                                      | claude-code      |
-| `.mcp.json`                                                                                                | Claude Code only                                                                                                                               | MCP, both harnesses                  | MCP in the `codex` dialect, reported `dropped` until Codex MCP servers are delivered                                               | claude-code      |
+| `.mcp.json`                                                                                                | Claude Code only                                                                                                                               | MCP, both harnesses                  | MCP, both harnesses, converted to their format (`codex` dialect)                                                                   | claude-code      |
 | `.lsp.json`                                                                                                | Claude Code only                                                                                                                               | LSP, Claude Code                     | not delivered                                                                                                                      | claude-code      |
 | anything else                                                                                              | asset; a reserved path that is not mapped (`monitors/`, nested `agents/<dir>/`, a non-`.md` file in `commands/`) is reported and not delivered | same                                 | same; `.app.json` is not delivered                                                                                                 | —                |
 
@@ -278,6 +278,10 @@ one report line per part Droid or Claude Code does not get as written (apps, dis
 skill), and the summary lines per harness. Paths Codex never loads, such as `agents/` and a root `hooks.json`, are
 listed and left out, so Droid and Claude Code do not load them either.
 
+`.mcp.json` is converted to each harness's format, and each server key that does not carry over gets a report line.
+A Codex OAuth client is registered for Codex only, so the first time you use a server that signs in with OAuth, sign
+in once in each harness.
+
 ### Known differences
 
 | Feature                                         | Droid                           | Claude Code                                   | What forge does                                                                                                                                                                                                                                                       |
@@ -300,8 +304,11 @@ listed and left out, so Droid and Claude Code do not load them either.
 
 From Codex:
 
-| Feature                         | Codex            | Droid / Claude Code           | What forge does                                |
-| ------------------------------- | ---------------- | ----------------------------- | ---------------------------------------------- |
-| Apps (`.app.json`), `interface` | Native           | None                          | `dropped`                                      |
-| Skills below another skill      | Loaded as skills | Only `skills/<name>/SKILL.md` | Shipped as files of the parent, `approximated` |
-| `agents/`, root `hooks.json`    | Not loaded       | Would load                    | Not delivered                                  |
+| Feature                                | Codex                     | Droid / Claude Code                             | What forge does                                    |
+| -------------------------------------- | ------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| Apps (`.app.json`), `interface`        | Native                    | None                                            | `dropped`                                          |
+| Skills below another skill             | Loaded as skills          | Only `skills/<name>/SKILL.md`                   | Shipped as files of the parent, `approximated`     |
+| `agents/`, root `hooks.json`           | Not loaded                | Would load                                      | Not delivered                                      |
+| MCP `oauth.client_id`                  | Codex's client            | Own client                                      | Not carried; sign in once per harness              |
+| MCP `env_vars`, timeouts, tool filters | Supported                 | Not in plugin MCP files                         | Not carried, named (tool filters warn)             |
+| MCP `cwd`                              | Joined to the plugin root | Plugin root (Claude Code); Droid not documented | `${CLAUDE_PLUGIN_ROOT}` form, `./` paths rewritten |
