@@ -2,6 +2,7 @@ import {
   CRUCIBLE_LOOP_GIT,
   HELLO_PLUGIN_V1,
   HELLO_PLUGIN_V2,
+  NATIVE_CODEX_GIT,
   VERSIONLESS_GIT_INSIDE,
   VERSIONLESS_GIT_OUTSIDE,
   VERSIONLESS_GIT_V1,
@@ -20,4 +21,5 @@ export const gitFixtures: ReadonlyArray<readonly [string, Readonly<Record<string
   ['fixture-versionless-v1', VERSIONLESS_GIT_V1],
   ['fixture-versionless-outside', VERSIONLESS_GIT_OUTSIDE],
   ['fixture-versionless-inside', VERSIONLESS_GIT_INSIDE],
+  ['fixture-native-codex', NATIVE_CODEX_GIT],
 ]

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "local": {
+      "command": "./scripts/start.sh",
+      "args": ["./mcp/server.js", "--data", "${PLUGIN_DATA}/notes"],
+      "cwd": "."
+    }
+  }
+}

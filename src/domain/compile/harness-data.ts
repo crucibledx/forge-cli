@@ -1,5 +1,5 @@
 import type {CompileHarnessOverride} from '../config/types'
-import type {PluginHarnessId} from '../plugins/types'
+import type {PluginDialect, PluginHarnessId} from '../plugins/types'
 import {PLUGIN_HARNESSES} from '../plugins/types'
 import type {ListingId} from './listing'
 import {LISTINGS} from './listing'
@@ -23,7 +23,7 @@ export interface NormalizeTable {
    */
   tools: Readonly<Record<string, string>> | null
   /** What a component written in another harness's dialect needs to load here (spec 0006 §5), by its dialect. */
-  dialects: Readonly<Partial<Record<PluginHarnessId, DialectTable>>>
+  dialects: Readonly<Partial<Record<PluginDialect, DialectTable>>>
 }
 
 /** A dialect's mapping onto this harness. A part left out maps nothing. */

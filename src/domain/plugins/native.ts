@@ -2,8 +2,18 @@ import {isAbsolute, join, relative} from 'node:path'
 
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import type {PluginComponent, PluginFile, PluginHarnessId, PluginLayout, PluginManifest, PluginPackage} from './types'
+import type {
+  NativeLayout,
+  PluginComponent,
+  PluginDialect,
+  PluginFile,
+  PluginHarnessId,
+  PluginLayout,
+  PluginManifest,
+  PluginPackage,
+} from './types'
 import {
+  CODEX_DIALECT,
   FORGE_NAMESPACE,
   PLUGIN_HARNESSES as H,
   PLUGIN_LAYOUTS as L,
@@ -15,8 +25,8 @@ export const MANIFEST_PATHS: Readonly<Record<PluginLayout, string>> = {
   [L.AGENT_PLUGINS]: 'plugin.json',
   [L.DROID]: '.factory-plugin/plugin.json',
   [L.CLAUDE_CODE]: '.claude-plugin/plugin.json',
+  [L.CODEX]: '.codex-plugin/plugin.json',
 }
-const CODEX_MANIFEST = '.codex-plugin/plugin.json'
 const CODEX_FILES = ['.codex-plugin', '.app.json']
 export const AGENT_PLUGINS_MCP_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
 /** Droid's root hooks file, read when `hooks/hooks.json` is absent and emitted as `hooks/hooks.json`. */
@@ -48,17 +58,26 @@ export const RESERVED_NAMES = new Set([
   '.lsp.json',
   'settings.json',
 ])
-/** Reserved names a native package never reports: metadata, tests, and the Codex files warned about on detection. */
+/**
+ * Reserved names a native package never reports: metadata, tests, and the Codex files warned about on detection. A
+ * Codex package reports the other manifests' folders, which Codex never reads, and reports `.app.json` itself.
+ */
 const SILENT_NAMES = new Set(['tests', '.claude-plugin', '.factory-plugin', ...CODEX_FILES])
+const CODEX_SILENT_NAMES = new Set(['tests', ...CODEX_FILES])
 
 export const NATIVE_MESSAGES = {
   noManifest:
-    'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or ' +
-    '.claude-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one of skills/, commands/, ' +
-    'agents/ or output-styles/',
-  codexLayout: `${CODEX_MANIFEST}: Codex plugin layouts are not read yet (forge-cli#138). A root plugin.json with extensions["com.openai"] is read today.`,
+    'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json, ' +
+    '.claude-plugin/plugin.json or .codex-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one ' +
+    'of skills/, commands/, agents/ or output-styles/',
   codexFiles: (path: string) => `${path}: Codex files are not delivered`,
-  ignoredManifest: (path: string) => `${path}: ignored, plugin.json is the manifest`,
+  ignoredManifest: (path: string, manifest = MANIFEST_PATHS[L.AGENT_PLUGINS]) =>
+    `${path}: ignored, ${manifest} is the manifest`,
+  codexApps: '.app.json: Codex apps (connectors) are not delivered',
+  codexEmptyHooks: 'hooks/: not delivered; the manifest\'s empty "hooks" replaces it',
+  codexSkillGroup: (root: string) =>
+    `${root}/: has no SKILL.md, so Droid and Claude Code would not load the skills below it. ` +
+    'Move each skill up to skills/<name>/ in a fork or local copy.',
   conflict: (field: string, a: unknown, b: unknown) => {
     const shown = (value: unknown) =>
       value === undefined && field === 'version' ? 'missing' : JSON.stringify(value ?? null)
@@ -119,21 +138,38 @@ const BARE_COMPONENT_DIRS = ['skills', 'commands', 'agents', 'output-styles']
 export function readPluginLayout(paths: readonly string[], dirs: readonly string[] = []): LayoutResult {
   const hasDir = (dir: string) => dirs.includes(dir) || paths.some((path) => path.startsWith(`${dir}/`))
   const present = new Set(paths)
-  const warnings = CODEX_FILES.filter((name) => paths.some((path) => path === name || path.startsWith(`${name}/`)))
-    .map((name) => (name.includes('.json') ? name : `${name}/`))
-    .map(M.codexFiles)
+  const codexManifest = MANIFEST_PATHS[L.CODEX]
+  /** The Codex files next to `manifest`, which wins: a Codex manifest is ignored, other Codex files not delivered. */
+  const codexWarnings = (manifest: string) =>
+    CODEX_FILES.filter((name) => paths.some((path) => path === name || path.startsWith(`${name}/`))).map((name) =>
+      name === '.app.json'
+        ? M.codexFiles(name)
+        : present.has(codexManifest)
+          ? M.ignoredManifest(codexManifest, manifest)
+          : M.codexFiles(`${name}/`),
+    )
   // Droid never renames a package that has .factory-plugin/, so with both native manifests the layout is droid.
   const natives = [L.DROID, L.CLAUDE_CODE].filter((layout) => present.has(MANIFEST_PATHS[layout]))
   if (present.has(MANIFEST_PATHS[L.AGENT_PLUGINS]))
     return {
       layout: L.AGENT_PLUGINS,
       manifestPath: MANIFEST_PATHS[L.AGENT_PLUGINS],
-      warnings: [...natives.map((layout) => M.ignoredManifest(MANIFEST_PATHS[layout])), ...warnings],
+      warnings: [
+        ...natives.map((layout) => M.ignoredManifest(MANIFEST_PATHS[layout])),
+        ...codexWarnings(MANIFEST_PATHS[L.AGENT_PLUGINS]),
+      ],
     }
-  if (natives.length) return {layout: natives[0], manifestPath: MANIFEST_PATHS[natives[0]], warnings}
-  if (present.has(CODEX_MANIFEST)) return {error: M.codexLayout}
-  const bare = !hasDir('.claude-plugin') && !hasDir('.factory-plugin') && BARE_COMPONENT_DIRS.some(hasDir)
-  return bare ? {layout: L.CLAUDE_CODE, manifestPath: null, warnings} : {error: M.noManifest}
+  if (natives.length)
+    return {
+      layout: natives[0],
+      manifestPath: MANIFEST_PATHS[natives[0]],
+      warnings: codexWarnings(MANIFEST_PATHS[natives[0]]),
+    }
+  if (present.has(codexManifest)) return {layout: L.CODEX, manifestPath: codexManifest, warnings: []}
+  const bare = ['.claude-plugin', '.factory-plugin', '.codex-plugin'].every((dir) => !hasDir(dir))
+  return bare && BARE_COMPONENT_DIRS.some(hasDir)
+    ? {layout: L.CLAUDE_CODE, manifestPath: null, warnings: codexWarnings('')}
+    : {error: M.noManifest}
 }
 
 /**
@@ -195,33 +231,72 @@ export interface NativeManifestRules {
   semver: RegExp
 }
 
+/** Spec 0007 §2: Codex's legacy manifest keys. Only the default component locations are read. */
+const CODEX_METADATA = new Set(['$schema', 'author', 'homepage', 'repository', 'license', 'keywords'])
+const CODEX_COMPONENT_KEYS: Readonly<Record<string, {kind: string; defaults: string[]}>> = {
+  skills: COMPONENT_KEYS.skills,
+  commands: COMPONENT_KEYS.commands,
+  mcpServers: {kind: 'MCP servers', defaults: ['.mcp.json']},
+  hooks: {kind: 'hooks', defaults: ['hooks/hooks.json']},
+}
+const CODEX_DROPPED: Readonly<Record<string, string>> = {
+  apps: 'Codex apps (connectors) are not delivered',
+  interface: 'Codex display fields are not delivered',
+  agents: 'Codex does not read it',
+  lspServers: 'Codex does not read it',
+  outputStyles: 'Codex does not read it',
+}
+
+/** A manifest `hooks` value that declares no hooks; Codex then ignores `hooks/hooks.json` (spec 0007 §2). */
+export const isEmptyHooks = (value: unknown) =>
+  (Array.isArray(value) && value.length === 0) || (isObject(value) && Object.keys(value).length === 0)
+
+/** The name of a package whose manifest has none: its `plugins[].name` or directory, shown in errors as `label`. */
+export interface NativeManifestOptions {
+  layout?: NativeLayout
+  name?: string
+  label?: string
+}
+
 /**
  * Spec 0006 §2: a Droid or Claude Code manifest read as 0003's manifest plus the fields passed to Claude Code. A
- * manifest without a `version` key gets the version synthesized from `contentHash`.
+ * manifest without a `version` key gets the version synthesized from `contentHash`. Spec 0007 §2: a Codex manifest
+ * is read with its own key table, a trimmed `version`, and an absent or empty `name` taken from `options.name`.
  */
 export function parseNativeManifest(
   path: string,
   raw: unknown,
   rules: NativeManifestRules,
   contentHash: string,
+  {layout = L.CLAUDE_CODE, name: fallback, label = fallback}: NativeManifestOptions = {},
 ): {manifest?: PluginManifest; errors: string[]} {
   if (!isObject(raw)) return {errors: [`${path}: must contain a JSON object`]}
+  const codex = layout === L.CODEX
   const errors: string[] = []
   const passThrough: Record<string, unknown> = {}
-  const droppedFields: string[] = []
-  const {name, version, description} = raw
+  const droppedFields: NonNullable<PluginManifest['droppedFields']> = []
+  const {description} = raw
+  const unnamed = codex && (raw.name === undefined || raw.name === '')
+  const name = unnamed ? fallback : raw.name
+  const version = codex && typeof raw.version === 'string' ? raw.version.trim() : raw.version
   const synthesized = !Object.hasOwn(raw, 'version')
-  if (typeof name !== 'string' || !rules.name.test(name) || name.length > rules.nameMax) errors.push(M.name(path, name))
+  if (typeof name !== 'string' || !rules.name.test(name) || name.length > rules.nameMax)
+    errors.push(M.name(unnamed ? (label ?? '.') : path, name))
   if (!synthesized && (typeof version !== 'string' || !rules.semver.test(version)))
-    errors.push(M.version(path, version))
+    errors.push(M.version(path, raw.version))
   for (const [key, value] of Object.entries(raw)) {
-    if (['name', 'version', 'description'].includes(key) || METADATA.has(key)) continue
+    if (['name', 'version', 'description'].includes(key)) continue
+    if (codex) {
+      codexField(path, key, value, errors, droppedFields)
+      continue
+    }
+    if (METADATA.has(key)) continue
     const component = Object.hasOwn(COMPONENT_KEYS, key) ? COMPONENT_KEYS[key] : undefined
     if (PASS_THROUGH.has(key) || (key === 'lspServers' && isObject(value))) passThrough[key] = value
     else if (component && !atDefault(value, component.defaults))
       errors.push(M.componentPaths(path, key, value, component.kind, `./${component.defaults[0]}`))
     else if (key === 'dependencies') errors.push(M.dependencies(path))
-    else if (!component) droppedFields.push(key)
+    else if (!component) droppedFields.push({field: key})
   }
   if (errors.length) return {errors}
   return {
@@ -238,12 +313,35 @@ export function parseNativeManifest(
   }
 }
 
+/** One Codex manifest field (spec 0007 §2): metadata, a default component location, an error or a dropped field. */
+function codexField(
+  path: string,
+  key: string,
+  value: unknown,
+  errors: string[],
+  droppedFields: NonNullable<PluginManifest['droppedFields']>,
+) {
+  if (CODEX_METADATA.has(key)) return
+  const component = Object.hasOwn(CODEX_COMPONENT_KEYS, key) ? CODEX_COMPONENT_KEYS[key] : undefined
+  if (component) {
+    const hooksList = key === 'hooks' && Array.isArray(value) && value.length > 1
+    const accepted = (key === 'hooks' && isEmptyHooks(value)) || (!hooksList && atDefault(value, component.defaults))
+    if (!accepted) errors.push(M.componentPaths(path, key, value, component.kind, `./${component.defaults[0]}`))
+  } else if (key === 'dependencies') errors.push(M.dependencies(path))
+  else
+    droppedFields.push(
+      Object.hasOwn(CODEX_DROPPED, key)
+        ? {field: key, detail: `manifest field "${key}": ${CODEX_DROPPED[key]}`}
+        : {field: key},
+    )
+}
+
 export interface NativeSlot {
   kind: ComponentKind
   name: string
   root: string
   origin: string
-  dialect?: PluginHarnessId
+  dialect?: PluginDialect
   /** The package path the file is emitted under, when it differs from its on-disk path. */
   path?: string
 }
@@ -252,17 +350,32 @@ export interface NativeContext {
   paths: ReadonlySet<string>
   /** `mcp.json` declares the Agent Plugins `$schema`: it is Agent Plugins MCP, without a dialect. */
   schemaMcp: boolean
+  /** Codex manifest facts the path mapping needs (spec 0007 §3): it has `apps`, its `hooks` is empty. */
+  codex?: {apps: boolean; noHooks: boolean}
 }
 
-export function nativeContext(files: readonly PluginFile[]): NativeContext {
-  const mcp = files.find((file) => file.path === 'mcp.json')
-  let schemaMcp = false
+/** A package file parsed as JSON, `undefined` when absent or not JSON (validation reports that). */
+function jsonOf(files: readonly PluginFile[], path: string): unknown {
+  const file = files.find((candidate) => candidate.path === path)
   try {
-    schemaMcp = !!mcp && JSON.parse(new TextDecoder().decode(mcp.content)).$schema === AGENT_PLUGINS_MCP_SCHEMA
+    return file && JSON.parse(new TextDecoder().decode(file.content))
   } catch {
-    // Not JSON: validation reports it.
+    return undefined
   }
-  return {paths: new Set(files.map((file) => file.path)), schemaMcp}
+}
+
+export function nativeContext(files: readonly PluginFile[], layout?: NativeLayout): NativeContext {
+  const mcp = jsonOf(files, 'mcp.json')
+  const context = {
+    paths: new Set(files.map((file) => file.path)),
+    schemaMcp: isObject(mcp) && mcp.$schema === AGENT_PLUGINS_MCP_SCHEMA,
+  }
+  if (layout !== L.CODEX) return context
+  const manifest = jsonOf(files, MANIFEST_PATHS[L.CODEX])
+  const codex = isObject(manifest)
+    ? {apps: Object.hasOwn(manifest, 'apps'), noHooks: isEmptyHooks(manifest.hooks)}
+    : {apps: false, noHooks: false}
+  return {...context, codex}
 }
 
 const MARKDOWN_KINDS: Readonly<Record<string, ComponentKind>> = {commands: K.COMMAND, 'output-styles': K.OUTPUT_STYLE}
@@ -275,9 +388,10 @@ const MARKDOWN_KINDS: Readonly<Record<string, ComponentKind>> = {commands: K.COM
  */
 export function nativeSlot(
   path: string,
-  layout: PluginHarnessId,
+  layout: NativeLayout,
   context: NativeContext,
 ): NativeSlot | string | undefined {
+  if (layout === L.CODEX) return codexSlot(path, context)
   const parts = path.split('/')
   const [top, second] = parts
   const markdown = parts.length === 2 && second.endsWith('.md')
@@ -316,8 +430,31 @@ export function nativeSlot(
   if (RESERVED_NAMES.has(top) && !SILENT_NAMES.has(top)) return M.notDelivered(path, layout)
 }
 
-/** A file of a native package that is never shipped as an asset. */
-export const isNativeOnly = (path: string, layout: PluginLayout) => layout === L.DROID && path === DROID_ROOT_HOOKS
+/**
+ * Spec 0007 §3: a Codex package delivers what Codex loads (skills, commands, hooks, `.mcp.json`), all in the forge
+ * layer, and nothing Codex ignores: delivering `agents/` or a root `hooks.json` would make Droid or Claude Code load
+ * what Codex never runs.
+ */
+function codexSlot(path: string, context: NativeContext): NativeSlot | string | undefined {
+  const parts = path.split('/')
+  const [top, second] = parts
+  if (top === 'skills' && parts.length >= 3) return {kind: K.SKILL, name: second, root: `skills/${second}`, origin: ''}
+  if (top === 'commands' && parts.length === 2 && second.endsWith('.md'))
+    return {kind: K.COMMAND, name: second.slice(0, -3), root: path, origin: FORGE_NAMESPACE}
+  if (top === 'hooks' && parts.length > 1)
+    return context.codex?.noHooks
+      ? M.codexEmptyHooks
+      : {kind: K.HOOK, name: 'hooks', root: 'hooks', origin: FORGE_NAMESPACE, dialect: CODEX_DIALECT}
+  if (path === '.mcp.json')
+    return {kind: K.MCP, name: K.MCP, root: path, origin: FORGE_NAMESPACE, dialect: CODEX_DIALECT}
+  if (path === '.app.json') return context.codex?.apps ? undefined : M.codexApps
+  if (path === DROID_ROOT_HOOKS || (RESERVED_NAMES.has(top) && !CODEX_SILENT_NAMES.has(top)))
+    return M.notDelivered(path, L.CODEX)
+}
+
+/** A file of a native package that is never shipped as an asset: a root `hooks.json` (spec 0006 §3, 0007 §3). */
+export const isNativeOnly = (path: string, layout: PluginLayout) =>
+  (layout === L.DROID || layout === L.CODEX) && path === DROID_ROOT_HOOKS
 
 const delivers = (pkg: PluginPackage, harness: PluginHarnessId, path: string) =>
   pkg.components[harness].some((component: PluginComponent) =>
@@ -337,7 +474,7 @@ interface Remap {
   /** The path a file is emitted as. */
   target?: string
 }
-const REMAPS: Readonly<Record<PluginHarnessId, readonly Remap[]>> = {
+const REMAPS: Readonly<Record<NativeLayout, readonly Remap[]>> = {
   [H.DROID]: [
     {path: 'droids', agents: [H.DROID, H.CLAUDE_CODE]},
     {path: 'agents', agents: [H.CLAUDE_CODE, H.DROID]},
@@ -349,6 +486,7 @@ const REMAPS: Readonly<Record<PluginHarnessId, readonly Remap[]>> = {
     {path: 'droids', agents: [H.DROID, H.CLAUDE_CODE]},
     {path: 'mcp.json', target: '.mcp.json'},
   ],
+  [L.CODEX]: [],
 }
 const AGENT_NAMES: Readonly<Record<PluginHarnessId, string>> = {
   [H.DROID]: 'Droid droids',

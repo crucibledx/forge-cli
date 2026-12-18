@@ -1,0 +1,25 @@
+{
+  "name": "native-codex",
+  "version": " 1.2.0 ",
+  "description": "Every Codex plugin path forge reads (spec 0007 §2–§4).",
+  "author": {
+    "name": "Crucible DX"
+  },
+  "homepage": "https://example.com/native-codex",
+  "repository": "https://example.com/native-codex.git",
+  "license": "MIT",
+  "keywords": ["fixture"],
+  "skills": "./skills/",
+  "commands": "./commands/",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json",
+  "apps": "./.app.json",
+  "interface": {
+    "displayName": "Native Codex",
+    "shortDescription": "Fixture",
+    "logo": "./.codex-plugin/assets/logo.svg"
+  },
+  "codexSecurity": {
+    "review": true
+  }
+}
