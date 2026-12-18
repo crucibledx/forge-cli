@@ -56,14 +56,105 @@ function drain(stream: ReadableStream<Uint8Array>) {
   return {done, cancel: () => reader.cancel().catch(() => {})}
 }
 
+export interface WindowsProcess {
+  pid: number
+  parent: number
+  /** Creation time, epoch milliseconds. */
+  created: number
+}
+
+/** Every process on a Windows machine, with its parent and creation time; empty when the listing fails. */
+async function windowsProcesses(): Promise<WindowsProcess[]> {
+  const listing = Bun.spawn(
+    [
+      'powershell.exe',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToFileTimeUtc())" }',
+    ],
+    {stdin: 'ignore', stdout: 'pipe', stderr: 'ignore'},
+  )
+  const timer = setTimeout(() => listing.kill(), WINDOWS_LISTING_TIMEOUT_MS)
+  try {
+    const text = await new Response(listing.stdout).text()
+    return text.split(/\r?\n/).flatMap((line) => {
+      const [pid, parent, fileTime] = line.trim().split(' ').map(Number)
+      // FILETIME counts 100 ns intervals since 1601-01-01.
+      return Number.isInteger(pid) && Number.isInteger(parent) && Number.isFinite(fileTime)
+        ? [{pid, parent, created: fileTime / 10_000 - 11_644_473_600_000}]
+        : []
+    })
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const WINDOWS_LISTING_TIMEOUT_MS = 15_000
+
+/**
+ * The live processes descended from `roots` that started at or after `since`. A root may already have exited: its
+ * children still name it as their parent. The `since` bound keeps out an older process whose parent PID was reused.
+ */
+export function windowsDescendants(
+  processes: readonly WindowsProcess[],
+  roots: readonly number[],
+  since: number,
+): WindowsProcess[] {
+  const candidates = processes.filter((each) => each.created >= since)
+  const parents = new Set(roots)
+  const found = new Map<number, WindowsProcess>()
+  for (let grew = true; grew;) {
+    grew = false
+    for (const each of candidates)
+      if (!found.has(each.pid) && parents.has(each.parent)) {
+        found.set(each.pid, each)
+        parents.add(each.pid)
+        grew = true
+      }
+  }
+  return [...found.values()]
+}
+
+/**
+ * Windows has no process groups, and `taskkill /T` walks the tree from a live leader only. When the leader exits while
+ * a descendant still holds its pipes, the tree is recorded right then, while it is most intact; at the deadline every
+ * recorded process still running (same PID and creation time) and every descendant of the leader or of a recorded
+ * process is killed. A descendant whose parent exited before the leader did is out of reach.
+ */
+function windowsTree(proc: Bun.Subprocess, since: number, drained: Promise<unknown>) {
+  let recorded: Promise<WindowsProcess[]> = Promise.resolve([])
+  void proc.exited.then(async () => {
+    const open = await Promise.race([drained.then(() => false), Bun.sleep(100).then(() => true)])
+    if (open) recorded = windowsProcesses().then((list) => windowsDescendants(list, [proc.pid], since))
+  })
+  return async () => {
+    const before = await recorded
+    const now = await windowsProcesses()
+    const still = now.filter((each) => before.some((old) => old.pid === each.pid && old.created === each.created))
+    const pids = new Set([
+      ...still.map((each) => each.pid),
+      ...windowsDescendants(now, [proc.pid, ...before.map((each) => each.pid)], since).map((each) => each.pid),
+    ])
+    const targets = [...(proc.exitCode === null ? [proc.pid] : []), ...pids]
+    if (targets.length)
+      Bun.spawnSync(['taskkill', '/F', '/T', ...targets.flatMap((pid) => ['/pid', String(pid)])], {
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
+  }
+}
+
 /**
  * Ends the command and everything it started. On POSIX it leads its own process group, so the group signal also
- * reaches a descendant whose parent already exited; Windows has no groups, so `taskkill /T` ends the tree.
+ * reaches a descendant whose parent already exited; on Windows `killWindowsTree` does the same from its records.
  */
-function killTree(proc: Bun.Subprocess): void {
+async function killTree(proc: Bun.Subprocess, killWindowsTree?: () => Promise<void>): Promise<void> {
   try {
     if (process.platform !== 'win32') process.kill(-proc.pid, 'SIGKILL')
-    else Bun.spawnSync(['taskkill', '/pid', String(proc.pid), '/T', '/F'], {stdout: 'ignore', stderr: 'ignore'})
+    else await killWindowsTree?.()
   } catch {
     // The group is already gone.
   }
@@ -76,6 +167,7 @@ function killTree(proc: Bun.Subprocess): void {
  * sync. Once `timeoutMs` passes, the process tree is killed and its pipes abandoned.
  */
 export async function runDroid(path: string, args: readonly string[], timeoutMs: number): Promise<DroidRun> {
+  const since = Date.now()
   const proc = Bun.spawn([path, ...args], {
     stdin: 'ignore',
     stdout: 'pipe',
@@ -84,13 +176,15 @@ export async function runDroid(path: string, args: readonly string[], timeoutMs:
   })
   const stdout = drain(proc.stdout)
   const stderr = drain(proc.stderr)
+  const killWindowsTree =
+    process.platform === 'win32' ? windowsTree(proc, since, Promise.all([stdout.done, stderr.done])) : undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const expired = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), timeoutMs)))
   const finished = Promise.all([proc.exited, stdout.done, stderr.done])
   const winner = await Promise.race([finished, expired])
   clearTimeout(timer)
   if (winner === 'timeout') {
-    killTree(proc)
+    await killTree(proc, killWindowsTree)
     finished.catch(() => {})
     await Promise.all([stdout.cancel(), stderr.cancel()])
     return {outcome: COMMAND_OUTCOMES.TIMED_OUT, exitCode: null, stdout: '', stderr: ''}
