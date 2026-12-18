@@ -362,7 +362,11 @@ describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
 describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
   const CODEX_LAYOUT = '  layout: codex (.codex-plugin/plugin.json), read in place'
   const LINES = [
-    'dropped hook hooks/hooks.json: Codex hooks are delivered from the next release',
+    'dropped hook Notification: Codex does not run Notification hooks',
+    'dropped hook PostToolUse/update_plan: no Droid tool matches',
+    'approximated hook SubagentStart/worker: Claude Code tests this matcher against agent_type, Codex against ' +
+      'codex_agent_type',
+    'approximated file scripts/start.sh: references $PLUGIN_ROOT, which Claude Code does not set; not rewritten',
     'approximated mcp workspace: oauth.callback_port not carried',
     'dropped mcp disabled: disabled in Codex',
     'approximated skill skills/hello/deep/SKILL.md: Droid and Claude Code load only skills/<name>/SKILL.md; this ' +
@@ -374,6 +378,8 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
     'README.md',
     'assets/notes.txt',
     'commands/greet.md',
+    'hooks/check.sh',
+    'hooks/hooks.json',
     'mcp/server.js',
     'scripts/start.sh',
     'skills/hello/SKILL.md',
@@ -392,7 +398,12 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
       '  Portability for claude-code:',
     ])
     for (const line of LINES) expect(result.output).toContain(`    ${line}`)
+    const summary = (harness: string) =>
+      `${harness}: 1 skill (1 approximated), 1 command, 1 hook (1 approximated, 1 dropped), 1 MCP config ` +
+      '(1 approximated, 1 dropped, 1 warning), 3 manifest fields dropped'
+    expect(lines.filter(Boolean).slice(-2)).toEqual([`  ${summary('claude-code')}`, `  ${summary('droid')}`])
     const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', NATIVE_CODEX_DIR, '--json'])).stdout)
+    expect(json.summary).toEqual([summary('claude-code'), summary('droid')])
     expect(json).toMatchObject({
       valid: true,
       name: 'native-codex',
@@ -551,6 +562,11 @@ describe('docs/plugins.md Codex plugin sources (0007 AC-11)', () => {
       '| MCP `env_vars`, timeouts, tool filters | Supported | Not in plugin MCP files | Not carried, named (tool filters warn) |',
       '| MCP `cwd` | Joined to the plugin root | Plugin root (Claude Code); Droid not documented | ' +
         '`${CLAUDE_PLUGIN_ROOT}` form, `./` paths rewritten |',
+      '| Hook trust review | Required before plugin hooks run | Runs on install | Docs only: review `hooks/` before ' +
+        'syncing |',
+      '| `apply_patch` matcher | File edits | `Edit\\|Write` (Droid also `ApplyPatch`) | Mapped (compile on) |',
+      '| `PreModelRequest`, `PostModelRequest` | Supported | None | `dropped` |',
+      '| `mcp_tool` handler | Supported | Claude Code only | Kept for Claude Code (`approximated`), `dropped` for Droid |',
     ])
       expect(doc).toContain(text)
     expect(doc).not.toContain('not read yet (#138)')

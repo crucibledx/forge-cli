@@ -96,8 +96,11 @@ export const PORTABILITY_STATUSES = {
 export type PortabilityStatus = (typeof PORTABILITY_STATUSES)[keyof typeof PORTABILITY_STATUSES]
 
 export interface PortabilityEntry {
-  /** `manifest` for a manifest field, `name` set to the field (spec 0006 §2). */
-  kind: ComponentKind | 'manifest'
+  /**
+   * `manifest` for a manifest field, `name` set to the field (spec 0006 §2); `file` for a package asset, `name` set to
+   * its path (spec 0007 §5).
+   */
+  kind: ComponentKind | 'manifest' | 'file'
   name: string
   status: PortabilityStatus
   detail: string

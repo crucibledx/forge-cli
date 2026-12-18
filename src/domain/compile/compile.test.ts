@@ -397,10 +397,12 @@ describe('COMPILER_VERSION guard (spec 0005 §5)', () => {
       expect.stringMatching(/^1\.0\.0\+vendor\.1\.c\.[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0\+c\.[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0\+c\.[0-9a-f]{8}$/),
+      expect.stringMatching(/^1\.0\.0\+c\.[0-9a-f]{8}$/),
     ])
     expect(harnesses['claude-code'].stamped.map((entry) => entry.version)).toEqual([
       expect.stringMatching(/^2\.1\.0-c-[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}\+vendor\.1$/),
+      expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}$/),
       expect.stringMatching(/^1\.0\.0-c-[0-9a-f]{8}$/),
     ])

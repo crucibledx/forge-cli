@@ -2,10 +2,12 @@ import {describe, expect, it} from 'bun:test'
 
 import {fixtureFiles, NATIVE_CODEX_DIR} from '@e2e/fixtures/plugin-packages'
 
+import {codexHooksFor} from './dialect'
 import {emitClaude} from './emit'
 import {emitFactory} from './emit/factory'
 import {layoutLines, NATIVE_MESSAGES as M, readPluginLayout} from './native'
 import {buildPluginPackage, layerComponents} from './package'
+import {portabilityReport} from './portability'
 import type {PluginFile, PluginPackage} from './types'
 
 const encoder = new TextEncoder()
@@ -120,7 +122,7 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
     ])
   })
 
-  it('ships skills (the nested SKILL.md inside its parent), commands, scripts and assets byte for byte', () => {
+  it('ships skills (the nested SKILL.md inside its parent), commands, hook scripts, scripts and assets byte for byte', () => {
     for (const [harness, tree] of Object.entries(trees(pkg))) {
       expect([harness, tree.map((f) => f.path)]).toEqual([
         harness,
@@ -130,6 +132,8 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
           'README.md',
           'assets/notes.txt',
           'commands/greet.md',
+          'hooks/check.sh',
+          'hooks/hooks.json',
           'mcp/server.js',
           'scripts/start.sh',
           'skills/hello/SKILL.md',
@@ -137,7 +141,8 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
           'skills/hello/reference.md',
         ],
       ])
-      for (const emitted of tree.filter((f) => !['.claude-plugin/plugin.json', '.mcp.json'].includes(f.path)))
+      const edited = ['.claude-plugin/plugin.json', '.mcp.json', 'hooks/hooks.json']
+      for (const emitted of tree.filter((f) => !edited.includes(f.path)))
         expect([emitted.path, emitted.content]).toEqual([emitted.path, source[emitted.path]])
       expect(tree.find((f) => f.path === 'scripts/start.sh')?.executable).toBe(process.platform !== 'win32')
     }
@@ -229,5 +234,124 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
     expect(M.codexSkillGroup('skills/group')).toBe(
       'skills/group/: has no SKILL.md, so Droid and Claude Code would not load the skills below it. Move each skill up to skills/<name>/ in a fork or local copy.',
     )
+  })
+})
+
+describe('0007 AC-7 Codex hooks emit (spec 0007 §5)', () => {
+  const files = fixtureFiles(NATIVE_CODEX_DIR)
+  const pkg = build(files)
+  const hooksOf = (bytes: Uint8Array) => (JSON.parse(decoder.decode(bytes)) as {hooks: Record<string, unknown[]>}).hooks
+  const source = hooksOf(files.find((f) => f.path === 'hooks/hooks.json')!.content)
+  const emitted = (tree: PluginFile[]) => hooksOf(tree.find((f) => f.path === 'hooks/hooks.json')!.content)
+  const commands = (command: string) => [{type: 'command', command}]
+
+  it('removes events Codex does not run and handlers it skips, keeps mcp_tool for Claude Code only, renames variables', () => {
+    const {Notification: _notification, PostToolUseFailure: _failure, ...kept} = source
+    const bash = {matcher: '^Bash$', hooks: commands('${CLAUDE_PLUGIN_ROOT}/hooks/check.sh')}
+    const shared = {
+      ...kept,
+      PermissionRequest: [{matcher: 'apply_patch', hooks: commands('$CLAUDE_PLUGIN_ROOT/hooks/check.sh')}],
+      SessionStart: [{matcher: 'startup|resume', hooks: commands('echo "$CLAUDE_PLUGIN_DATA"')}],
+    }
+    const {droid, 'claude-code': claude} = trees(pkg)
+    // The agent group is left without handlers in both trees; the mcp_tool group only in Droid's.
+    expect(emitted(claude)).toEqual({...shared, PreToolUse: [bash, source.PreToolUse[1]]})
+    expect(emitted(droid)).toEqual({...shared, PreToolUse: [bash]})
+  })
+
+  it('edits by targeted edits only, keeping every other byte, on any formatting', () => {
+    const text =
+      '{"hooks": {\r\n\t"PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type": "command", "command": ' +
+      '"${PLUGIN_ROOT}/a.sh"}, {"type": "prompt", "prompt": "p"}]}, {"matcher": "*", "hooks": [{"type": "agent", ' +
+      '"prompt": "q"}]}],\r\n\t"Notification": [{"hooks": []}],\r\n\t"Stop": [{"hooks": [{"type": "command", ' +
+      '"command": "echo \\u0041 $PLUGIN_DATA"}, {"type": "mcp_tool", "server": "s", "tool": "t"}]}]\r\n}}\r\n'
+    const claude = text
+      .replace('${PLUGIN_ROOT}', '${CLAUDE_PLUGIN_ROOT}')
+      .replace(', {"type": "prompt", "prompt": "p"}', '')
+      .replace(', {"matcher": "*", "hooks": [{"type": "agent", "prompt": "q"}]}', '')
+      .replace('\t"Notification": [{"hooks": []}],\r\n', '')
+      .replace('$PLUGIN_DATA', '$CLAUDE_PLUGIN_DATA')
+    expect(codexHooksFor(text, 'claude-code')).toBe(claude)
+    expect(codexHooksFor(text, 'droid')).toBe(claude.replace(', {"type": "mcp_tool", "server": "s", "tool": "t"}', ''))
+  })
+
+  it('renames escaped variables by their decoded value and keeps the escapes and every other byte', () => {
+    const text =
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ' +
+      '"\\u0024PLUGIN_ROOT/a.sh $PLUGIN_ROOT\\u005fSUFFIX \\"$\\u0050LUGIN_DATA\\" \\u00e9 \\/ ${PLUGIN_DATA}"}]}]}}'
+    const expected =
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ' +
+      '"$CLAUDE_PLUGIN_ROOT/a.sh $PLUGIN_ROOT\\u005fSUFFIX \\"$CLAUDE_PLUGIN_DATA\\" \\u00e9 \\/ ${CLAUDE_PLUGIN_DATA}"}]}]}}'
+    expect(codexHooksFor(text, 'droid')).toBe(expected)
+    expect(JSON.parse(codexHooksFor(text, 'claude-code')).hooks.Stop[0].hooks[0].command).toBe(
+      '$CLAUDE_PLUGIN_ROOT/a.sh $PLUGIN_ROOT_SUFFIX "$CLAUDE_PLUGIN_DATA" é / ${CLAUDE_PLUGIN_DATA}',
+    )
+  })
+
+  it('leaves object keys alone and renames only string values', () => {
+    const text =
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "$PLUGIN_ROOT": "$PLUGIN_ROOT"}]}]}}'
+    expect(codexHooksFor(text, 'droid')).toBe(text.replace('": "$PLUGIN_ROOT', '": "$CLAUDE_PLUGIN_ROOT'))
+  })
+  it('keeps a hooks file that is not JSON as written', () => {
+    expect(codexHooksFor('{"hooks": ', 'droid')).toBe('{"hooks": ')
+  })
+})
+
+describe('0007 AC-8 Codex hook report lines (spec 0007 §5)', () => {
+  const handlers = [{type: 'command', command: 'true'}]
+  const hooks = {
+    PreToolUse: [
+      {matcher: 'mcp__fs__read', hooks: handlers},
+      {matcher: 'mcp__fs__.*', hooks: handlers},
+      {matcher: 'update_plan', hooks: handlers},
+      {matcher: '^Bash$', hooks: handlers},
+    ],
+    SessionStart: [{matcher: 'startup|resume', hooks: handlers}],
+    PreCompact: [{matcher: 'manual', hooks: handlers}],
+    SubagentStop: [{matcher: 'worker', hooks: handlers}],
+    Interrupt: [{matcher: 'user', hooks: handlers}],
+    Stop: [{matcher: '*', hooks: handlers}],
+  }
+  const pkg = build([
+    file(MANIFEST, JSON.stringify({name: 'native-codex'})),
+    file('hooks/hooks.json', JSON.stringify({hooks})),
+  ])
+  const lines = (compile = true) =>
+    Object.fromEntries(
+      Object.entries(portabilityReport(pkg, {compile})).map(([harness, entries]) => [
+        harness,
+        entries.map((e) => `${e.status} ${e.kind} ${e.name}: ${e.detail}`),
+      ]),
+    )
+  const fields = {
+    'claude-code': [
+      'approximated hook SubagentStop/worker: Claude Code tests this matcher against agent_type, Codex against codex_agent_type',
+      'approximated hook Interrupt/user: Codex ignores this matcher; Claude Code tests it against source, so this hook may run less often',
+    ],
+    droid: [
+      'approximated hook SubagentStop/worker: Droid ignores the matcher, so this hook runs on every SubagentStop',
+      'dropped hook Interrupt: Droid does not run Interrupt hooks',
+    ],
+  }
+
+  it('names kept mcp__ and regex matchers, a group left with no tool, and matched fields that differ', () => {
+    const tools = (name: string) => [
+      'approximated hook PreToolUse/mcp__fs__read: mcp__fs__read kept as written; plugin server names differ per harness',
+      `approximated hook PreToolUse/mcp__fs__.*: regex tested against ${name} tool names`,
+      `dropped hook PreToolUse/update_plan: no ${name} tool matches`,
+    ]
+    expect(lines()).toEqual({
+      'claude-code': [...tools('Claude Code'), ...fields['claude-code']],
+      droid: [...tools('Droid'), ...fields.droid],
+    })
+  })
+
+  it('with compile disabled maps no tool name and says so once per hooks file', () => {
+    const disabled = 'approximated hook hooks: tool names not mapped (compile is disabled)'
+    expect(lines(false)).toEqual({
+      'claude-code': [...fields['claude-code'], disabled],
+      droid: [...fields.droid, disabled],
+    })
   })
 })

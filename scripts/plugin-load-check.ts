@@ -43,13 +43,15 @@ import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
  * Env: LOAD_CHECK_HARNESS / LOAD_CHECK_SCOPE select one job (default: every job of the fixture),
  * LOAD_CHECK_FORCE_FALLBACK=1 forces fallback mode, LOAD_CHECK_FIXTURE=broken-manifest-path moves the delivered
  * manifest to a wrong path after sync, and LOAD_CHECK_FIXTURE=crucible-loop installs the Droid-layout crucible-loop
- * plugin instead and checks what spec 0006's dialect tables deliver (AC-14). LOAD_CHECK_FIXTURE=cli-activation sets
- * `plugin_activation: cli` and checks that forge installs cover-all with the real droid CLI (spec 0003 AC-35).
+ * plugin instead and checks what spec 0006's dialect tables deliver (AC-14). LOAD_CHECK_FIXTURE=native-codex
+ * installs the Codex-layout fixture and compares Claude Code's installed `.mcp.json` and hooks with the emitted ones
+ * (spec 0007 AC-12). LOAD_CHECK_FIXTURE=cli-activation sets `plugin_activation: cli` and checks that forge installs
+ * cover-all with the real droid CLI (spec 0003 AC-35).
  * POSIX only (the lane runs on ubuntu-latest): shell-form hooks run through `sh -c`, and Droid's rule hook needs node.
  */
 
 type Harness = PluginLoadCheckJob['harness']
-export type Fixture = 'cover-all' | 'broken-manifest-path' | 'crucible-loop' | 'cli-activation'
+export type Fixture = 'cover-all' | 'broken-manifest-path' | 'crucible-loop' | 'native-codex' | 'cli-activation'
 
 const PLUGIN = 'cover-all'
 const fixtureDir = (plugin: string) => resolve(repositoryRoot, 'e2e/fixtures/plugins', plugin)
@@ -63,6 +65,8 @@ interface FixtureSpec {
   rules: boolean
   /** The agents a Claude Code session must list for the plugin. */
   agents: readonly string[]
+  /** Delivered files whose copies in Claude Code's plugin cache must equal the emitted ones. */
+  installedCopies?: readonly string[]
 }
 const COVER_ALL: FixtureSpec = {plugin: PLUGIN, jobs: PLUGIN, rules: true, agents: []}
 export const FIXTURES: Readonly<Record<Fixture, FixtureSpec>> = {
@@ -73,6 +77,13 @@ export const FIXTURES: Readonly<Record<Fixture, FixtureSpec>> = {
     jobs: 'crucible-loop',
     rules: false,
     agents: ['code-reviewer', 'researcher', 'spec-reviewer-arch', 'spec-reviewer-product', 'verifier'],
+  },
+  'native-codex': {
+    plugin: 'native-codex',
+    jobs: 'native-codex',
+    rules: false,
+    agents: [],
+    installedCopies: ['.mcp.json', 'hooks/hooks.json'],
   },
   'cli-activation': {plugin: PLUGIN, jobs: 'cli-activation', rules: false, agents: []},
 }
@@ -510,6 +521,46 @@ async function crucibleLoopDelivered(ctx: Context, tree: string) {
       ctx.checks.push(...crucibleLoopHookChecks(await readJson(join(installed, entry)), harness, `installed ${entry}`))
 }
 
+/**
+ * Spec 0007 AC-12: every copy Claude Code installed of the plugin holds each delivered file, equal to the emitted one.
+ * Claude Code installs a copy at `<cache>/<marketplace>/<plugin>/<version>`; it may load a directory marketplace in
+ * place, so no installed copy at all is reported, not failed.
+ */
+export async function installedCopyChecks(
+  tree: string,
+  installedRoot: string,
+  plugin: string,
+  files: readonly string[],
+): Promise<Check[]> {
+  const subdirectories = (dir: string) =>
+    existsSync(dir)
+      ? readdirSync(dir, {withFileTypes: true})
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => entry.name)
+          .sort()
+      : []
+  const copies = subdirectories(installedRoot).flatMap((marketplace) =>
+    subdirectories(join(installedRoot, marketplace, plugin)).map((version) => `${marketplace}/${plugin}/${version}`),
+  )
+  return Promise.all(
+    files.map(async (file) => {
+      const emitted = await readFile(join(tree, file), 'utf8')
+      const [missing, differing]: string[][] = [[], []]
+      for (const copy of copies) {
+        const path = join(installedRoot, copy, file)
+        if (!existsSync(path)) missing.push(`${copy}/${file}`)
+        else if ((await readFile(path, 'utf8')) !== emitted) differing.push(`${copy}/${file}`)
+      }
+      return check(
+        `installed copies of ${plugin}'s ${file} equal the emitted one`,
+        missing.length === 0 && differing.length === 0,
+        copies.length
+          ? `missing: ${missing.join(', ') || 'none'}; differing: ${differing.join(', ') || 'none'}`
+          : 'no installed copy: loaded in place',
+      )
+    }),
+  )
+}
 /** Spec 0006 AC-14: native-claude's Claude Code tree, with `userConfig` and `${user_config.key}`, validates. */
 async function nativeClaudeValidates(ctx: Context) {
   const where = paths(ctx.job, ctx.project, ctx.home)
@@ -703,6 +754,20 @@ async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolea
   if (job.harness === 'claude-code') await claudeValidate(ctx, tree)
   if (ctx.fixture.rules) await rulesDelivered(ctx, tree, where.rules)
   if (ctx.fixture.agents.length) await crucibleLoopDelivered(ctx, tree)
+  if (job.harness === 'claude-code' && ctx.fixture.installedCopies)
+    ctx.checks.push(
+      ...(await installedCopyChecks(
+        tree,
+        join(ctx.home, '.claude', 'plugins', 'cache'),
+        plugin,
+        ctx.fixture.installedCopies,
+      )),
+    )
+  // Evidence only (spec 0007 AC-12): Droid starts a plugin's stdio MCP servers only in a logged-in session.
+  if (job.harness === 'droid' && fixture === 'native-codex')
+    console.log(
+      `droid stdio server working directory: not observed in ${mode.split(' ')[0]} mode; no logged-in session starts it`,
+    )
 
   await Bun.write(where.config, forgeConfig(job.harness))
   const removal = await exec(ctx, 'forge sync after removal', [ctx.binary, ...where.sync], ctx.env, 90000)

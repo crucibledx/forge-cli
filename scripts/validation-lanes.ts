@@ -172,7 +172,7 @@ export const validationLanes: readonly ValidationLane[] = [
   {
     id: 'plugin-load-check',
     fixture_scope:
-      'compiled binary installing the local cover-all plugin fixture into a disposable HOME and project, one job per harness (Claude Code, Droid) and scope (user, project), plus one project-scope job per harness for the crucible-loop fixture (Droid layout), plus one Droid user-scope job with plugin_activation: cli where the real droid CLI installs and uninstalls the plugin; the pinned harness CLI lists the plugin or the job prints its fallback mode; npm registry downloads of the pinned CLIs are the only network use; no API keys or model calls',
+      'compiled binary installing the local cover-all plugin fixture into a disposable HOME and project, one job per harness (Claude Code, Droid) and scope (user, project), plus one project-scope job per harness for the crucible-loop fixture (Droid layout) and one for the native-codex fixture (Codex layout, its installed MCP and hook files compared), plus one Droid user-scope job with plugin_activation: cli where the real droid CLI installs and uninstalls the plugin; the pinned harness CLI lists the plugin or the job prints its fallback mode; npm registry downloads of the pinned CLIs are the only network use; no API keys or model calls',
     ac_ids: [],
     br_ids: [],
     checks: [run('build'), run('test:plugin-load-check')],
@@ -180,8 +180,8 @@ export const validationLanes: readonly ValidationLane[] = [
 ]
 /**
  * One plugin-load-check job per v0.8 plugin harness and scope with the cover-all fixture (spec 0004), one per
- * harness with the crucible-loop fixture (spec 0006 AC-14), and one Droid user-scope job for CLI activation (spec 0003
- * AC-35); each is its own CI matrix row.
+ * harness with the crucible-loop fixture (spec 0006 AC-14) and with the native-codex fixture (spec 0007 AC-12), and
+ * one Droid user-scope job for CLI activation (spec 0003 AC-35); each is its own CI matrix row.
  */
 export const pluginLoadCheckJobs = [
   {harness: 'claude-code', scope: 'user'},
@@ -190,6 +190,8 @@ export const pluginLoadCheckJobs = [
   {harness: 'droid', scope: 'project'},
   {harness: 'claude-code', scope: 'project', fixture: 'crucible-loop'},
   {harness: 'droid', scope: 'project', fixture: 'crucible-loop'},
+  {harness: 'claude-code', scope: 'project', fixture: 'native-codex'},
+  {harness: 'droid', scope: 'project', fixture: 'native-codex'},
   {harness: 'droid', scope: 'user', fixture: 'cli-activation'},
 ] as const
 export type PluginLoadCheckJob = (typeof pluginLoadCheckJobs)[number]

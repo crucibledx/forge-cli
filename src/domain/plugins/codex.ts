@@ -1,27 +1,21 @@
+import {COMPILE_SUPPORT} from '../compile/harness-data'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {HARNESS_NAMES} from './native'
-import type {PluginComponent, PluginHarnessId, PluginPackage, PortabilityEntry} from './types'
+import {CODEX_VARIABLE, codexHookLines, codexHooksFor, COMPILE_DISABLED, rewriteCodexVariables} from './dialect'
+import {deliveredAssets, HARNESS_NAMES} from './native'
+import type {PluginComponent, PluginFile, PluginHarnessId, PluginPackage, PortabilityEntry} from './types'
 import {CODEX_DIALECT, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
 
 type Line = Omit<PortabilityEntry, 'kind'>
 type Server = Record<string, unknown>
 
 export const CODEX_MESSAGES = {
-  hooksLater: 'Codex hooks are delivered from the next release',
   nestedSkill: (skill: string) =>
     `Droid and Claude Code load only skills/<name>/SKILL.md; this skill ships as a file of skill ${skill}`,
   cwd: (value: string) => `${value} must be a path inside the plugin, with /`,
 }
 
 const ROOT = '${CLAUDE_PLUGIN_ROOT}'
-const CODEX_VARIABLE = /\$\{PLUGIN_(ROOT|DATA)\}|\$PLUGIN_(ROOT|DATA)(?![A-Za-z0-9_])/g
 const CODEX_ROOT = /^(?:\$\{PLUGIN_ROOT\}|\$PLUGIN_ROOT(?![A-Za-z0-9_]))(?=\/|$)\/?/
-
-/** Codex's plugin variables, braced or bare, renamed to the `CLAUDE_` names Droid and Claude Code both set. */
-export const rewriteCodexVariables = (text: string) =>
-  text.replace(CODEX_VARIABLE, (_match, braced?: string, bare?: string) =>
-    braced ? '${CLAUDE_PLUGIN_' + braced + '}' : '$CLAUDE_PLUGIN_' + bare,
-  )
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -185,22 +179,69 @@ export function convertCodexMcp(path: string, json: unknown, harness: PluginHarn
 }
 
 const decoder = new TextDecoder()
+const strict = new TextDecoder('utf-8', {fatal: true})
 const encoder = new TextEncoder()
 
-const parsed = (component: PluginComponent): unknown => {
+/** The file a Codex-dialect component's emitter rewrites: its MCP file, or a hooks component's `hooks.json`. */
+const configFile = (component: PluginComponent): PluginFile | undefined =>
+  component.kind === K.HOOK
+    ? component.files.find((file) => file.path === `${component.root}/hooks.json`)
+    : component.files[0]
+
+const parsed = (file: PluginFile | undefined): unknown => {
   try {
-    return JSON.parse(decoder.decode(component.files[0].content))
+    return file && JSON.parse(decoder.decode(file.content))
   } catch {
     return undefined
   }
 }
 
-/** Spec 0007 §3–§4 report lines for a Codex-dialect component delivered to `harness`. */
-export function codexLines(component: PluginComponent, harness: PluginHarnessId): Line[] {
-  if (component.kind === K.HOOK)
-    return [{name: `${component.root}/hooks.json`, status: S.DROPPED, detail: CODEX_MESSAGES.hooksLater}]
-  if (component.kind === K.MCP) return convertCodexMcp(component.root, parsed(component), harness).lines
-  return []
+/**
+ * Spec 0007 §4–§5 report lines for a Codex-dialect component delivered to `harness`. `compile` says whether compile
+ * runs for the harness, which is what maps hook tool names.
+ */
+export function codexLines(component: PluginComponent, harness: PluginHarnessId, compile: boolean): Line[] {
+  if (component.kind === K.MCP) return convertCodexMcp(component.root, parsed(configFile(component)), harness).lines
+  if (component.kind !== K.HOOK) return []
+  const table = compile ? COMPILE_SUPPORT[harness]?.normalize.dialects[CODEX_DIALECT] : undefined
+  const lines = codexHookLines(parsed(configFile(component)), harness, table)
+  return table ? lines : [...lines, {name: component.name, status: S.APPROXIMATED, detail: COMPILE_DISABLED}]
+}
+
+/** The Codex variables a text file names, as written; none for a binary file. */
+function codexVariables(file: PluginFile): string[] {
+  try {
+    return [...new Set(strict.decode(file.content).match(CODEX_VARIABLE))]
+  } catch {
+    return []
+  }
+}
+
+const notRewritten = (variables: string[], harness: PluginHarnessId) =>
+  `references ${variables.join(', ')}, which ${HARNESS_NAMES[harness]} does not set; not rewritten`
+
+/**
+ * Spec 0007 §5: a delivered file of a Codex package's component that names Codex's plugin variables, which only the
+ * hooks and MCP files the emitters rewrite lose.
+ */
+export function codexVariableLines(component: PluginComponent, harness: PluginHarnessId): Line[] {
+  const rewritten = component.dialect === CODEX_DIALECT ? configFile(component) : undefined
+  return component.files.flatMap((file) => {
+    const variables = file === rewritten ? [] : codexVariables(file)
+    return variables.length
+      ? [{name: component.name, status: S.APPROXIMATED, detail: `${file.path} ${notRewritten(variables, harness)}`}]
+      : []
+  })
+}
+
+/** Spec 0007 §5: the same for a Codex package's assets, one `file` line each, named by path. */
+export function codexAssetLines(pkg: PluginPackage, harness: PluginHarnessId): PortabilityEntry[] {
+  return deliveredAssets(pkg).flatMap((file) => {
+    const variables = codexVariables(file)
+    return variables.length
+      ? [{kind: 'file' as const, name: file.path, status: S.APPROXIMATED, detail: notRewritten(variables, harness)}]
+      : []
+  })
 }
 
 /** Spec 0007 §3: a `SKILL.md` below a skill's own, which Droid and Claude Code never load as a skill. */
@@ -212,18 +253,20 @@ export function nestedSkillLines(component: PluginComponent): Line[] {
 
 /**
  * The harness's view of a package with its Codex-dialect components as the emitters write them: `.mcp.json`
- * converted (spec 0007 §4). Codex hooks are not delivered yet.
+ * converted (spec 0007 §4) and `hooks/hooks.json` edited for the harness (§5); every other file keeps its bytes.
  */
 export function codexForHarness(pkg: PluginPackage, harness: PluginHarnessId): PluginPackage {
   const components = pkg.components[harness]
   if (!components.some((component) => component.dialect === CODEX_DIALECT)) return pkg
-  const converted = components.flatMap((component): PluginComponent[] => {
-    if (component.dialect !== CODEX_DIALECT) return [component]
-    if (component.kind === K.HOOK) return []
-    if (component.kind !== K.MCP) return [component]
-    const {servers} = convertCodexMcp(component.root, parsed(component), harness)
-    const content = encoder.encode(JSON.stringify({mcpServers: servers}, null, 2) + '\n')
-    return [{...component, files: [{...component.files[0], content}]}]
+  const converted = components.map((component): PluginComponent => {
+    const file = component.dialect === CODEX_DIALECT ? configFile(component) : undefined
+    if (!file || (component.kind !== K.MCP && component.kind !== K.HOOK)) return component
+    const text =
+      component.kind === K.MCP
+        ? JSON.stringify({mcpServers: convertCodexMcp(component.root, parsed(file), harness).servers}, null, 2) + '\n'
+        : codexHooksFor(decoder.decode(file.content), harness)
+    const content = encoder.encode(text)
+    return {...component, files: component.files.map((each) => (each === file ? {...each, content} : each))}
   })
   return {...pkg, components: {...pkg.components, [harness]: converted}}
 }

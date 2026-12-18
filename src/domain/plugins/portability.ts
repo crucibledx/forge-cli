@@ -1,10 +1,10 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {nestedSkillLines} from './codex'
+import {codexAssetLines, codexLines, codexVariableLines, nestedSkillLines} from './codex'
 import {COMMAND_REGEX_REASONS, dialectEntries} from './dialect'
 import {hasBareHookMap} from './hooks'
 import type {PluginComponent, PluginHarnessId, PluginManifest, PluginPackage, PortabilityEntry} from './types'
-import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PLUGIN_LAYOUTS, PORTABILITY_STATUSES} from './types'
+import {CODEX_DIALECT, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PLUGIN_LAYOUTS, PORTABILITY_STATUSES} from './types'
 
 type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'> | null
 const S = PORTABILITY_STATUSES
@@ -61,13 +61,15 @@ function componentEntries(
   compile: boolean,
 ): PortabilityEntry[] {
   const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
+  const codex = pkg.layout === PLUGIN_LAYOUTS.CODEX
   return [
     ...(entry ? [{kind: component.kind, name: component.name, ...entry}] : []),
-    ...dialectEntries(component, harness, compile).map((line) => ({kind: component.kind, ...line})),
-    ...(pkg.layout === PLUGIN_LAYOUTS.CODEX && component.kind === K.SKILL ? nestedSkillLines(component) : []).map(
-      (line) => ({kind: component.kind, ...line}),
-    ),
-  ]
+    ...(component.dialect === CODEX_DIALECT
+      ? codexLines(component, harness, compile)
+      : dialectEntries(component, harness, compile)),
+    ...(codex && component.kind === K.SKILL ? nestedSkillLines(component) : []),
+    ...(codex ? codexVariableLines(component, harness) : []),
+  ].map((line) => ({kind: component.kind, ...line}))
 }
 
 /** `compile` says whether compile runs (the default), which maps tool names in components written for the other harness. */
@@ -86,6 +88,7 @@ export function portabilityReport(
       [
         ...manifestEntries(pkg.manifest, harness),
         ...pkg.components[harness].flatMap((component) => componentEntries(pkg, harness, component, compile)),
+        ...(pkg.layout === PLUGIN_LAYOUTS.CODEX ? codexAssetLines(pkg, harness) : []),
       ],
     ]),
   ) as Record<PluginHarnessId, PortabilityEntry[]>
