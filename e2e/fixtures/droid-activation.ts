@@ -71,20 +71,23 @@ export async function setupDroidHome(getDir: () => string) {
           .map((line) => JSON.parse(line) as {args: string[]; stdin: string})
       : []
   const commands = async () => (await calls()).map(({args}) => args.join(' ')).filter((line) => line !== '--version')
-  const run = async (args: string[] = [], env: Record<string, string> = {}, droid = true) => {
+  /** Runs `forge --global <args>`. */
+  const forge = async (args: string[], env: Record<string, string> = {}, droid = true) => {
     await rm(log, {force: true})
-    return runCommand(home, '--global', ['sync', ...args], {
+    return runCommand(home, '--global', args, {
       HOME: home,
       PATH: droid ? [bin, bare].join(delimiter) : bare,
       FAKE_DROID_LOG: log,
       ...env,
     })
   }
+  const run = (args: string[] = [], env: Record<string, string> = {}, droid = true) =>
+    forge(['sync', ...args], env, droid)
   /** Runs the fake droid directly, as the user would after a sync. */
   const droid = (...args: string[]) => {
     const result = Bun.spawnSync([join(bin, 'droid'), ...args], {env: {HOME: home, PATH: bin}, stdin: 'ignore'})
     return {exitCode: result.exitCode, stdout: result.stdout.toString()}
   }
   const settings = async () => (existsSync(join(home, SETTINGS)) ? readJson(join(home, SETTINGS)) : {})
-  return {home, bin, run, calls, commands, droid, settings, real: await realpath(home)}
+  return {home, bin, forge, run, calls, commands, droid, settings, real: await realpath(home)}
 }

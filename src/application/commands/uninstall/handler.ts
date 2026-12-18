@@ -1,6 +1,7 @@
 import {lstat} from 'node:fs/promises'
 
 import {CONFIG_PATH, STATE_PATH} from '@domain/config/paths'
+import {isGlobalMode} from '@domain/scope'
 import type {SyncState} from '@domain/sync/state'
 import {isKeyedEntry} from '@domain/sync/state'
 import * as prompts from '@infrastructure/cli/prompts'
@@ -9,17 +10,25 @@ import {loadProjectConfig, loadSyncState, removeForgeFiles} from '@infrastructur
 import {createConfinement} from '@infrastructure/fs/confinement'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
-import {COMPILE_MANIFEST_DIRS, PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS} from '@infrastructure/plugins'
+import {
+  ACTIVATION_RECORD_PATH,
+  COMPILE_MANIFEST_DIRS,
+  DROID_ACTIVATION_ROOT,
+  PLUGIN_CACHE_DIRS,
+  PLUGIN_LOCK_PATHS,
+} from '@infrastructure/plugins'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 
 import {commitOwnedKeyRemoval, planOwnedKeyRemoval} from '../shared/keyed.cleanup'
 import {deleteSourceFiles} from '../shared/source.cleanup'
 import {CommandError} from '../types'
+import {planUninstallActivation, runUninstallActivation} from './activation'
 import {UNINSTALL_MESSAGES as M} from './messages'
 
 /**
  * What forge keeps under `.crucible` for one install: config, state, plugin lock, cache and compile manifests, for
- * either scope. Logs, reports and telemetry under `~/.crucible/forge/` are machine-wide and stay.
+ * either scope, and at user scope the Droid CLI activation record and Droid-only root. Logs, reports and telemetry
+ * under `~/.crucible/forge/` are machine-wide and stay.
  */
 const FORGE_PATHS = [
   CONFIG_PATH,
@@ -27,6 +36,8 @@ const FORGE_PATHS = [
   ...Object.values(PLUGIN_LOCK_PATHS),
   ...Object.values(PLUGIN_CACHE_DIRS),
   ...Object.values(COMPILE_MANIFEST_DIRS),
+  ACTIVATION_RECORD_PATH,
+  DROID_ACTIVATION_ROOT,
 ]
 
 export async function runUninstall(options: {yes?: boolean} = {}): Promise<void> {
@@ -61,11 +72,16 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   await uninstallScheduler(projectRoot)
 
   // 2. Remove forge-owned settings keys, planned again because the files may have changed during the prompt.
-  //    Before synced files, so a refused removal leaves the install whole.
-  const keyRemoval = await planOwnedKeyRemoval(projectRoot, syncState)
+  //    Before synced files, so a refused removal leaves the install whole. While Droid records the Droid-only root,
+  //    the marketplace key stays (at the cache root) so the teardown's `marketplace remove` can succeed.
+  const activation = isGlobalMode() ? await planUninstallActivation(projectRoot, config) : undefined
+  const keyRemoval = await planOwnedKeyRemoval(projectRoot, syncState, activation?.keep)
   const settingsFiles = await commitOwnedKeyRemoval(projectRoot, keyRemoval)
   if (settingsFiles) renderer.renderSuccess(M.ownedKeysRemoved(settingsFiles))
   keyRemoval.kept.forEach((key) => renderer.renderWarning(M.ownedKeyKept(key)))
+  const {rootKept} = activation
+    ? await runUninstallActivation(activation, projectRoot, keyRemoval.state ?? syncState)
+    : {rootKept: false}
 
   // 3. Remove synced files. Backups hold local edits forge replaced, so they stay and are named.
   await removeSyncedFiles(projectRoot, syncState)
@@ -73,7 +89,10 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   if (backups.length) renderer.renderDim(M.backupsKept(backups))
 
   // 4. Remove forge's own files under .crucible, and the directory once nothing else is in it
-  const {left, unreadable} = await removeForgeFiles(projectRoot, FORGE_PATHS)
+  const {left, unreadable} = await removeForgeFiles(
+    projectRoot,
+    FORGE_PATHS.filter((path) => !rootKept || path !== DROID_ACTIVATION_ROOT),
+  )
   renderer.renderSuccess(M.configRemoved)
   if (left.length) renderer.renderDim(M.crucibleKept(left))
   if (unreadable.length) renderer.renderWarning(M.crucibleUnreadable(unreadable))

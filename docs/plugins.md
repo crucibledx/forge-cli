@@ -111,7 +111,62 @@ delivered plugin: "Droid has installed it", or a warning that `<name>@<marketpla
 but not installed yet. Start Droid, then run `forge sync --dry-run` (`forge sync --global --dry-run` for the user
 scope) to check again. If the warning stays after Droid has started, Droid is not installing plugins from settings in
 your setup, and the plugin's skills, droids, hooks and MCP servers are not active in Droid. The check only reads
-Droid's files: forge never runs the droid CLI.
+Droid's files. Forge runs the droid CLI only when you opt in, below.
+
+## Droid CLI activation (opt-in)
+
+Some Droid setups never install a marketplace that is only declared in settings: Droid in Airgap or BYOK mode, and
+Droid 1.27.0 without a login, where `droid plugin marketplace list` stays empty and `droid plugin install` fails with
+"Add the marketplace first". For those, the user config can let forge install user plugins with the droid CLI:
+
+```yaml
+# ~/.crucible/forge.config.yaml
+harnesses:
+  - id: droid
+    enabled: true
+    plugin_activation: cli # settings (default) | cli
+```
+
+The key is valid only on the `droid` entry of the user config, so it covers `scope: user` plugins. On another harness
+or in a project config, loading fails with an error that says where it belongs. A project `forge sync` never runs a
+harness CLI.
+
+With `cli`, each committed `forge sync --global` also:
+
+- writes a Droid-only marketplace root, `~/.crucible/forge/marketplaces/crucible-forge-user/`, with a copy of each
+  plugin's Droid tree, and points `extraKnownMarketplaces["crucible-forge-user"]` in `~/.factory/settings.json` at
+  it (Droid names a local marketplace after its directory). Claude Code's keys and the cache do not change;
+- then runs, as needed, `droid plugin marketplace add <root>`, `droid plugin install <name>@crucible-forge-user --scope
+user` for a new plugin, `droid plugin update ...` for a changed one, and `droid plugin uninstall ...` for a plugin
+  the sync no longer delivers to Droid.
+
+Forge needs Droid 1.27.0 or later. It uses the `droid` on `PATH`, or the one it used last time when `PATH` has none
+(a scheduled sync, for example). Each command runs without a shell, with a 120-second timeout. A missing or old
+`droid`, a failed command or a timeout is a warning: the sync stays committed, exits 0, and the next sync retries.
+Forge keeps what it activated in `~/.crucible/forge/marketplaces/activation.json`. A command whose settings key you
+changed by hand (for example `enabledPlugins["<name>@crucible-forge-user"]` set to `false`) is skipped, with a
+warning that names the key. `forge sync --global --dry-run` lists the commands without running any.
+
+**Leaving `cli`.** Set `plugin_activation: settings` (or remove the key) and run `forge sync --global`. Forge
+uninstalls the plugins it installed through the droid CLI, runs `droid plugin marketplace remove crucible-forge-user`
+so Droid reads the marketplace from settings again, writes back the plugin keys Droid's commands deleted, and then
+removes the Droid-only root. Removing the last user plugin delivered to Droid does the same. If a command fails, the
+next `forge sync --global` retries it, with or without plugins. Disabling Droid runs nothing: the next sync with Droid
+enabled finishes the teardown.
+
+**`forge uninstall --global`** runs the same teardown: `droid plugin uninstall` for each plugin Droid installed from
+`crucible-forge-user`, then the marketplace removal. No later sync can retry, so it prints each command that failed
+or was skipped to run by hand. While Droid still records the Droid-only root, the root and the marketplace key stay,
+so the printed `droid plugin marketplace remove crucible-forge-user` works. Delete the root after it succeeds.
+
+**Duplicate marketplace.** In both modes, forge warns about a Droid marketplace of another name that points at forge's
+cache or the Droid-only root, such as the `plugins` marketplace that `droid plugin marketplace add
+~/.crucible/forge/plugins` creates. Droid then installs a second copy; the warning names the
+`droid plugin marketplace remove <name>` that fixes it.
+
+**Downgrading forge.** A forge older than v0.9.0 ignores `plugin_activation`. It points the marketplace key back at
+the cache and leaves the Droid-only root, the activation record and Droid's installs behind. Before downgrading, set
+`plugin_activation: settings` and run `forge sync --global` until a sync runs no droid command.
 
 ## Check plugins
 

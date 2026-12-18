@@ -238,6 +238,8 @@ describe('runUninstall', () => {
       '.crucible/forge.lock',
       '.crucible/forge/compile',
       '.crucible/forge/forge.lock',
+      '.crucible/forge/marketplaces/activation.json',
+      '.crucible/forge/marketplaces/crucible-forge-user',
       '.crucible/forge/plugins',
       '.crucible/plugins',
       '.crucible/sync-state.json',
