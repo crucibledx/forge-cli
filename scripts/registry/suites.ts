@@ -75,6 +75,7 @@ export const testSuites = {
     'scripts/test-sandbox.test.ts',
     'src/infrastructure/config/keyed-merge.test.ts',
     'src/application/commands/sync/keyed-merge.test.ts',
+    'src/infrastructure/plugins/droid-cli.test.ts',
   ],
   performance: ['e2e/contracts/performance.test.ts', 'e2e/contracts/performance-wrapper.test.ts'],
   contracts: [

@@ -1,5 +1,5 @@
 import {lstat, readdir, readFile, realpath} from 'node:fs/promises'
-import {join, resolve} from 'node:path'
+import {basename, dirname, join, resolve} from 'node:path'
 
 import type {DroidRegistry, PluginHarnessId} from '@domain/plugins'
 import {PLUGIN_HARNESSES, USER_MARKETPLACE} from '@domain/plugins'
@@ -50,9 +50,16 @@ export const PLUGIN_INSTALL_CHECKS: Readonly<Partial<Record<PluginHarnessId, Plu
   [PLUGIN_HARNESSES.DROID]: readDroidInstalledPlugins,
 }
 
-/** Resolves symlinks in `path`; a path that does not exist (a root deleted by hand) compares by its absolute form. */
+/**
+ * Resolves symlinks in `path`. A path that does not exist (a root deleted by hand, or not written yet) resolves its
+ * deepest existing ancestor and keeps the rest, so a symlinked home still compares equal.
+ */
 export async function resolvedPath(path: string): Promise<string> {
-  return realpath(path).catch(() => resolve(path))
+  const absolute = resolve(path)
+  const real = await realpath(absolute).catch(() => null)
+  if (real !== null) return real
+  const parent = dirname(absolute)
+  return parent === absolute ? absolute : join(await resolvedPath(parent), basename(absolute))
 }
 
 /** Droid's registry as the CLI activation step reads it (spec 0003 §5), plus what the duplicate warning needs. */

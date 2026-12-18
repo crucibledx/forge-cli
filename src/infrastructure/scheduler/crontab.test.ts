@@ -1,3 +1,5 @@
+import {join} from 'node:path'
+
 import {describe, expect, it} from 'bun:test'
 
 import {buildCrontabEntry, crontabMarker, removeCrontabEntry} from './crontab'
@@ -42,6 +44,26 @@ describe('crontab', () => {
     it('returns unchanged content when marker is absent', () => {
       const content = '# other\nother-entry\n'
       expect(removeCrontabEntry(content, '# crucible-forge-sync-test')).toBe(content)
+    })
+  })
+
+  describe('readCrontab', () => {
+    it('reads an empty crontab when there is no crontab command on PATH', () => {
+      // A child process, since Bun resolves executables against the PATH the process started with.
+      const module = JSON.stringify(join(import.meta.dir, 'crontab.ts'))
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          '-e',
+          `const {readCrontab} = await import(${module}); console.log(JSON.stringify(readCrontab()))`,
+        ],
+        {env: {PATH: join(import.meta.dir, 'no-such-bin')}, stdout: 'pipe', stderr: 'pipe'},
+      )
+      expect({exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString()}).toEqual({
+        exitCode: 0,
+        stdout: '""\n',
+        stderr: '',
+      })
     })
   })
 })

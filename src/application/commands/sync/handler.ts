@@ -1,6 +1,6 @@
 import {readFile, stat} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {join, relative} from 'node:path'
+import {dirname, join, relative, sep} from 'node:path'
 
 import type {ProjectConfig, Source, SyncConfig} from '@domain/config/types'
 import {SYNC_CONFIG_DEFAULTS} from '@domain/config/types'
@@ -37,13 +37,14 @@ import {prepareTransaction, reportUnrestoredRecovery, transactionIO} from '@infr
 import type {IOContext, IOService} from '@infrastructure/io'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
-import {removeEmptyCacheDirs} from '@infrastructure/plugins'
+import {DROID_ACTIVATION_ROOT, removeEmptyCacheDirs} from '@infrastructure/plugins'
 import type {ReportService} from '@infrastructure/report'
 import {loadSourceFiles} from '@infrastructure/source'
 import {setTelemetryContext} from '@infrastructure/telemetry'
 
 import {SHARED_MESSAGES} from '../shared'
 import {CommandError} from '../types'
+import {activateAfterCommit, plannedDroidSettings, pluginActivation, previewActivation, stepRuns} from './activation'
 import {SafetyError} from './errors'
 import {SYNC_MESSAGES as M} from './messages'
 import {persistOutcome} from './outcome'
@@ -120,6 +121,7 @@ export async function runSyncWithDependencies(
       plugins: config.plugins ?? [],
       enabled,
       compile: config.compile,
+      activation: pluginActivation(config),
     })
     refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]
@@ -133,6 +135,8 @@ export async function runSyncWithDependencies(
       {force: Boolean(options.force), keyed: plugins.keyed, files: plugins.files, prune: plugins.prune},
     )
     warnings.forEach(renderer.renderWarning)
+    const activation = plugins.report?.activation
+    if (activation) activation.settings = await plannedDroidSettings(boundary.root, mutations, keyed)
     displayPlan(summaries, config.sources, syncConfig, options.dryRun)
     overridden.forEach((item) => renderer.renderWarning(M.output.forced(item)))
     const next = withKeyedEntries(reconcileState(state, resolved, summaries, new Date().toISOString()), keyed)
@@ -164,6 +168,7 @@ export async function runSyncWithDependencies(
     // Preparation validates preview write/access feasibility too; never move it below the dry-run return.
     const prepared = await prepareSync(boundary.root, mutations, next, context, syncFs)
     if (options.dryRun) {
+      if (stepRuns(activation)) await previewActivation(activation, homedir())
       if (plugins.report) renderPluginReport(plugins.report, true)
       return
     }
@@ -186,6 +191,16 @@ export async function runSyncWithDependencies(
       join(boundary.root, plugins.cacheDir),
       plugins.prune.map((path) => path.slice(plugins.cacheDir.length + 1)),
     )
+    // Relative to the root's parent, so an emptied Droid-only root goes as well.
+    const marketplaces = dirname(DROID_ACTIVATION_ROOT)
+    await removeEmptyCacheDirs(
+      join(boundary.root, marketplaces),
+      plugins.prune
+        .filter((path) => path.startsWith(DROID_ACTIVATION_ROOT + sep))
+        .map((path) => relative(marketplaces, path)),
+    )
+    // Only after the commit: an abort, a rollback or a dry run never reaches a harness CLI (BR-12).
+    if (plugins.report) await activateAfterCommit(plugins.report, homedir())
     if (plugins.report) renderPluginReport(plugins.report, false)
     await persist(true, summaries)
   } catch (error) {

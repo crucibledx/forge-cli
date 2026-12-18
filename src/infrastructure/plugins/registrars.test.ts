@@ -10,6 +10,7 @@ describe('AC-18 droid plugin capability', () => {
       emit: 'factory',
       register: 'droid-settings',
       installNote: 'reads it from settings; sync checks whether Droid installed it',
+      activate: 'droid-cli',
     })
     expect(PLUGIN_REGISTRARS['droid-settings']).toBe(registerDroidSettings)
   })

@@ -6,7 +6,13 @@ import {parse as parseYaml} from 'yaml'
 
 import {LOCAL_CONFLICT_STRATEGIES, SOURCE_CONFLICT_STRATEGIES} from '@domain/config/types'
 
-import {globalConfigSchema, ignoredConfigKeys, projectConfigSchema} from './schema'
+import {
+  globalConfigSchema,
+  ignoredConfigKeys,
+  misplacedPluginActivation,
+  PLUGIN_ACTIVATION_MESSAGES,
+  projectConfigSchema,
+} from './schema'
 
 describe('projectConfigSchema', () => {
   it('parses a minimal valid config', () => {
@@ -310,5 +316,29 @@ describe('ignoredConfigKeys', () => {
     const reference = parseYaml(await readFile(join(import.meta.dir, '../../../docs/forge.config.yaml'), 'utf8'))
     expect(() => projectConfigSchema.parse(reference)).not.toThrow()
     expect(ignoredConfigKeys(reference)).toEqual([])
+  })
+})
+
+describe('0003 AC-26 plugin_activation schema', () => {
+  const raw = (value: unknown) => ({version: '1', harnesses: [{id: 'droid', enabled: true, plugin_activation: value}]})
+
+  it('accepts settings and cli, rejects anything else, and never reports the key as unread', () => {
+    for (const value of ['settings', 'cli'] as const) {
+      expect(projectConfigSchema.parse(raw(value)).harnesses[0].plugin_activation).toBe(value)
+      expect(ignoredConfigKeys(raw(value))).toEqual([])
+    }
+    expect(() => projectConfigSchema.parse(raw('auto'))).toThrow()
+  })
+
+  it('names where the key is valid for another harness and for a project config', () => {
+    const droid = {id: 'droid', enabled: true, plugin_activation: 'cli' as const}
+    const cursor = {id: 'cursor', enabled: true, plugin_activation: 'settings' as const}
+    expect(misplacedPluginActivation([droid], true)).toBeNull()
+    expect(misplacedPluginActivation([{id: 'droid', enabled: true}], false)).toBeNull()
+    expect(misplacedPluginActivation([droid, cursor], true)).toBe(PLUGIN_ACTIVATION_MESSAGES.otherHarness('cursor'))
+    expect(misplacedPluginActivation([droid], false)).toBe(PLUGIN_ACTIVATION_MESSAGES.projectConfig)
+    expect(PLUGIN_ACTIVATION_MESSAGES.projectConfig).toContain(
+      'droid entry of the user config (~/.crucible/forge.config.yaml)',
+    )
   })
 })

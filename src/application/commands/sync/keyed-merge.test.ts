@@ -188,4 +188,40 @@ describe('BR-11 keyed merge in sync planning (0003-AC-11,14,15)', () => {
     await writeFile(join(dir(), settings), '{')
     await expect(planOwnedKeyRemoval(dir(), next)).rejects.toThrow(`${settings}: Unparseable settings file`)
   })
+
+  it('0003-AC-31 uninstall removal keeps the named keys with their values and records them in the same transaction', async () => {
+    const {next} = await install(dir())
+    const repointed: KeyedValue = {...marketplace, value: {source: {source: 'directory', path: '/elsewhere'}}}
+    const edited = (await readFile(join(dir(), settings), 'utf8')).replace(
+      '"foo@crucible-forge-x": true',
+      '"foo@crucible-forge-x": false',
+    )
+    await writeFile(join(dir(), settings), edited)
+    const removal = await planOwnedKeyRemoval(dir(), next, {[settings]: {sourceName: 'plugin:x', values: [repointed]}})
+    expect(removal.kept).toEqual([`${settings} enabledPlugins["foo@crucible-forge-x"]`])
+    expect(await commitOwnedKeyRemoval(dir(), removal)).toBe(1)
+    const text = JSON.parse((await readFile(join(dir(), settings), 'utf8')).replace('// keep me', ''))
+    expect(text.extraKnownMarketplaces).toEqual({'crucible-forge-x': repointed.value})
+    expect(text.enabledPlugins['foo@crucible-forge-x']).toBe(false)
+    // The edited key keeps its recorded hash, so it still reads as changed outside forge.
+    const owned = (await loadSyncState(dir())).files[settings].ownedKeys!
+    expect(owned).toEqual({
+      'enabledPlugins["foo@crucible-forge-x"]':
+        next.files[settings].ownedKeys!['enabledPlugins["foo@crucible-forge-x"]'],
+      'extraKnownMarketplaces.crucible-forge-x': expect.any(String),
+    })
+    expect(owned['extraKnownMarketplaces.crucible-forge-x']).not.toBe(
+      next.files[settings].ownedKeys!['extraKnownMarketplaces.crucible-forge-x'],
+    )
+    // A file forge has no entry for gets the kept keys too.
+    const fresh = await planOwnedKeyRemoval(
+      dir(),
+      {...next, files: {}},
+      {
+        '.factory/settings.json': {sourceName: 'plugin:x', values: [marketplace]},
+      },
+    )
+    expect(fresh.operations.map((operation) => operation.path)).toEqual(['.factory/settings.json'])
+    expect(fresh.state?.files['.factory/settings.json']?.sourceName).toBe('plugin:x')
+  })
 })

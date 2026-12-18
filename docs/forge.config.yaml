@@ -27,6 +27,12 @@ harnesses:
   - id: cline
     enabled: false
 
+# In the user config (~/.crucible/forge.config.yaml) only, the droid entry takes plugin_activation:
+#   - id: droid
+#     enabled: true
+#     plugin_activation: cli   # settings (default) | cli: after `forge sync --global`, forge installs user plugins
+#                              # with the droid CLI (Droid 1.27.0+). See docs/plugins.md "Droid CLI activation".
+
 # ── Sources ─────────────────────────────────────────────────────
 # Owned by: sync feature
 # Where to pull shared skills/workflows from: `git` or `local`

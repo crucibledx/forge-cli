@@ -215,7 +215,9 @@ export function mayRun(
 /**
  * The record's plugins after one command: `install` and `update` keep the new hash once they succeed; `uninstall`
  * drops the entry once it succeeds, and also when the ownership check skipped it, since that key now belongs to the
- * user and forge does not retry it. Anything else leaves the entry for the next run to retry.
+ * user and forge does not retry it. An `uninstall` that did not run to success keeps an entry, adding one with no hash
+ * when the record had none (it was lost, or never had the plugin): the record is what keeps the teardown pending once
+ * the sync has removed the lock, the cache and the root. Anything else leaves the entry for the next run to retry.
  */
 export function recordAfter(
   plugins: Readonly<Record<string, string>>,
@@ -232,6 +234,7 @@ export function recordAfter(
     (outcome === COMMAND_OUTCOMES.SUCCEEDED || outcome === COMMAND_OUTCOMES.SKIPPED_OWNER)
   )
     return Object.fromEntries(Object.entries(plugins).filter(([name]) => name !== plugin))
+  if (command.step === ACTIVATION_STEPS.UNINSTALL) return {...plugins, [plugin]: recorded(plugins, plugin) ?? ''}
   return {...plugins}
 }
 

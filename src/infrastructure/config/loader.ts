@@ -1,13 +1,14 @@
 import {existsSync} from 'node:fs'
-import {readdir, readFile, rm, rmdir} from 'node:fs/promises'
-import {dirname, join} from 'node:path'
+import {readdir, readFile, realpath, rm, rmdir} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import {dirname, join, resolve} from 'node:path'
 
 import {parse as parseYaml} from 'yaml'
 
 import {CONFIG_PATH} from '@domain/config/paths'
 
 import {createConfinement} from '../fs/confinement'
-import {ignoredConfigKeys, projectConfigSchema} from './schema'
+import {ignoredConfigKeys, MisplacedConfigKeyError, misplacedPluginActivation, projectConfigSchema} from './schema'
 import type {
   GetProjectConfigPathFunction,
   LoadProjectConfigFunction,
@@ -24,7 +25,16 @@ export const readProjectConfig: ReadProjectConfigFunction = async (projectRoot) 
 
   const raw = await readFile(configPath, 'utf-8')
   const parsed = parseYaml(raw)
-  return {config: projectConfigSchema.parse(parsed), ignoredKeys: ignoredConfigKeys(parsed)}
+  const config = projectConfigSchema.parse(parsed)
+  const misplaced = misplacedPluginActivation(config.harnesses, await isHome(projectRoot))
+  if (misplaced) throw new MisplacedConfigKeyError(misplaced)
+  return {config, ignoredKeys: ignoredConfigKeys(parsed)}
+}
+
+/** The user config is the config under home (`forge --global`); every other root holds a project config. */
+async function isHome(root: string): Promise<boolean> {
+  const canonical = (path: string) => realpath(path).catch(() => resolve(path))
+  return (await canonical(root)) === (await canonical(homedir()))
 }
 
 export const loadProjectConfig: LoadProjectConfigFunction = async (projectRoot) =>

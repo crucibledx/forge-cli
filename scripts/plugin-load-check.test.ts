@@ -63,6 +63,9 @@ describe('plugin load check (spec 0004)', () => {
     expect(() => selectJobs({LOAD_CHECK_FIXTURE: 'crucible-loop', LOAD_CHECK_SCOPE: 'user'})).toThrow(
       'No load-check job',
     )
+    expect(selectJobs({LOAD_CHECK_FIXTURE: 'cli-activation'})).toEqual([
+      {harness: 'droid', scope: 'user', fixture: 'cli-activation'},
+    ])
     expect(selectJobs({LOAD_CHECK_HARNESS: 'droid', LOAD_CHECK_SCOPE: 'project'})).toEqual([
       {harness: 'droid', scope: 'project'},
     ])
@@ -141,6 +144,10 @@ describe('plugin load check (spec 0004)', () => {
     expect(droidListShows(list.replace('1.0.0', '11.0.0'), 'cover-all@m', '1.0.0')).toBe(false)
     expect(droidListShows(list.replace('cover-all@m', 'cover-all@m-2'), 'cover-all@m', '1.0.0')).toBe(false)
     expect(droidListShows('cover-all@m (v1.0.0) Enabled', 'cover-all@m', '1.0.0')).toBe(true)
+    // Without a version (a CLI install carries Droid's own version id), the id and Enabled still count as whole fields.
+    expect(droidListShows(list.replace('1.0.0', 'a1b2c3d'), 'cover-all@m')).toBe(true)
+    expect(droidListShows(list.replace('Enabled', 'Disabled'), 'cover-all@m')).toBe(false)
+    expect(droidListShows(list.replace('cover-all@m', 'cover-all@m-2'), 'cover-all@m')).toBe(false)
 
     const ran = {code: 0, timedOut: false, stdout: list, stderr: ''}
     expect(droidListed(ran, 'cover-all@m', '1.0.0')).toBe(true)
