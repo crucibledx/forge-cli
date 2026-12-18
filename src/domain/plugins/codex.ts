@@ -126,7 +126,7 @@ function convertServer(server: Server, cwd: string | undefined, harness: PluginH
   if (typeof server.command === 'string') out.command = rooted(server.command)
   if (server.args !== undefined) out.args = (server.args as string[]).map(rooted)
   if (server.env !== undefined) out.env = strings(server.env as Record<string, string>)
-  if (cwd !== undefined) out.cwd = cwd
+  if (cwd !== undefined) out.cwd = rewriteCodexVariables(cwd)
   if (typeof server.url === 'string') out.url = rewriteCodexVariables(server.url)
   if (headers.length) out.headers = strings(Object.fromEntries(headers))
   if (harness === H.CLAUDE_CODE && scopes?.length) out.oauth = {scopes: rewriteCodexVariables(scopes.join(' '))}
