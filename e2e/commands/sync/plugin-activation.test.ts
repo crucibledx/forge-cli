@@ -132,9 +132,15 @@ describe.skipIf(process.platform === 'win32')('forge sync --global — Droid CLI
     expect((await readJson(join(home, '.factory/settings.json'))).enabledPlugins).toBeUndefined()
   })
 
-  for (const [mode, env] of [
-    ['fails', {FAKE_DROID_FAIL: 'uninstall'}],
-    ['times out', {FAKE_DROID_SLEEP: 'uninstall', FORGE_TEST_DROID_TIMEOUT_MS: '1500'}],
+  for (const [mode, env, lost] of [
+    ['fails', {FAKE_DROID_FAIL: 'uninstall'}, false],
+    ['times out', {FAKE_DROID_SLEEP: 'uninstall', FORGE_TEST_DROID_TIMEOUT_MS: '1500'}, false],
+    ['fails after the activation record was lost', {FAKE_DROID_FAIL: 'uninstall'}, true],
+    [
+      'times out after the activation record was lost',
+      {FAKE_DROID_SLEEP: 'uninstall', FORGE_TEST_DROID_TIMEOUT_MS: '1500'},
+      true,
+    ],
   ] as const)
     it(`0003-AC-31, AC-32: when the last plugin's uninstall ${mode} (C4), a sync with nothing else to do retries it`, async () => {
       const {home, run, commands} = await setup()
@@ -143,6 +149,7 @@ describe.skipIf(process.platform === 'win32')('forge sync --global — Droid CLI
       await writeConfig(home, config('cli', [hello]))
       expect((await run()).exitCode).toBe(0)
       await rm(join(home, '.factory/plugins/known_marketplaces'), {recursive: true})
+      if (lost) await rm(join(home, RECORD))
       // No sources and no plugins: the lock, the cache and the root go in this sync.
       await writeConfig(home, config('cli', []))
       expect((await run([], env)).exitCode).toBe(0)
