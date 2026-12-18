@@ -106,14 +106,16 @@ describe.skipIf(process.platform === 'win32')(
       expect(droid('plugin', 'install', ID, '--scope', 'user').exitCode).toBe(0)
     })
 
-    it('0003-AC-36: a failing or timed-out marketplace remove keeps the root, key, record and Droid record, restores plugin keys, and the next sync converges', async () => {
-      const {sync, commands, settings, has, hello, cacheKey} = await activated()
-      for (const env of [
-        {FAKE_DROID_FAIL: 'remove'},
-        {FAKE_DROID_SLEEP: 'remove', FORGE_TEST_DROID_TIMEOUT_MS: '1500'},
-      ] as Array<Record<string, string>>) {
+    for (const [mode, env] of [
+      ['failing', {FAKE_DROID_FAIL: 'remove'}],
+      ['timed-out', {FAKE_DROID_SLEEP: 'remove', FORGE_TEST_DROID_TIMEOUT_MS: '1500'}],
+    ] as const)
+      it(`0003-AC-36: a ${mode} marketplace remove after a successful uninstall keeps the root, key, record and Droid record, restores the plugin key in the same run, and the next sync converges`, async () => {
+        const {sync, commands, settings, has, hello, cacheKey} = await activated()
         const result = await sync('settings', [hello], env)
         expect(result.exitCode).toBe(0)
+        // The uninstall deleted the plugin key; the key restore must write it back in this run.
+        expect(await commands()).toEqual([UNINSTALL, CLEANUP])
         expect(flat(result.output)).toContain(`\`droid ${CLEANUP}\``)
         expect(has(join(ROOT, '.factory-plugin/marketplace.json'))).toBe(true)
         expect(has(RECORD)).toBe(true)
@@ -121,15 +123,13 @@ describe.skipIf(process.platform === 'win32')(
         const after = await settings()
         expect(after.extraKnownMarketplaces['crucible-forge-user']).toEqual(cacheKey)
         expect(after.enabledPlugins).toEqual({[ID]: true})
-      }
-      expect(await commands()).toEqual([CLEANUP])
-      // The retry runs without plugins: the cleanup still runs, then the key goes with the root.
-      expect((await sync('settings', [])).exitCode).toBe(0)
-      expect(await commands()).toEqual([CLEANUP])
-      expect(has(ROOT)).toBe(false)
-      expect(has(RECORD)).toBe(false)
-      expect((await settings()).extraKnownMarketplaces?.['crucible-forge-user']).toBeUndefined()
-    })
+        // The retry runs without plugins: the cleanup still runs, then the key goes with the root.
+        expect((await sync('settings', [])).exitCode).toBe(0)
+        expect(await commands()).toEqual([CLEANUP])
+        expect(has(ROOT)).toBe(false)
+        expect(has(RECORD)).toBe(false)
+        expect((await settings()).extraKnownMarketplaces?.['crucible-forge-user']).toBeUndefined()
+      })
 
     it('0003-AC-36: with the record deleted and the key removed by hand, a settings sync re-adds the key and runs the cleanup', async () => {
       const {sync, commands, settings, has, home} = await activated()
