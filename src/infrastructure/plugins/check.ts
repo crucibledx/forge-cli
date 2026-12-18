@@ -6,6 +6,7 @@ import type {PluginFile, PluginLayout, PluginManifest, PluginPackage} from '@dom
 import {
   bareManifest,
   buildPluginPackage,
+  CODEX_DIALECT,
   DROID_ROOT_HOOKS,
   hashPluginFiles,
   layerComponents,
@@ -95,7 +96,7 @@ function checkLayoutManifest(
     const check = checkManifest(raw.value)
     return {...check, layout, manifestPath, warnings: [...detected.warnings, ...check.warnings]}
   }
-  const check = checkNativeManifest(manifestPath, raw.value, hashPluginFiles(files))
+  const check = checkNativeManifest(manifestPath, raw.value, hashPluginFiles(files), {layout, name, label})
   const claude = MANIFEST_PATHS[PLUGIN_LAYOUTS.CLAUDE_CODE]
   if (check.manifest && layout === PLUGIN_LAYOUTS.DROID && files.some((file) => file.path === claude)) {
     const other = readManifest(files, claude)
@@ -136,6 +137,8 @@ export function checkPluginFiles(
     const path = files.includes(file) ? file.path : DROID_ROOT_HOOKS
     const parsed = parseJson(file, path)
     if (parsed.error) errors.push(parsed.error)
+    // Codex MCP servers are not delivered until spec 0007 §4's conversion, so their format is not checked yet.
+    else if (component.kind === K.MCP && component.dialect === CODEX_DIALECT) continue
     else if (component.kind === K.MCP && component.dialect) {
       const mcp = checkNativeMcp(path, parsed.value)
       errors.push(...mcp.errors)

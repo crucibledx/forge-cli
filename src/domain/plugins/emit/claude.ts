@@ -1,4 +1,5 @@
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
+import {codexForHarness} from '../codex'
 import {commandRegexForClaude, isDialectConfig, rewriteDroidVariables} from '../dialect'
 import {isBareHookMap} from '../hooks'
 import type {DeliveredFiles, PluginComponent, PluginFile, PluginPackage} from '../types'
@@ -17,7 +18,9 @@ export const claudeRuleFileName = (plugin: string, rule: string) => `${plugin}--
  * (`paths` frontmatter kept), settings dropped and a bare hooks event map wrapped in `{"hooks": …}`.
  */
 export function emitClaude(source: PluginPackage): DeliveredFiles {
-  const components = source.components[PLUGIN_HARNESSES.CLAUDE_CODE].map(fromDroid)
+  const components = codexForHarness(source, PLUGIN_HARNESSES.CLAUDE_CODE).components[PLUGIN_HARNESSES.CLAUDE_CODE].map(
+    fromDroid,
+  )
   const pkg = {...source, components: {...source.components, [PLUGIN_HARNESSES.CLAUDE_CODE]: components}}
   const lsp = components
     .filter((component) => component.kind === K.LSP)
