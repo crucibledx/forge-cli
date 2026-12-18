@@ -218,7 +218,11 @@ export async function runActivation(
     else {
       const probe = await run(resolved.path, ['--version'], timeout)
       const version = probe.outcome === COMMAND_OUTCOMES.SUCCEEDED ? parseDroidVersion(probe.stdout) : null
-      if (!version || !meetsDroidMinimum(version)) warnings.push(M.droidTooOld(version, DROID_MIN_VERSION))
+      const probeLine = commandLine({args: ['--version']})
+      if (probe.outcome === COMMAND_OUTCOMES.FAILED)
+        warnings.push(M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr)))
+      else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) warnings.push(M.probeTimedOut(probeLine, timeout / 1000))
+      else if (!version || !meetsDroidMinimum(version)) warnings.push(M.droidTooOld(version, DROID_MIN_VERSION))
       else {
         const path = resolved.path
         droid = path
