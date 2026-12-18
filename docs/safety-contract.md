@@ -176,8 +176,9 @@ batch with incomplete cleanup remains blocked2.
 
 The twelve required modules are quality, business, e2e, human-dx, agent-cli, security, performance, native-macos,
 native-windows, build, harness-smoke and plugin-load-check. `scripts/validation-lanes.ts` defines their commands,
-scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as four matrix jobs, one per v0.8 plugin
-harness (Claude Code, Droid) and scope (user, project), listed in `pluginLoadCheckJobs`; the gate's
+scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as one matrix job per entry in `pluginLoadCheckJobs`:
+one per v0.8 plugin harness (Claude Code, Droid) and scope (user, project), plus the crucible-loop and Droid
+CLI-activation fixture jobs; the gate's
 `needs.lanes.result` covers every job, so a failed job fails `Deterministic gate`, and `check:contracts` rejects a
 matrix that drops, duplicates or moves one.
 The macOS lane uses the standard native `macos-15-intel` image. GitHub canceled the earlier ARM `macos-latest`

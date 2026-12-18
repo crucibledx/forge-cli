@@ -650,6 +650,9 @@ async function cliActivationIn(ctx: Context): Promise<string> {
   const removal = await sync('forge sync after removal')
   ctx.checks.push(check('forge sync after removal exits 0', succeeded(removal), diagnostic(removal)))
   ctx.checks.push(ran(removal, `droid plugin uninstall ${id} --scope user`))
+  // Spec 0003 §11 left `marketplace remove` unprobed: the cleanup must succeed and the key restore drop the root.
+  ctx.checks.push(ran(removal, `droid plugin marketplace remove ${USER_MARKETPLACE}`))
+  ctx.checks.push(check('the Droid-only root is gone', !existsSync(join(ctx.home, DROID_ACTIVATION_ROOT))))
   const records = await readDroidInstalledPlugins(ctx.home)
   ctx.checks.push(check(`Droid keeps no install record for ${id}`, !records.has(id), [...records].join(', ')))
   const after = await droidList('droid plugin list after removal')

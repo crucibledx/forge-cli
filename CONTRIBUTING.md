@@ -79,7 +79,9 @@ Tests remain co-located under `src/` or in `e2e/`. Security/platform selections 
   `LOAD_CHECK_HARNESS=claude-code|droid` and `LOAD_CHECK_SCOPE=user|project`, force fallback with
   `LOAD_CHECK_FORCE_FALLBACK=1`, and run the negative case with `LOAD_CHECK_FIXTURE=broken-manifest-path`, which
   moves the delivered manifest to a wrong path after sync and must fail in both modes. Droid's rule hook needs `node`
-  on PATH.
+  on PATH. `LOAD_CHECK_FIXTURE=cli-activation` (Droid, user scope) sets `plugin_activation: cli` and puts the pinned
+  droid on PATH for forge: the real CLI installs the plugin without a login, `droid plugin list` must show it enabled,
+  the next dry run must plan no droid command, and removing the plugin must leave no Droid install record.
 - Never run raw `bun test`: legacy cache-cleanup tests must not use the operator's temp/cache roots.
 - A successful local build is not a native Windows/macOS substitute. CI runs all twelve independent lanes, one step
   per check with its output in the job log, and an always-run `Deterministic gate` that fails unless every lane
@@ -111,7 +113,7 @@ DDD with three layers:
 ### Adding Things
 
 | What            | Where                               | How                                                                        |
-|-----------------|-------------------------------------|----------------------------------------------------------------------------|
+| --------------- | ----------------------------------- | -------------------------------------------------------------------------- |
 | New harness     | `domain/harnesses/<name>/index.ts`  | Create file, add to `registry.ts`                                          |
 | New source type | `infrastructure/source/<type>/`     | `messages.ts` + `loader.ts` + `index.ts`, add to `source/index.ts`         |
 | New command     | `application/commands/<name>/`      | `index.ts` (definition) + `handler.ts` (logic), add to `commands/index.ts` |
@@ -132,7 +134,7 @@ Zero changes to existing commands or handlers required.
 - **Maps over switch/case** — `Record<string, Handler>` for dispatch.
 - **Const objects for union types** — define a `const` object, derive the union with `typeof OBJ[keyof typeof OBJ]`:
   ```ts
-  export const SYNC_FILE_STATUSES = { NEW: 'new', UPDATE: 'update' } as const
+  export const SYNC_FILE_STATUSES = {NEW: 'new', UPDATE: 'update'} as const
   export type SyncFileStatus = (typeof SYNC_FILE_STATUSES)[keyof typeof SYNC_FILE_STATUSES]
   ```
 - **Formatting** — Prettier handles it. No semicolons, single quotes, trailing commas.
