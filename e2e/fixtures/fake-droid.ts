@@ -4,7 +4,9 @@
  * does (one key per command, the object reformatted). Every call appends `{args, stdin}` to `FAKE_DROID_LOG`.
  *
  * Modes: `FAKE_DROID_VERSION` (default 1.27.0); `FAKE_DROID_FAIL=<verb>` exits 1; `FAKE_DROID_SLEEP=<verb>` hangs.
- * A verb is `add`, `remove`, `install`, `update` or `uninstall`.
+ * A verb is `add`, `remove`, `list`, `install`, `update` or `uninstall`. `marketplace list` registers each
+ * settings-declared marketplace it has no record of and lists it; like Droid, it keeps a marketplace's first path and
+ * lists nothing for a key that points elsewhere.
  */
 import {appendFileSync, existsSync, fstatSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {basename, join} from 'node:path'
@@ -67,6 +69,15 @@ if (first === 'marketplace' && second === 'add') {
   if (!readJson(settingsPath).extraKnownMarketplaces?.[third]) fail('Unable to resolve plugin settings')
   rmSync(marketplaceFile(third), {force: true})
   editSettings((settings) => delete settings.extraKnownMarketplaces[third])
+} else if (first === 'marketplace' && second === 'list') {
+  for (const [name, value] of Object.entries(readJson(settingsPath).extraKnownMarketplaces ?? {})) {
+    const path = (value as Json).source?.path
+    const recorded = readJson(marketplaceFile(name)).entry?.source?.path
+    if (recorded === undefined)
+      writeJson(marketplaceFile(name), {name, entry: {source: {source: 'local', path}, autoUpdate: false}})
+    else if (recorded !== path) continue
+    console.log(`${name} ${path}`)
+  }
 } else if (first === 'install' || first === 'update') {
   const marketplace = second.split('@')[1]
   if (!existsSync(marketplaceFile(marketplace))) fail('Add the marketplace first')

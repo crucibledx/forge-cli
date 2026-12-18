@@ -154,7 +154,12 @@ export const SYNC_MESSAGES = {
 
   /** Spec 0003 §5 "Droid CLI activation". Every failure is a warning: the committed sync stands and exits 0. */
   activation: {
-    header: (dryRun: boolean) => `Droid CLI activation (plugin_activation: cli)${dryRun ? ', would run:' : ':'}`,
+    header: (cli: boolean, dryRun: boolean) =>
+      `${cli ? 'Droid CLI activation (plugin_activation: cli)' : 'Droid CLI teardown (left by an earlier plugin_activation: cli)'}${dryRun ? ', would run:' : ':'}`,
+    staleKept:
+      'Droid still records crucible-forge-user at ~/.crucible/forge/marketplaces/crucible-forge-user, so the marketplace key and that directory stay until `droid plugin marketplace remove crucible-forge-user` succeeds.',
+    keyRestoreFailed: (error: string) =>
+      `Could not restore forge's keys in ~/.factory/settings.json after the droid commands: ${error}. The next \`forge sync --global\` writes them.`,
     nothing: 'no droid command to run',
     ran: (command: string) => `ran ${command}`,
     wouldSkip: (command: string, key: string) =>
