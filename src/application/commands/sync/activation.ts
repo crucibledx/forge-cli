@@ -220,73 +220,76 @@ export async function runActivation(
   plugins = without(plugins, first.dropped)
   let executed = 0
   const done: Array<{command: ActivationCommand; outcome: CommandOutcome}> = []
-  let ran = false
-  if (first.commands.length) {
-    const resolved = (dependencies.resolve ?? resolveDroid)(read.record.droid)
-    const run = dependencies.run ?? runDroid
-    const timeout = dependencies.timeoutMs ?? activationTimeout()
-    if ('missing' in resolved)
-      warnings.push(resolved.shellScript ? M.droidNeedsShell(resolved.shellScript) : M.droidMissing)
-    else {
-      const probe = await run(resolved.path, ['--version'], timeout)
-      const version = probe.outcome === COMMAND_OUTCOMES.SUCCEEDED ? parseDroidVersion(probe.stdout) : null
-      const probeLine = commandLine({args: ['--version']})
-      if (probe.outcome === COMMAND_OUTCOMES.FAILED)
-        warnings.push(M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr)))
-      else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) warnings.push(M.probeTimedOut(probeLine, timeout / 1000))
-      else if (!version || !meetsDroidMinimum(version)) warnings.push(M.droidTooOld(version, DROID_MIN_VERSION))
+  let planned = first.commands
+  try {
+    if (first.commands.length) {
+      const resolved = (dependencies.resolve ?? resolveDroid)(read.record.droid)
+      const run = dependencies.run ?? runDroid
+      const timeout = dependencies.timeoutMs ?? activationTimeout()
+      if ('missing' in resolved)
+        warnings.push(resolved.shellScript ? M.droidNeedsShell(resolved.shellScript) : M.droidMissing)
       else {
-        const path = resolved.path
-        droid = path
-        ran = true
-        const execute = async (commands: ReturnType<typeof planActivation>['commands']) => {
-          for (const command of commands) {
-            let outcome: CommandOutcome
-            if (command.skipped) {
-              outcome = COMMAND_OUTCOMES.SKIPPED_OWNER
-              warnings.push(M.ownerSkipped(commandLine(command), command.key))
-            } else if (!mayRun(command, done)) outcome = COMMAND_OUTCOMES.SKIPPED
-            else {
-              const result = await run(path, command.args, timeout)
-              executed++
-              outcome = result.outcome
-              if (outcome === COMMAND_OUTCOMES.SUCCEEDED) lines.push(M.ran(commandLine(command)))
-              else if (outcome === COMMAND_OUTCOMES.FAILED)
-                warnings.push(M.failed(commandLine(command), result.exitCode, firstLine(result.stderr)))
-              else warnings.push(M.timedOut(commandLine(command), timeout / 1000))
+        const probe = await run(resolved.path, ['--version'], timeout)
+        const version = probe.outcome === COMMAND_OUTCOMES.SUCCEEDED ? parseDroidVersion(probe.stdout) : null
+        const probeLine = commandLine({args: ['--version']})
+        if (probe.outcome === COMMAND_OUTCOMES.FAILED)
+          warnings.push(M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr)))
+        else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) warnings.push(M.probeTimedOut(probeLine, timeout / 1000))
+        else if (!version || !meetsDroidMinimum(version)) warnings.push(M.droidTooOld(version, DROID_MIN_VERSION))
+        else {
+          const path = resolved.path
+          droid = path
+          const execute = async (commands: ReturnType<typeof planActivation>['commands']) => {
+            for (const command of commands) {
+              let outcome: CommandOutcome
+              if (command.skipped) {
+                outcome = COMMAND_OUTCOMES.SKIPPED_OWNER
+                warnings.push(M.ownerSkipped(commandLine(command), command.key))
+              } else if (!mayRun(command, done)) outcome = COMMAND_OUTCOMES.SKIPPED
+              else {
+                const result = await run(path, command.args, timeout)
+                executed++
+                outcome = result.outcome
+                if (outcome === COMMAND_OUTCOMES.SUCCEEDED) lines.push(M.ran(commandLine(command)))
+                else if (outcome === COMMAND_OUTCOMES.FAILED)
+                  warnings.push(M.failed(commandLine(command), result.exitCode, firstLine(result.stderr)))
+                else warnings.push(M.timedOut(commandLine(command), timeout / 1000))
+              }
+              done.push({command, outcome})
+              const before = JSON.stringify(plugins)
+              plugins = recordAfter(plugins, command, outcome)
+              if (outcome === COMMAND_OUTCOMES.SUCCEEDED || JSON.stringify(plugins) !== before) await save()
             }
-            done.push({command, outcome})
-            const before = JSON.stringify(plugins)
-            plugins = recordAfter(plugins, command, outcome)
-            if (outcome === COMMAND_OUTCOMES.SUCCEEDED || JSON.stringify(plugins) !== before) await save()
           }
+          const marketplace = first.commands.filter((command) => command.step === ACTIVATION_STEPS.MARKETPLACE)
+          let rest = first.commands.filter((command) => command.step !== ACTIVATION_STEPS.MARKETPLACE)
+          await execute(marketplace)
+          if (marketplace.length) {
+            // The effect of `marketplace remove` on existing installs was not probed: plan steps 2 and 3 afresh.
+            const registry = await readDroidActivationRegistry(home, roots)
+            const next = planActivation(inputFor(state, {droid, plugins}, registry), {afterMarketplace: true})
+            plugins = without(plugins, next.dropped)
+            rest = next.commands
+            planned = [...marketplace, ...rest]
+          }
+          await execute(rest)
+          const skipped = done.filter(({outcome}) => outcome === COMMAND_OUTCOMES.SKIPPED)
+          if (skipped.length) warnings.push(M.skipped(skipped.map(({command}) => commandLine(command))))
         }
-        const marketplace = first.commands.filter((command) => command.step === ACTIVATION_STEPS.MARKETPLACE)
-        let rest = first.commands.filter((command) => command.step !== ACTIVATION_STEPS.MARKETPLACE)
-        await execute(marketplace)
-        if (marketplace.length) {
-          // The effect of `marketplace remove` on existing installs was not probed: plan steps 2 and 3 afresh.
-          const registry = await readDroidActivationRegistry(home, roots)
-          const next = planActivation(inputFor(state, {droid, plugins}, registry), {afterMarketplace: true})
-          plugins = without(plugins, next.dropped)
-          rest = next.commands
-        }
-        await execute(rest)
-        const skipped = done.filter(({outcome}) => outcome === COMMAND_OUTCOMES.SKIPPED)
-        if (skipped.length) warnings.push(M.skipped(skipped.map(({command}) => commandLine(command))))
       }
     }
+  } finally {
+    // A missing droid or a run that threw leaves every planned command that did not succeed.
+    const outcomes = new Map(done.map(({command, outcome}) => [command, outcome]))
+    for (const command of planned) {
+      const outcome = outcomes.get(command) ?? COMMAND_OUTCOMES.SKIPPED
+      if (outcome !== COMMAND_OUTCOMES.SUCCEEDED)
+        unfinished.push({
+          command: commandLine(command),
+          ...(outcome === COMMAND_OUTCOMES.SKIPPED_OWNER || command.skipped ? {key: command.key} : {}),
+        })
+    }
   }
-  // Without a usable droid nothing ran, so every planned command is left.
-  const outcomes = ran ? done : first.commands.map((command) => ({command, outcome: COMMAND_OUTCOMES.SKIPPED}))
-  for (const {command, outcome} of outcomes)
-    if (outcome !== COMMAND_OUTCOMES.SUCCEEDED)
-      unfinished.push({
-        command: commandLine(command),
-        ...(outcome === COMMAND_OUTCOMES.SKIPPED_OWNER || ('skipped' in command && command.skipped)
-          ? {key: command.key}
-          : {}),
-      })
   const after = await readDroidActivationRegistry(home, roots)
   if (executed)
     await restoreKeys(state, home, after).catch((error: unknown) =>

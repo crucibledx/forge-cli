@@ -139,6 +139,20 @@ describe.skipIf(process.platform === 'win32')('forge uninstall --global — Droi
     expect((await settings()).extraKnownMarketplaces?.['crucible-forge-user']).toEqual(cacheKey)
   })
 
+  it('0003-AC-31: a droid that cannot be started prints every command to run by hand and keeps the root and the key', async () => {
+    const {uninstall, calls, settings, has, cacheKey, bin} = await synced('cli')
+    // An executable on PATH whose interpreter is missing passes the lookup, but spawning it throws.
+    await writeFile(join(bin, 'droid'), '#!/nonexistent/forge-test-interpreter\n', {mode: 0o755})
+    const result = await uninstall()
+    expect(result.exitCode).toBe(0)
+    expect(await calls()).toEqual([])
+    const output = flat(result.output)
+    expect(output).toContain('The Droid CLI teardown stopped')
+    expect(output).toContain(`run them by hand if you still want them: droid ${UNINSTALL} droid ${CLEANUP}`)
+    expect(has(ROOT)).toBe(true)
+    expect((await settings()).extraKnownMarketplaces?.['crucible-forge-user']).toEqual(cacheKey)
+  })
+
   it('0003-AC-27: with settings, no record and no stale marketplace record, uninstall runs no droid command', async () => {
     const {uninstall, calls, settings} = await synced('settings')
     const result = await uninstall()
