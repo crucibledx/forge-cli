@@ -130,6 +130,8 @@ describe('runHealth', () => {
 
     const dimCalls = rendererCalls.filter((c) => c.method === 'renderDim')
     expect(dimCalls.some((c) => (c.args[0] as string).includes('never'))).toBe(true)
+    const infoCalls = rendererCalls.filter((c) => c.method === 'renderInfo').map((c) => c.args[0])
+    expect(infoCalls).toContain('No sync reports found. Run `forge sync` first.')
   })
 
   it('shows last sync time when report exists', async () => {
@@ -144,6 +146,7 @@ describe('runHealth', () => {
 
     const dimCalls = rendererCalls.filter((c) => c.method === 'renderDim')
     expect(dimCalls.some((c) => (c.args[0] as string).includes('just now'))).toBe(true)
+    expect(rendererCalls.filter((c) => c.method === 'renderInfo')).toEqual([])
   })
 
   it('renders header', async () => {

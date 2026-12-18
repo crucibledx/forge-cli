@@ -98,6 +98,7 @@ export const runHealth: HealthCommandAction = async () => {
   const reportDir = reports.getReportDir()
   const history = await reports.readHistory(10_000)
   renderer.renderDim(M.reports(reportDir, history.length))
+  if (!latest) renderer.renderInfo(M.noReport)
 
   renderer.renderNewline()
 }

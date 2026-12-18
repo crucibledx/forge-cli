@@ -4,7 +4,7 @@ import {parse} from 'yaml'
 import type {ProjectConfig} from '@domain/config/types'
 
 import {configWithLastSync} from './last-sync'
-import {CONFIG_HEADER} from './writer'
+import {configHeader} from './writer'
 
 const config: ProjectConfig = {
   version: '1',
@@ -127,7 +127,7 @@ describe('configWithLastSync', () => {
     ['an edit that would change another value', `lastSync: &at ${T2}\nversion: '1'\nalso: *at\n`],
   ])('falls back to the full serialization for %s', (_, text) => {
     const result = edit(text).toString()
-    expect(result.startsWith(CONFIG_HEADER)).toBe(true)
+    expect(result.startsWith(configHeader())).toBe(true)
     expect(parse(result).lastSync).toBe(T1)
   })
 })
