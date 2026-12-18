@@ -151,4 +151,36 @@ describe('forge status and forge health report plugins (0003 AC-20)', () => {
     expect(output).toContain('.claude/settings.local.json could not be read for plugin keys')
     expect(output).not.toContain(`${version('droid')}/droid is missing`)
   })
+  it('report a missing cache root as drift, as in a fresh checkout', async () => {
+    const {proj, run, version} = await synced()
+    await rm(join(proj, '.crucible/plugins'), {recursive: true})
+
+    const status = await run('status')
+    expect(status.exitCode).toBe(0)
+    expect(status.output).toContain('hello 1.0.0 from local')
+    expect(status.output).not.toContain('could not be read')
+    const missing = [
+      `.crucible/plugins/hello/${version('claude-code')}/claude-code is missing from the cache`,
+      `.crucible/plugins/hello/${version('droid')}/droid is missing from the cache`,
+      `.crucible/plugins/${MARKETPLACE_CATALOGS['claude-code']} does not list it at its locked version`,
+      `.crucible/plugins/${MARKETPLACE_CATALOGS.droid} does not list it at its locked version`,
+    ]
+    for (const line of missing) expect(status.output).toContain(line)
+    const health = await run('health')
+    expect(health.output).toContain('Plugins:          1 locked, 4 drift item(s)')
+    for (const line of missing) expect(health.output).toContain(`hello: ${line}`)
+  })
+
+  it('count forge keys left behind by an empty lock as drift', async () => {
+    const {proj, run, marketplace, id} = await synced()
+    const lockPath = join(proj, '.crucible/forge.lock')
+    await writeJson(lockPath, {...(await readJson(lockPath)), plugins: []})
+
+    const health = await run('health')
+    expect(health.output).toContain('Plugins:          0 locked, 4 drift item(s)')
+    for (const file of ['.factory/settings.local.json', '.claude/settings.local.json']) {
+      expect(health.output).toContain(`${file}: ${key('enabledPlugins', id)} is not in the lock`)
+      expect(health.output).toContain(`${file}: ${key('extraKnownMarketplaces', marketplace)} is not in the lock`)
+    }
+  })
 })

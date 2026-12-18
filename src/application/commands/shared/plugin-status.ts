@@ -22,6 +22,8 @@ import {
 import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
 import {PLUGIN_STATUS_MESSAGES as M} from './messages'
 
+type FileReader = (path: string) => Promise<Buffer | null>
+
 export interface PluginHarnessStatus {
   harness: PluginHarnessId
   /** `<name>@<marketplace>`, the key the harness enables. */
@@ -108,8 +110,15 @@ export async function readPluginStatus(input: {
     plugins.push({name: entry.name, version: entry.version, source: describeSource(entry), harnesses: statuses, drift})
   }
   const report: PluginStatusReport = {scope, marketplace, plugins, drift: []}
-  await catalogDrift(report, lock, cacheRoot, (path) => shown(join(cacheDir, path).replaceAll('\\', '/')))
-  await keyDrift(report, lock, {root, cacheRoot, state, shown, delivered, harnesses})
+  // Read through the root, which exists, rather than the cache root, which a fresh checkout does not have yet.
+  const read = await createFileReader(root)
+  await catalogDrift(
+    report,
+    lock,
+    (path) => read(join(cacheDir, path)),
+    (path) => shown(join(cacheDir, path).replaceAll('\\', '/')),
+  )
+  await keyDrift(report, lock, {read, cacheRoot, state, shown, delivered, harnesses})
   return report
 }
 
@@ -117,10 +126,9 @@ export async function readPluginStatus(input: {
 async function catalogDrift(
   report: PluginStatusReport,
   lock: PluginLock,
-  cacheRoot: string,
+  read: FileReader,
   shown: (path: string) => string,
 ): Promise<void> {
-  const read = await createFileReader(cacheRoot)
   for (const harness of PLUGIN_HARNESS_IDS) {
     const entries = lock.plugins.filter((entry) => entry.outputs[harness] !== undefined)
     if (!entries.length) continue
@@ -154,7 +162,7 @@ async function keyDrift(
   report: PluginStatusReport,
   lock: PluginLock,
   context: {
-    root: string
+    read: FileReader
     cacheRoot: string
     state: SyncState
     shown: (path: string) => string
@@ -162,7 +170,7 @@ async function keyDrift(
     harnesses: PluginHarnessId[]
   },
 ): Promise<void> {
-  const {root, cacheRoot, state, shown} = context
+  const {read, cacheRoot, state, shown} = context
   const desired = new Map<string, Map<string, {key: OwnedKey; value: unknown}>>()
   for (const harness of context.harnesses) {
     const register = PLUGIN_REGISTRARS[getHarness(harness).plugin?.register ?? '']
@@ -176,7 +184,6 @@ async function keyDrift(
   for (const [path, entry] of Object.entries(state.files))
     if (entry.sourceName === PLUGIN_SOURCE_NAME && entry.ownedKeys && !desired.has(path)) desired.set(path, new Map())
 
-  const read = await createFileReader(root)
   const owner = (id: string) =>
     lock.plugins.find(
       (entry) =>

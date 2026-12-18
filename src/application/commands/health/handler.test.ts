@@ -1,8 +1,13 @@
+import {mkdir, writeFile} from 'node:fs/promises'
+import {dirname, join} from 'node:path'
+
+import {useTmpDir} from '@test-helpers/tmp'
 import {afterEach, beforeEach, describe, expect, it, mock} from 'bun:test'
 
+import {emptyPluginLock} from '@domain/plugins'
 import {emptySyncState} from '@domain/sync/state'
+import {PLUGIN_LOCK_PATHS, serializePluginLock} from '@infrastructure/plugins'
 
-import type {PluginStatusReport} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {HEALTH_MESSAGES as M} from './messages'
 
@@ -12,8 +17,26 @@ let rendererCalls: Array<{method: string; args: unknown[]}> = []
 let mockHasConfig = true
 let mockLatestReport: unknown = null
 let mockIgnoredKeys: string[] = []
-let mockPluginStatus: () => Promise<PluginStatusReport | null> = async () => null
 
+const getDir = useTmpDir('forge-health-handler')
+let mockRoot = ''
+const writeLock = async (text: string) => {
+  const path = join(mockRoot, PLUGIN_LOCK_PATHS.project)
+  await mkdir(dirname(path), {recursive: true})
+  await writeFile(path, text)
+}
+const helloLock = serializePluginLock({
+  ...emptyPluginLock(),
+  plugins: [
+    {
+      name: 'hello',
+      version: '1.0.0',
+      source: {type: 'local', path: '/plugins/hello'},
+      contentHash: '0'.repeat(64),
+      outputs: {droid: '0'.repeat(64)},
+    },
+  ],
+})
 const track =
   (method: string) =>
   (...args: unknown[]) => {
@@ -50,9 +73,9 @@ mock.module('@infrastructure/fs', () => ({
 
 mock.module('@infrastructure/io', () => ({
   default: {
-    resolveProjectRoot: () => '/fake',
+    resolveProjectRoot: () => mockRoot,
     buildContext: async () => ({
-      projectRoot: '/fake',
+      projectRoot: mockRoot,
       projectConfig: mockHasConfig
         ? {harnesses: [{id: 'claude-code', enabled: true}], sources: [], sync: {schedule: '0 9 * * 1'}}
         : null,
@@ -104,14 +127,6 @@ mock.module('@infrastructure/source', () => ({
   }),
 }))
 
-mock.module('../shared/plugin-status', () => ({
-  readPluginStatus: () => mockPluginStatus(),
-  allDrift: (report: PluginStatusReport) => [
-    ...report.plugins.flatMap((p) => p.drift.map((line) => `${p.name}: ${line}`)),
-    ...report.drift,
-  ],
-}))
-
 // ─── Import after mocks ──────────────────────────────────────────────────────
 
 const {runHealth} = await import('./handler')
@@ -123,7 +138,7 @@ beforeEach(() => {
   mockHasConfig = true
   mockLatestReport = null
   mockIgnoredKeys = []
-  mockPluginStatus = async () => null
+  mockRoot = getDir()
 })
 
 afterEach(() => {
@@ -183,32 +198,22 @@ describe('runHealth', () => {
       'forge.config.yaml has keys forge does not read; they have no effect: targets, sync.conflict_strategy',
     ])
   })
-  it('counts locked plugins and lists their drift (0003 AC-20)', async () => {
+  it('counts locked plugins and lists their drift from the real lock and cache (0003 AC-20)', async () => {
     await runHealth({} as never)
     expect(rendererCalls.map((c) => c.args[0])).toContain(M.plugins(0, 0))
 
     rendererCalls = []
-    mockPluginStatus = async () => ({
-      scope: 'project',
-      marketplace: 'crucible-forge-abc',
-      plugins: [{name: 'hello', version: '1.0.0', source: 'local /p', harnesses: [], drift: ['cache tree missing']}],
-      drift: ['.claude/settings.local.json: x is missing'],
-    })
+    await writeLock(helloLock)
     await runHealth({} as never)
-    expect(rendererCalls.map((c) => `${c.method} ${String(c.args[0])}`)).toEqual(
-      expect.arrayContaining([
-        'renderDim Plugins:          1 locked, 2 drift item(s)',
-        'renderWarning hello: cache tree missing',
-        'renderWarning .claude/settings.local.json: x is missing',
-      ]),
-    )
+    const lines = rendererCalls.map((c) => `${c.method} ${String(c.args[0])}`)
+    expect(lines).toContain('renderDim Plugins:          1 locked, 4 drift item(s)')
+    expect(lines).toContain('renderWarning hello: .crucible/plugins/hello/1.0.0/droid is missing from the cache')
   })
 
-  it('says plugins were not checked when the lock cannot be read', async () => {
-    mockPluginStatus = async () => {
-      throw new Error('bad lock')
-    }
+  it('says plugins were not checked, and why, when the lock cannot be read', async () => {
+    await writeLock('{not json')
     await runHealth({} as never)
-    expect(rendererCalls.map((c) => c.args[0])).toContain(M.pluginsNotChecked)
+    const dims = rendererCalls.filter((c) => c.method === 'renderDim').map((c) => String(c.args[0]))
+    expect(dims.some((line) => line.startsWith('Plugins:          not checked ('))).toBe(true)
   })
 })

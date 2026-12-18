@@ -16,8 +16,8 @@ export const HEALTH_MESSAGES = {
     `Sources:          ${configured} configured, ${reachable} reachable`,
   harnesses: (ids: string[]) => `Harnesses:       ${ids.length} active (${ids.join(', ')})`,
   plugins: (count: number, drift: number) =>
-    `Plugins:          ${count} locked${count ? `, ${drift === 0 ? 'no drift' : `${drift} drift item(s)`}` : ''}`,
-  pluginsNotChecked: 'Plugins:          not checked (the plugin lock could not be read)',
+    `Plugins:          ${count} locked${count || drift ? `, ${drift === 0 ? 'no drift' : `${drift} drift item(s)`}` : ''}`,
+  pluginsNotChecked: (reason: string) => `Plugins:          not checked (${reason})`,
   logs: (dir: string, count: number) => `Logs:             ${dir} (${count} file(s))`,
   reports: (dir: string, count: number) => `Reports:          ${dir} (${count} entries)`,
   noReport: 'No sync reports found. Run `forge sync` first.',

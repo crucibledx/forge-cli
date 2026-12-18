@@ -2,6 +2,7 @@ import {homedir} from 'node:os'
 
 import {formatTimeAgo} from '@domain/format'
 import {PLUGIN_SCOPES} from '@domain/plugins'
+import {redact} from '@domain/redact'
 import {describeCron} from '@domain/scheduler'
 import {isGlobalMode} from '@domain/scope'
 import {detectDrift} from '@domain/sync/drift'
@@ -92,9 +93,8 @@ export const runHealth: HealthCommandAction = async () => {
     const drift = report ? allDrift(report) : []
     renderer.renderDim(M.plugins(report?.plugins.length ?? 0, drift.length))
     drift.forEach((line) => renderer.renderWarning(line))
-  } catch {
-    // compileHealth below names the unreadable lock.
-    renderer.renderDim(M.pluginsNotChecked)
+  } catch (error) {
+    renderer.renderDim(M.pluginsNotChecked(redact(error instanceof Error ? error.message : String(error))))
   }
 
   // Compile
