@@ -2,11 +2,11 @@ import {describe, expect, it} from 'bun:test'
 
 import {fixtureFiles, NATIVE_CLAUDE_DIR, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
 
-import {rewriteDroidVariables} from './dialect'
+import {commandRegexRules, rewriteDroidVariables} from './dialect'
 import {emitClaude} from './emit'
 import {emitFactory} from './emit/factory'
 import {buildPluginPackage} from './package'
-import {portabilityReport} from './portability'
+import {portabilityReport, portabilitySummary} from './portability'
 import type {PluginFile, PluginLayout} from './types'
 
 const decoder = new TextDecoder()
@@ -24,6 +24,8 @@ const report = (dir: string, layout: PluginLayout, options?: {compile?: boolean}
     ]),
   )
 const braced = (name: string) => '${' + name + '}'
+const mapped = (rule: string) =>
+  `commandRegex mapped to if ${rule}; Claude Code tests each subcommand and runs the hook when it cannot split a command`
 
 describe('AC-5 native MCP emit (spec 0006 §4)', () => {
   it('writes a native MCP file as .mcp.json byte for byte, renaming Droid variables only in the Claude Code tree', () => {
@@ -51,15 +53,25 @@ describe('AC-6 Droid-dialect files in the Claude Code tree (spec 0006 §4)', () 
     )
   })
 
-  it('rewrites hooks.json: commandRegex removed, variables renamed, wrapper added, matchers left to compile', () => {
+  it('rewrites hooks.json: commandRegex mapped to if, variables renamed, wrapper added, matchers left to compile', () => {
     expect(JSON.parse(claude['hooks/hooks.json'])).toEqual({
       hooks: {
         PreToolUse: [
           {
             matcher: 'Execute',
-            hooks: [{type: 'command', command: `${braced('CLAUDE_PLUGIN_ROOT')}/hooks/guard.sh`, timeout: 15}],
+            hooks: [
+              {
+                type: 'command',
+                if: 'Bash(*git push*)',
+                command: `${braced('CLAUDE_PLUGIN_ROOT')}/hooks/guard.sh`,
+                timeout: 15,
+              },
+            ],
           },
-          {matcher: 'Bash', hooks: [{type: 'command', command: '$CLAUDE_PLUGIN_ROOT/hooks/guard.sh'}]},
+          {
+            matcher: 'Bash',
+            hooks: [{type: 'command', if: 'Bash(*rm *)', command: '$CLAUDE_PLUGIN_ROOT/hooks/guard.sh'}],
+          },
         ],
         SessionStart: [
           {
@@ -103,8 +115,8 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
   const wrapperLine =
     'adapted hook hooks: hooks.json event map wrapped in {"hooks": …}, the only shape Claude Code loads'
   const regexLines = [
-    "warning hook PreToolUse/Execute: runs on every Bash call; the script must filter or add Claude Code's if field",
-    "warning hook PreToolUse/Bash: runs on every Bash call; the script must filter or add Claude Code's if field",
+    `approximated hook PreToolUse/Execute: ${mapped('Bash(*git push*)')}`,
+    `approximated hook PreToolUse/Bash: ${mapped('Bash(*rm *)')}`,
     'approximated hook SubagentStop/worker: Droid ignores this matcher, Claude Code tests it against the agent type, so this hook may run for fewer subagents',
   ]
   const variableLine =
@@ -182,5 +194,186 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
       'claude-code': [],
       droid: [applyPatchLine, ...lines],
     })
+  })
+})
+describe('AC-6 commandRegex as handler if rules (spec 0006 §4, part 3)', () => {
+  it('maps each simple pattern to one rule per alternative', () => {
+    const cases: Array<[string, string[]]> = [
+      ['git\\s+push', ['Bash(*git push*)']],
+      ['git\\s\\s+push', ['Bash(*git push*)']],
+      ['^git ', ['Bash(git *)']],
+      ['^git push$', ['Bash(git push)']],
+      ['rm\\s', ['Bash(*rm *)']],
+      ['gh\\s+api\\s+.*merge', ['Bash(*gh api *merge*)']],
+      [
+        '(git\\s+push|gh\\s+pr\\s+merge|gh\\s+api\\s+.*merge)',
+        ['Bash(*git push*)', 'Bash(*gh pr merge*)', 'Bash(*gh api *merge*)'],
+      ],
+      ['(?:^npm publish|^yarn npm publish$)', ['Bash(npm publish*)', 'Bash(yarn npm publish)']],
+      ['make\\.sh --flag=1', ['Bash(*make.sh --flag=1*)']],
+      ['\\+x\\-y\\/z ~/@%,:a', ['Bash(*+x-y/z ~/@%,:a*)']],
+      ['.*push', ['Bash(*push*)']],
+      ['deploy:$', ['Bash(*deploy:)']],
+    ]
+    for (const [pattern, rules] of cases) expect([pattern, commandRegexRules(pattern)]).toEqual([pattern, rules])
+  })
+
+  it('calls a pattern not simple for anything outside words, separators and wildcards', () => {
+    const cases = [
+      'git\\s+[a-z]+', // character class
+      'git+', // quantifier other than \s+
+      'git\\s*push', // \s* is not a separator
+      'git (push|pull)', // inner group
+      '(?=git)push', // lookaround
+      'deploy:', // last word ends in ':' without '$'
+      'FOO=1 git', // first word contains '='
+      'git|', // an alternative without a word
+      '^$',
+      'git\\d',
+      'a.b', // unescaped dot
+    ]
+    for (const pattern of cases) expect([pattern, commandRegexRules(pattern)]).toEqual([pattern, undefined])
+  })
+
+  const file = (path: string, text: string) => ({path, content: new TextEncoder().encode(text)})
+  const handled = (hooks: string) => {
+    const pkg = buildPluginPackage(manifest, [file('hooks/hooks.json', hooks)], 'droid')
+    return {
+      text: texts(emitClaude(pkg).plugin)['hooks/hooks.json'],
+      lines: portabilityReport(pkg)['claude-code'].map((e) => `${e.status} ${e.kind} ${e.name}: ${e.detail}`),
+      summary: portabilitySummary(pkg)['claude-code'],
+    }
+  }
+
+  it('copies each handler once per alternative, handler-major, inserting if after type and keeping other bytes', () => {
+    const source = [
+      '{"hooks": {',
+      '  "PreToolUse": [',
+      '    {   "matcher": "Execute",',
+      '        "commandRegex": "^git push$|rm\\\\s",',
+      '        "hooks": [',
+      '            {',
+      '                "type": "command",',
+      '                "command": "a.sh"',
+      '            },',
+      '            {"timeout": 5, "type": "command", "command": "b.sh"}',
+      '        ]',
+      '    }',
+      '  ],',
+      '  "Stop": [{"hooks": [{"type": "command", "command": "c.sh"}]}]',
+      '}}',
+      '',
+    ].join('\n')
+    const {text, lines, summary} = handled(source)
+    expect(text).toBe(
+      [
+        '{"hooks": {',
+        '  "PreToolUse": [',
+        '    {   "matcher": "Execute",',
+        '        "hooks": [',
+        '            {',
+        '                "type": "command",',
+        '                "if": "Bash(git push)",',
+        '                "command": "a.sh"',
+        '            },',
+        '            {',
+        '                "type": "command",',
+        '                "if": "Bash(*rm *)",',
+        '                "command": "a.sh"',
+        '            },',
+        '            {"timeout": 5, "type": "command", "if": "Bash(git push)", "command": "b.sh"},',
+        '            {"timeout": 5, "type": "command", "if": "Bash(*rm *)", "command": "b.sh"}',
+        '        ]',
+        '    }',
+        '  ],',
+        '  "Stop": [{"hooks": [{"type": "command", "command": "c.sh"}]}]',
+        '}}',
+        '',
+      ].join('\n'),
+    )
+    expect(lines).toEqual([
+      'approximated hook PreToolUse/Execute: commandRegex mapped to if Bash(git push), Bash(*rm *); Claude Code tests ' +
+        'each subcommand and runs the hook when it cannot split a command; a command matching several patterns runs ' +
+        'it once per pattern',
+    ])
+    expect(summary).toBe('claude-code: 1 hook (approximated: commandRegex mapped to if)')
+  })
+
+  it('keeps each original separator between handlers when adding if (0006 AC-6)', () => {
+    const source =
+      '{"hooks": {"PreToolUse": [{"commandRegex": "git", "hooks": [' +
+      '{"type": "command", "command": "a.sh"}, {"type": "command", "command": "b.sh"},\n\t{"type": "command", "command": "c.sh"}' +
+      ']}]}}\n'
+    expect(handled(source).text).toBe(
+      '{"hooks": {"PreToolUse": [{"hooks": [' +
+        '{"type": "command", "if": "Bash(*git*)", "command": "a.sh"}, ' +
+        '{"type": "command", "if": "Bash(*git*)", "command": "b.sh"},\n\t' +
+        '{"type": "command", "if": "Bash(*git*)", "command": "c.sh"}' +
+        ']}]}}\n',
+    )
+  })
+
+  it('removes a pattern that is not simple, or a group with a handler that sets if, with the warning line', () => {
+    const groups = [
+      {matcher: 'Execute', commandRegex: 'git\\s+[a-z]+', hooks: [{type: 'command', command: 'a.sh'}]},
+      {matcher: 'Execute', commandRegex: 'git', hooks: [{type: 'command', if: 'Bash(git *)', command: 'b.sh'}]},
+    ]
+    const {text, lines, summary} = handled(JSON.stringify({hooks: {PostToolUse: groups}}, null, 2))
+    expect(JSON.parse(text).hooks.PostToolUse).toEqual(groups.map(({commandRegex: _, ...group}) => group))
+    const warning = "runs on every Bash call; the script must filter or add Claude Code's if field"
+    expect(lines).toEqual([
+      `warning hook PostToolUse/Execute: ${warning}`,
+      `warning hook PostToolUse/Execute: ${warning}`,
+    ])
+    expect(summary).toBe('claude-code: 1 hook (warning: commandRegex removed)')
+  })
+
+  it('drops a group whose pattern does not compile, and removes an empty pattern or one on another event silently', () => {
+    const hook = [{type: 'command', command: 'a.sh'}]
+    const {text, lines, summary} = handled(
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {matcher: 'Execute', commandRegex: 'git[', hooks: hook},
+            {matcher: 'Execute', commandRegex: '', hooks: hook},
+            {matcher: 'Execute', commandRegex: 'rm\\s', hooks: hook},
+          ],
+          PostToolUse: [{matcher: 'Execute', commandRegex: '(', hooks: hook}],
+          SessionStart: [{matcher: 'startup', commandRegex: 'git[', hooks: hook}],
+        },
+      }),
+    )
+    expect(JSON.parse(text)).toEqual({
+      hooks: {
+        PreToolUse: [
+          {matcher: 'Execute', hooks: hook},
+          {matcher: 'Execute', hooks: [{type: 'command', if: 'Bash(*rm *)', command: 'a.sh'}]},
+        ],
+        SessionStart: [{matcher: 'startup', hooks: hook}],
+      },
+    })
+    const dropped = 'commandRegex does not compile; Droid ignores this group'
+    expect(lines).toEqual([
+      `dropped hook PreToolUse/Execute: ${dropped}`,
+      `approximated hook PreToolUse/Execute: ${mapped('Bash(*rm *)')}`,
+      `dropped hook PostToolUse/Execute: ${dropped}`,
+    ])
+    expect(summary).toBe(
+      'claude-code: 1 hook (approximated: commandRegex mapped to if; dropped: commandRegex does not compile)',
+    )
+  })
+
+  it('maps with compile disabled too, leaving the matcher to compile', () => {
+    const source = JSON.stringify({
+      hooks: {PreToolUse: [{matcher: 'Execute', commandRegex: 'rm\\s', hooks: [{type: 'command', command: 'a.sh'}]}]},
+    })
+    const pkg = buildPluginPackage(manifest, [file('hooks/hooks.json', source)], 'droid')
+    expect(JSON.parse(texts(emitClaude(pkg).plugin)['hooks/hooks.json']).hooks.PreToolUse).toEqual([
+      {matcher: 'Execute', hooks: [{type: 'command', if: 'Bash(*rm *)', command: 'a.sh'}]},
+    ])
+    expect(portabilityReport(pkg, {compile: false})['claude-code'].map((e) => e.detail)).toEqual([
+      mapped('Bash(*rm *)'),
+      'tool names not mapped (compile is disabled)',
+    ])
   })
 })

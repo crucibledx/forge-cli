@@ -8,6 +8,7 @@ import {
   catalogDropped,
   claudeInitAgents,
   claudeInitPlugins,
+  CRUCIBLE_LOOP_IF_RULES,
   crucibleLoopHookChecks,
   droidListed,
   droidListShows,
@@ -170,7 +171,9 @@ describe('plugin load check (spec 0004)', () => {
     })
   })
   it('0006-AC-14 checks the crucible-loop hook each harness receives, the session agents and the emitted version', () => {
-    const group = (extra: object) => ({hooks: {PreToolUse: [{hooks: [], ...extra}]}})
+    const copies = CRUCIBLE_LOOP_IF_RULES.map((rule) => ({type: 'command', if: rule, command: 'x'}))
+    const group = (extra: object) => ({hooks: {PreToolUse: [{hooks: copies, ...extra}]}})
+    const ifCheck = `h runs the handler once per pattern, with if ${CRUCIBLE_LOOP_IF_RULES.join(', ')}`
     expect(failing(crucibleLoopHookChecks(group({matcher: 'Bash'}), 'claude-code', 'h'))).toEqual([])
     expect(failing(crucibleLoopHookChecks(group({matcher: 'Execute'}), 'claude-code', 'h'))).toEqual([
       'h has the PreToolUse matcher Bash',
@@ -178,6 +181,8 @@ describe('plugin load check (spec 0004)', () => {
     expect(failing(crucibleLoopHookChecks(group({matcher: 'Bash', commandRegex: 'x'}), 'claude-code', 'h'))).toEqual([
       'h has no commandRegex',
     ])
+    for (const hooks of [copies.slice(0, 2), [...copies].reverse(), copies.map(({if: _, ...handler}) => handler)])
+      expect(failing(crucibleLoopHookChecks(group({matcher: 'Bash', hooks}), 'claude-code', 'h'))).toEqual([ifCheck])
     expect(failing(crucibleLoopHookChecks(group({matcher: 'Execute', commandRegex: 'x'}), 'droid', 'h'))).toEqual([])
     expect(failing(crucibleLoopHookChecks({PreToolUse: []}, 'claude-code', 'h'))).toEqual(['h is a wrapped hooks file'])
     const bare = {PreToolUse: [{hooks: [], matcher: 'Execute', commandRegex: 'x'}]}

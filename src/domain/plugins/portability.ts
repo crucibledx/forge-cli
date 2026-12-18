@@ -1,6 +1,6 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {dialectEntries} from './dialect'
+import {COMMAND_REGEX_REASONS, dialectEntries} from './dialect'
 import {hasBareHookMap} from './hooks'
 import type {PluginComponent, PluginHarnessId, PluginManifest, PluginPackage, PortabilityEntry} from './types'
 import {PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES} from './types'
@@ -100,7 +100,8 @@ const counted = (count: number, [one, many]: readonly [string, string]) => `${co
 
 /**
  * Spec 0006 §7: one line per harness, `<harness>: <n> <kind> (<n> <status>, …), …`, counting the components of each
- * kind and how many of them have a report line of each status.
+ * kind and how many of them have a report line of each status. Hooks with `commandRegex` lines name what happened to
+ * the pattern instead: `1 hook (approximated: commandRegex mapped to if; warning: commandRegex removed)`.
  */
 export function portabilitySummary(
   pkg: PluginPackage,
@@ -111,14 +112,16 @@ export function portabilitySummary(
       const parts = Object.values(K).flatMap((kind) => {
         const components = pkg.components[harness].filter((component) => component.kind === kind)
         if (!components.length) return []
-        const statuses = components.map(
-          (component) => new Set(componentEntries(pkg, harness, component, compile).map((entry) => entry.status)),
-        )
+        const entries = components.map((component) => componentEntries(pkg, harness, component, compile))
+        const reasons = COMMAND_REGEX_REASONS.filter(({status, of}) =>
+          entries.flat().some((entry) => entry.status === status && of(entry.detail)),
+        ).map(({status, reason}) => `${status}: ${reason}`)
         const counts = Object.values(S).flatMap((status) => {
-          const count = statuses.filter((set) => set.has(status)).length
+          const count = entries.filter((lines) => lines.some((entry) => entry.status === status)).length
           return count ? [`${count} ${status}`] : []
         })
-        return [counted(components.length, KIND_NOUNS[kind]) + (counts.length ? ` (${counts.join(', ')})` : '')]
+        const detail = reasons.length ? reasons.join('; ') : counts.join(', ')
+        return [counted(components.length, KIND_NOUNS[kind]) + (detail ? ` (${detail})` : '')]
       })
       const manifest = manifestEntries(pkg.manifest, harness).length
       if (manifest) parts.push(`${counted(manifest, ['manifest field', 'manifest fields'])} dropped`)

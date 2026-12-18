@@ -1,4 +1,5 @@
-import {applyEdits, modify} from 'jsonc-parser'
+import type {Edit, Node} from 'jsonc-parser'
+import {applyEdits, findNodeAtLocation, modify, parseTree} from 'jsonc-parser'
 import {parse as parseYaml} from 'yaml'
 
 import type {DialectTable} from '../compile/harness-data'
@@ -186,19 +187,168 @@ export function applyMatcherPlans(text: string, plans: readonly MatcherPlan[]): 
   return out
 }
 
+/** The events whose `commandRegex` can become handler `if` rules (spec 0006 §4). */
+const IF_EVENTS = new Set(['PreToolUse', 'PostToolUse'])
+const WORD = /[A-Za-z0-9_\-/:@%,=~]|\\[.+\-/]/y
+const SEPARATOR = /\\s\+|\\s| /y
+const WILDCARD = /\.\*/y
+
 /**
- * The Claude Code copy of a Droid-dialect hooks document, edited in place: `commandRegex` is removed. With the
- * dialect table compile maps matchers through, the lines also name the groups compile drops and the regex matchers
- * it keeps. Returns the report lines and whether the document changed.
+ * Spec 0006 §4: the `Bash(<pattern>)` rules a simple `commandRegex` becomes, one per alternative, or `undefined` when
+ * the pattern is not simple. `*` matches any text in a rule, and Claude Code tests a rule against each subcommand.
  */
-export function droidHooksForClaude(document: unknown, table?: DialectTable): {changed: boolean; lines: Line[]} {
+export function commandRegexRules(pattern: string): string[] | undefined {
+  const body = /^\((?:\?:)?(.*)\)$/s.exec(pattern)?.[1] ?? pattern
+  const rules: string[] = []
+  for (const alternative of body.split('|')) {
+    const head = alternative.startsWith('^')
+    const tail = alternative.endsWith('$')
+    const text = alternative.slice(head ? 1 : 0, tail ? -1 : undefined)
+    const words: string[] = []
+    let rule = head ? '' : '*'
+    let inWord = false
+    for (let index = 0; index < text.length;) {
+      const token = [WORD, SEPARATOR, WILDCARD].find((regex) => {
+        regex.lastIndex = index
+        return regex.test(text)
+      })
+      if (!token) return undefined
+      const matched = text.slice(index, token.lastIndex)
+      index = token.lastIndex
+      if (token === WORD) {
+        const literal = matched.replace(/^\\/, '')
+        if (inWord) words[words.length - 1] += literal
+        else words.push(literal)
+        rule += literal
+      } else rule += token === WILDCARD ? '*' : rule.endsWith(' ') ? '' : ' '
+      inWord = token === WORD
+    }
+    // Claude Code strips a leading `VAR=value`, and reads a trailing `:*` as ` *`.
+    if (!words.length || words[0].includes('=') || (!tail && words.at(-1)!.endsWith(':'))) return undefined
+    rules.push(`Bash(${(rule + (tail ? '' : '*')).replace(/\*+/g, '*')})`)
+  }
+  return rules
+}
+
+/** What the Claude Code copy does with a group's `commandRegex` (spec 0006 §4). */
+type RegexOutcome = {kind: 'none' | 'removed' | 'warning' | 'dropped'} | {kind: 'mapped'; rules: string[]}
+
+function regexOutcome(event: string, group: Record<string, unknown>): RegexOutcome {
+  if (!('commandRegex' in group)) return {kind: 'none'}
+  const pattern = group.commandRegex
+  if (pattern === '' || !IF_EVENTS.has(event)) return {kind: 'removed'}
+  if (typeof pattern !== 'string') return {kind: 'warning'}
+  try {
+    new RegExp(pattern)
+  } catch {
+    return {kind: 'dropped'}
+  }
+  // A handler without a `type` key is malformed and has no place for `if`, so it keeps the group unmapped too.
+  const handlers = Array.isArray(group.hooks) ? group.hooks : []
+  const mappable = handlers.every(
+    (handler) => isObject(handler) && typeof handler.type === 'string' && !('if' in handler),
+  )
+  const rules = mappable ? commandRegexRules(pattern) : undefined
+  return rules ? {kind: 'mapped', rules} : {kind: 'warning'}
+}
+
+const REGEX_DETAILS = {
+  mapped: 'commandRegex mapped to if',
+  warning: "runs on every Bash call; the script must filter or add Claude Code's if field",
+  dropped: 'commandRegex does not compile; Droid ignores this group',
+} as const
+
+/**
+ * Spec 0006 §7: the summary reasons for `commandRegex` report lines, in the order mapped, removed, dropped; a line
+ * from anything else has none.
+ */
+export const COMMAND_REGEX_REASONS: ReadonlyArray<{
+  status: Line['status']
+  reason: string
+  of: (detail: string) => boolean
+}> = [
+  {
+    status: S.APPROXIMATED,
+    reason: REGEX_DETAILS.mapped,
+    of: (detail) => detail.startsWith(`${REGEX_DETAILS.mapped} `),
+  },
+  {status: S.WARNING, reason: 'commandRegex removed', of: (detail) => detail === REGEX_DETAILS.warning},
+  {status: S.DROPPED, reason: 'commandRegex does not compile', of: (detail) => detail === REGEX_DETAILS.dropped},
+]
+
+/** The whitespace a node's line starts with, when the node is the first thing on its line. */
+function indentBefore(text: string, offset: number): string | undefined {
+  const lead = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset)
+  return /^[ \t]*$/.test(lead) && text.lastIndexOf('\n', offset - 1) >= 0 ? lead : undefined
+}
+
+/** A handler object's text with `"if": <rule>` inserted right after its `type` property, at that key's indentation. */
+function withIf(text: string, handler: Node, rule: string): string {
+  const own = text.slice(handler.offset, handler.offset + handler.length)
+  const property = handler.children!.find((child) => child.children?.[0].value === 'type')!
+  const value = property.children![1]
+  const entry = `"if": ${JSON.stringify(rule)}`
+  const indent = indentBefore(text, property.offset)
+  const at = value.offset + value.length - handler.offset
+  return own.slice(0, at) + (indent === undefined ? `, ${entry}` : `,\n${indent}${entry}`) + own.slice(at)
+}
+
+/**
+ * Spec 0006 §4: the Claude Code copy of a Droid-dialect hooks file's `commandRegex` fields, by targeted edits only. A
+ * mapped group's handlers become one copy per rule, handler-major; a group whose pattern does not compile is removed
+ * (with its event when no group is left); every other `commandRegex` is removed. All other bytes are kept.
+ */
+export function commandRegexForClaude(text: string): string {
+  const root = parseTree(text)
+  const map = eventMap(JSON.parse(text))
+  if (!root || !map) return text
+  const edits: Edit[] = []
+  const dropped: MatcherPlan[] = []
+  for (const [event, groups] of Object.entries(map.events)) {
+    if (!Array.isArray(groups)) continue
+    groups.forEach((group, index) => {
+      if (!isObject(group)) return
+      const path = [...map.path, event, index]
+      const outcome = regexOutcome(event, group)
+      if (outcome.kind === 'none') return
+      if (outcome.kind === 'dropped') return dropped.push({path, name: groupName(event, matcherOf(group)), to: null})
+      edits.push(...modify(text, [...path, 'commandRegex'], undefined, {}))
+      const handlers = findNodeAtLocation(root, [...path, 'hooks'])?.children ?? []
+      if (outcome.kind !== 'mapped' || !handlers.length) return
+      // Each handler is edited on its own so the separators between original handlers keep their bytes; a copy is
+      // joined to its handler with the separator after that handler, else the one before it.
+      const between = handlers
+        .slice(1)
+        .map((next, i) => text.slice(handlers[i].offset + handlers[i].length, next.offset))
+      const indent = indentBefore(text, handlers[0].offset)
+      const fallback = indent === undefined ? ', ' : `,\n${indent}`
+      handlers.forEach((handler, i) => {
+        const copies = outcome.rules.map((rule) => withIf(text, handler, rule))
+        const separator = between[i] ?? between[i - 1] ?? fallback
+        edits.push({offset: handler.offset, length: handler.length, content: copies.join(separator)})
+      })
+    })
+  }
+  return applyMatcherPlans(applyEdits(text, edits), dropped)
+}
+
+/**
+ * Report lines for the Claude Code copy of a Droid-dialect hooks document: what happens to each `commandRegex`
+ * (spec 0006 §4) and, with the dialect table compile maps matchers through, the groups compile drops and the regex
+ * matchers it keeps.
+ */
+export function droidHooksForClaude(document: unknown, table?: DialectTable): Line[] {
   const lines: Line[] = []
-  let changed = false
   for (const [event, groups] of Object.entries(eventMap(document)?.events ?? {})) {
     for (const group of Array.isArray(groups) ? groups : []) {
       if (!isObject(group)) continue
       const matcher = matcherOf(group)
       const name = groupName(event, matcher)
+      const regex = regexOutcome(event, group)
+      if (regex.kind === 'dropped') {
+        lines.push({name, status: S.DROPPED, detail: REGEX_DETAILS.dropped})
+        continue
+      }
       if (table && isToolEvent(event) && narrows(matcher)) {
         if (!EXACT_NAMES.test(matcher)) {
           const detail = 'regex matcher kept as written; Claude Code tests it against Claude Code tool names'
@@ -209,12 +359,14 @@ export function droidHooksForClaude(document: unknown, table?: DialectTable): {c
           continue
         }
       }
-      if ('commandRegex' in group) {
-        delete group.commandRegex
-        changed = true
-        const detail = "runs on every Bash call; the script must filter or add Claude Code's if field"
-        lines.push({name, status: S.WARNING, detail})
+      if (regex.kind === 'mapped') {
+        const detail =
+          `${REGEX_DETAILS.mapped} ${regex.rules.join(', ')}; Claude Code tests each subcommand and runs the hook ` +
+          'when it cannot split a command' +
+          (regex.rules.length > 1 ? '; a command matching several patterns runs it once per pattern' : '')
+        lines.push({name, status: S.APPROXIMATED, detail})
       }
+      if (regex.kind === 'warning') lines.push({name, status: S.WARNING, detail: REGEX_DETAILS.warning})
       if (fieldsDiffer(event) && narrows(matcher))
         lines.push({
           name,
@@ -225,7 +377,7 @@ export function droidHooksForClaude(document: unknown, table?: DialectTable): {c
         })
     }
   }
-  return {changed, lines}
+  return lines
 }
 
 /**
@@ -321,7 +473,7 @@ export function dialectEntries(component: PluginComponent, harness: PluginHarnes
   const hooks = () => parseJson(component.files.find((file) => file.path === `${component.root}/hooks.json`))
   if (harness === H.DROID) return component.kind === K.HOOK ? claudeHooksForDroid(hooks(), table) : []
   const lines: Line[] = []
-  if (component.kind === K.HOOK) lines.push(...droidHooksForClaude(hooks(), table).lines)
+  if (component.kind === K.HOOK) lines.push(...droidHooksForClaude(hooks(), table))
   if (component.kind === K.AGENT && table) lines.push(...agentLines(component, table))
   if ((component.kind === K.HOOK || component.kind === K.AGENT) && !table)
     lines.push({name: component.name, status: S.APPROXIMATED, detail: COMPILE_DISABLED})
