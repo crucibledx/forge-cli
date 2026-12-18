@@ -3,6 +3,9 @@ import type {ComponentKind} from '../harnesses/types'
 export const PLUGIN_HARNESSES = {CLAUDE_CODE: 'claude-code', DROID: 'droid'} as const
 export type PluginHarnessId = (typeof PLUGIN_HARNESSES)[keyof typeof PLUGIN_HARNESSES]
 export const PLUGIN_HARNESS_IDS: readonly PluginHarnessId[] = Object.values(PLUGIN_HARNESSES)
+/** The format a native file is written in: a harness's, or Codex's (spec 0007), which forge reads but never targets. */
+export const CODEX_DIALECT = 'codex'
+export type PluginDialect = PluginHarnessId | typeof CODEX_DIALECT
 
 export const FORGE_NAMESPACE = 'dev.crucibledx.forge'
 /** A harness's own extension folder wins over `dev.crucibledx.forge/`, which wins over portable components. */
@@ -26,8 +29,8 @@ export interface PluginManifest {
   forge: {minForgeVersion?: string; harnesses?: string[]}
   /** Native manifests only: fields copied verbatim into the Claude Code tree's manifest (spec 0006 §2). */
   passThrough?: Record<string, unknown>
-  /** Native manifests only: behavior fields neither harness receives. */
-  droppedFields?: string[]
+  /** Native manifests only: behavior fields neither harness receives, with the report text when it is not 0006's. */
+  droppedFields?: Array<{field: string; detail?: string}>
   /** Why `version` was synthesized from the content hash (spec 0006 §2); absent for a declared version. */
   synthesized?: VersionSynthesized
 }
@@ -36,8 +39,14 @@ export const VERSION_SYNTHESIZED = {NO_VERSION: 'no-version', NO_MANIFEST: 'no-m
 export type VersionSynthesized = (typeof VERSION_SYNTHESIZED)[keyof typeof VERSION_SYNTHESIZED]
 
 /** Spec 0006 §1: the source layout a package is read in. Native layouts are read in place, never written. */
-export const PLUGIN_LAYOUTS = {AGENT_PLUGINS: 'agent-plugins', DROID: 'droid', CLAUDE_CODE: 'claude-code'} as const
+export const PLUGIN_LAYOUTS = {
+  AGENT_PLUGINS: 'agent-plugins',
+  DROID: 'droid',
+  CLAUDE_CODE: 'claude-code',
+  CODEX: 'codex',
+} as const
 export type PluginLayout = (typeof PLUGIN_LAYOUTS)[keyof typeof PLUGIN_LAYOUTS]
+export type NativeLayout = Exclude<PluginLayout, typeof PLUGIN_LAYOUTS.AGENT_PLUGINS>
 
 export interface PluginComponent {
   kind: ComponentKind
@@ -49,8 +58,8 @@ export interface PluginComponent {
   files: PluginFile[]
   /** Rules only: the frontmatter declares `paths`. */
   pathScoped?: boolean
-  /** The harness whose format a native file is written in; Agent Plugins components have none. */
-  dialect?: PluginHarnessId
+  /** The format a native file is written in; Agent Plugins components have none. */
+  dialect?: PluginDialect
 }
 
 /** The parsed package. Emitters read only this record. */

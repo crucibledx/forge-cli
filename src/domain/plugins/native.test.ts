@@ -47,7 +47,6 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
       ['.claude-plugin/plugin.json', '.factory-plugin/plugin.json'],
       {layout: 'droid', manifestPath: '.factory-plugin/plugin.json', warnings: []},
     ],
-    ['Codex only', ['.codex-plugin/plugin.json', 'skills/a/SKILL.md'], {error: M.codexLayout}],
     ...['skills/a/SKILL.md', 'commands/a.md', 'agents/a.md', 'output-styles/a.md'].map(
       (path): [string, string[], ReturnType<typeof readPluginLayout>] => [
         `no manifest, ${path.split('/')[0]}/ (part 3)`,
@@ -87,7 +86,10 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
       {
         layout: 'droid',
         manifestPath: '.factory-plugin/plugin.json',
-        warnings: ['.codex-plugin/: Codex files are not delivered', '.app.json: Codex files are not delivered'],
+        warnings: [
+          '.codex-plugin/plugin.json: ignored, .factory-plugin/plugin.json is the manifest',
+          '.app.json: Codex files are not delivered',
+        ],
       },
     ],
   ]
@@ -114,10 +116,7 @@ describe('AC-1 layout detection (spec 0006 §1)', () => {
 
   it('uses the spec texts for the detection errors', () => {
     expect(M.noManifest).toBe(
-      'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json or .claude-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one of skills/, commands/, agents/ or output-styles/',
-    )
-    expect(M.codexLayout).toBe(
-      '.codex-plugin/plugin.json: Codex plugin layouts are not read yet (forge-cli#138). A root plugin.json with extensions["com.openai"] is read today.',
+      'no plugin manifest at the package root: expected plugin.json, .factory-plugin/plugin.json, .claude-plugin/plugin.json or .codex-plugin/plugin.json, or, for a Claude Code plugin without a manifest, one of skills/, commands/, agents/ or output-styles/',
     )
   })
 

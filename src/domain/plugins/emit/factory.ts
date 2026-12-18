@@ -1,4 +1,5 @@
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
+import {codexForHarness} from '../codex'
 import type {DeliveredFiles, PluginFile, PluginPackage} from '../types'
 import {PLUGIN_HARNESSES} from '../types'
 import {emitCanonical, sortPluginFiles, textFile} from './canonical'
@@ -43,7 +44,8 @@ function withRulesHook(hooks: PluginFile | undefined): PluginFile {
  * The `factory` emitter (spec 0003 §5): the canonical layout, which Droid translates on install, plus the rules as a
  * generated `SessionStart` hook. Path-scoped rules become always-on; LSP servers and settings are dropped.
  */
-export function emitFactory(pkg: PluginPackage): DeliveredFiles {
+export function emitFactory(source: PluginPackage): DeliveredFiles {
+  const pkg = codexForHarness(source, PLUGIN_HARNESSES.DROID)
   const canonical = emitCanonical(pkg, PLUGIN_HARNESSES.DROID)
   const rules = rulesText(pkg)
   if (rules === null) return {plugin: canonical}

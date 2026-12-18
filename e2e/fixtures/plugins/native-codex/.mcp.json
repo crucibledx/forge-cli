@@ -1,0 +1,72 @@
+{
+  "mcpServers": {
+    "local": {
+      "command": "./scripts/start.sh",
+      "args": ["./mcp/server.js", "--data", "${PLUGIN_DATA}/notes"],
+      "env": {
+        "NOTES_HOME": "$PLUGIN_ROOT/mcp"
+      },
+      "cwd": "."
+    },
+    "nested": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["./server.js"],
+      "cwd": "./mcp/"
+    },
+    "plain": {
+      "command": "notes-mcp"
+    },
+    "remote": {
+      "type": "streamable_http",
+      "url": "https://mcp.example.com/mcp",
+      "http_headers": {
+        "X-Client": "forge"
+      },
+      "bearer_token_env_var": "NOTES_TOKEN",
+      "env_http_headers": {
+        "X-Org": "NOTES_ORG"
+      }
+    },
+    "workspace": {
+      "url": "https://oauth.example.com/mcp",
+      "scopes": ["read", "write"],
+      "oauth": {
+        "client_id": "codex-client",
+        "callback_port": 8765
+      },
+      "oauth_resource": "https://oauth.example.com"
+    },
+    "envvars": {
+      "command": "notes-mcp",
+      "env_vars": ["NOTES_TOKEN"]
+    },
+    "filtered": {
+      "url": "https://tools.example.com/mcp",
+      "enabled_tools": ["read"],
+      "disabled_tools": ["write"]
+    },
+    "slow": {
+      "command": "notes-mcp",
+      "startup_timeout_sec": 20,
+      "startup_timeout_ms": 20000,
+      "tool_timeout_sec": 60,
+      "required": true
+    },
+    "disabled": {
+      "command": "notes-mcp",
+      "enabled": false
+    },
+    "described": {
+      "url": "https://docs.example.com/mcp",
+      "enabled": true,
+      "title": "Docs",
+      "description": "Docs server",
+      "icons": []
+    },
+    "extra": {
+      "command": "notes-mcp",
+      "experimental_feature": true
+    }
+  }
+}

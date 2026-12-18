@@ -42,6 +42,8 @@ export const testSuites = {
     'src/application/commands/sync/silent.test.ts',
     'src/application/commands/sync/planning.test.ts',
     'e2e/contracts/security.test.ts',
+    'src/domain/plugins/codex.test.ts',
+    'src/infrastructure/plugins/codex-mcp.test.ts',
     'scripts/security-audit.test.ts',
     'scripts/validation-process.test.ts',
     'src/infrastructure/source/git/arguments.test.ts',

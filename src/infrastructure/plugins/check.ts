@@ -6,6 +6,7 @@ import type {PluginFile, PluginLayout, PluginManifest, PluginPackage} from '@dom
 import {
   bareManifest,
   buildPluginPackage,
+  CODEX_DIALECT,
   DROID_ROOT_HOOKS,
   hashPluginFiles,
   layerComponents,
@@ -18,7 +19,7 @@ import {
 
 import {readPluginFiles, readRootDirs} from './files'
 import {checkManifest, checkMcpConfig, checkNativeManifest, isPluginName} from './manifest'
-import {checkNativeMcp} from './mcp'
+import {checkCodexMcp, checkNativeMcp} from './mcp'
 
 export interface PluginCheck {
   pkg?: PluginPackage
@@ -95,7 +96,7 @@ function checkLayoutManifest(
     const check = checkManifest(raw.value)
     return {...check, layout, manifestPath, warnings: [...detected.warnings, ...check.warnings]}
   }
-  const check = checkNativeManifest(manifestPath, raw.value, hashPluginFiles(files))
+  const check = checkNativeManifest(manifestPath, raw.value, hashPluginFiles(files), {layout, name, label})
   const claude = MANIFEST_PATHS[PLUGIN_LAYOUTS.CLAUDE_CODE]
   if (check.manifest && layout === PLUGIN_LAYOUTS.DROID && files.some((file) => file.path === claude)) {
     const other = readManifest(files, claude)
@@ -137,7 +138,7 @@ export function checkPluginFiles(
     const parsed = parseJson(file, path)
     if (parsed.error) errors.push(parsed.error)
     else if (component.kind === K.MCP && component.dialect) {
-      const mcp = checkNativeMcp(path, parsed.value)
+      const mcp = (component.dialect === CODEX_DIALECT ? checkCodexMcp : checkNativeMcp)(path, parsed.value)
       errors.push(...mcp.errors)
       warnings.push(...mcp.warnings)
     } else if (component.kind === K.MCP) errors.push(...checkMcpConfig(path, parsed.value))

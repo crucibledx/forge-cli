@@ -1,7 +1,7 @@
 import Ajv2020, {type ErrorObject, type ValidateFunction} from 'ajv/dist/2020'
 import {z} from 'zod'
 
-import type {PluginManifest} from '@domain/plugins'
+import type {NativeManifestOptions, PluginManifest} from '@domain/plugins'
 import {FORGE_NAMESPACE, parseNativeManifest} from '@domain/plugins'
 
 import pkg from '../../../package.json'
@@ -121,9 +121,13 @@ export function checkMcpConfig(path: string, raw: unknown): string[] {
   return mcp(raw) ? checkMcpServers(path, raw as McpConfig) : formatErrors(path, mcp.errors)
 }
 
-/** Spec 0006 §2 with this package's name pattern and SemVer rule. */
-export const checkNativeManifest = (path: string, raw: unknown, contentHash: string) =>
-  parseNativeManifest(path, raw, {name: PLUGIN_NAME, nameMax: PLUGIN_NAME_MAX, semver: SEMVER}, contentHash)
+/** Spec 0006 §2 and spec 0007 §2 with this package's name pattern and SemVer rule. */
+export const checkNativeManifest = (
+  path: string,
+  raw: unknown,
+  contentHash: string,
+  options: NativeManifestOptions = {},
+) => parseNativeManifest(path, raw, {name: PLUGIN_NAME, nameMax: PLUGIN_NAME_MAX, semver: SEMVER}, contentHash, options)
 
 /** Spec 0006 §2: a manifest-less package's name must still match the plugin name pattern. */
 export const isPluginName = (name: string) => PLUGIN_NAME.test(name) && name.length <= PLUGIN_NAME_MAX

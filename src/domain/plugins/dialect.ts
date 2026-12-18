@@ -5,8 +5,9 @@ import {parse as parseYaml} from 'yaml'
 import type {DialectTable} from '../compile/harness-data'
 import {COMPILE_SUPPORT} from '../compile/harness-data'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
+import {codexLines} from './codex'
 import type {PluginComponent, PluginFile, PluginHarnessId, PortabilityEntry} from './types'
-import {PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
+import {CODEX_DIALECT, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
 
 type Line = Omit<PortabilityEntry, 'kind'>
 
@@ -469,6 +470,7 @@ function agentLines(component: PluginComponent, table: DialectTable): Line[] {
  */
 export function dialectEntries(component: PluginComponent, harness: PluginHarnessId, compile: boolean): Line[] {
   if (!component.dialect || component.dialect === harness) return []
+  if (component.dialect === CODEX_DIALECT) return codexLines(component, harness)
   const table = compile ? COMPILE_SUPPORT[harness]?.normalize.dialects[component.dialect] : undefined
   const hooks = () => parseJson(component.files.find((file) => file.path === `${component.root}/hooks.json`))
   if (harness === H.DROID) return component.kind === K.HOOK ? claudeHooksForDroid(hooks(), table) : []
