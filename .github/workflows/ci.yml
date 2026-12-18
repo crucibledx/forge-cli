@@ -86,6 +86,22 @@ jobs:
               fixture: crucible-loop,
               checks: ['build', 'test:plugin-load-check'],
             }
+          - {
+              lane: plugin-load-check,
+              os: ubuntu-latest,
+              harness: claude-code,
+              scope: project,
+              fixture: native-codex,
+              checks: ['build', 'test:plugin-load-check'],
+            }
+          - {
+              lane: plugin-load-check,
+              os: ubuntu-latest,
+              harness: droid,
+              scope: project,
+              fixture: native-codex,
+              checks: ['build', 'test:plugin-load-check'],
+            }
     steps:
       - uses: actions/checkout@v4
         with:

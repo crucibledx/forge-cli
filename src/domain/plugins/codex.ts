@@ -184,7 +184,9 @@ const encoder = new TextEncoder()
 
 /** The file a Codex-dialect component's emitter rewrites: its MCP file, or a hooks component's `hooks.json`. */
 const configFile = (component: PluginComponent): PluginFile | undefined =>
-  component.kind === K.HOOK ? component.files.find((file) => file.path === `${component.root}/hooks.json`) : component.files[0]
+  component.kind === K.HOOK
+    ? component.files.find((file) => file.path === `${component.root}/hooks.json`)
+    : component.files[0]
 
 const parsed = (file: PluginFile | undefined): unknown => {
   try {

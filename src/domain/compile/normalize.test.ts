@@ -3,7 +3,7 @@ import {describe, expect, it} from 'bun:test'
 import {CRUCIBLE_LOOP_DIR, fixtureFiles, NATIVE_DROID_DIR} from '@e2e/fixtures/plugin-packages'
 
 import {buildPluginPackage} from '../plugins/package'
-import type {PluginComponent, PluginHarnessId} from '../plugins/types'
+import type {PluginComponent, PluginDialect, PluginHarnessId} from '../plugins/types'
 import {PLUGIN_LAYOUTS} from '../plugins/types'
 import {firstBodyLine, setFrontmatter} from './frontmatter'
 import {COMPILE_SUPPORT} from './harness-data'
@@ -547,7 +547,7 @@ describe('AC-11 Droid-dialect agents reaching Claude Code (spec 0006 §5)', () =
 })
 
 /** A hooks component written in `dialect`, with `hooks/hooks.json` as given. */
-function hooksUnit(text: string, dialect: PluginHarnessId): UnitComponent {
+function hooksUnit(text: string, dialect: PluginDialect): UnitComponent {
   const component: PluginComponent = {
     kind: 'hook',
     name: 'hooks',
@@ -626,6 +626,11 @@ describe('AC-12 Droid-dialect matchers reaching Claude Code (spec 0006 §5)', ()
     )
   })
 
+  it('removes a last group written on one line without leaving a character behind', () => {
+    const source = '{"hooks": {"PreToolUse": [{"matcher": "Execute", "hooks": []}, {"matcher": "LS", "hooks": []}]}}'
+    expect(hooksText(claude(source))).toBe('{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}')
+  })
+
   it('maps only names the dialect table lists, never inherited object keys', () => {
     const out = claude(hooksDocument({PreToolUse: ['__proto__', 'constructor|Execute', 'toString']}))
     expect(JSON.parse(hooksText(out))).toEqual(JSON.parse(hooksDocument({PreToolUse: ['Bash']})))
@@ -666,5 +671,51 @@ describe('AC-22 Claude-dialect Edit matchers reaching Droid gain ApplyPatch (spe
       'hook PreToolUse/Write|Edit: matcher mapped to Write|Edit|ApplyPatch',
       'hook PostToolUse/Edit: matcher mapped to Edit|ApplyPatch',
     ])
+  })
+})
+
+describe('0007 AC-8 Codex-dialect matchers (spec 0007 §5)', () => {
+  const to = (harness: 'droid' | 'claude-code', text: string) =>
+    normalize([hooksUnit(text, 'codex')], harness === 'droid' ? DROID : CLAUDE, harness)[0]
+  const events = (preToolUse: string[], permission: string) => ({
+    PreToolUse: preToolUse,
+    PermissionRequest: [permission],
+    SessionStart: ['startup|resume'],
+    PreCompact: ['manual'],
+    SubagentStop: ['worker'],
+    Interrupt: ['user'],
+  })
+  const source = events(
+    ['^Bash$', 'Edit', 'apply_patch|Bash', 'spawn_agent', 'mcp__fs__read', 'update_plan', 'mcp__fs__.*', '*'],
+    'apply_patch',
+  )
+
+  it('maps each table row for Claude Code, PermissionRequest included, and removes a group left with no tool', () => {
+    const out = to('claude-code', hooksDocument(source))
+    expect(hooksText(out)).toBe(
+      hooksDocument(
+        events(['Bash', 'Edit|Write', 'Edit|Write|Bash', 'Agent', 'mcp__fs__read', 'mcp__fs__.*', '*'], 'Edit|Write'),
+      ),
+    )
+    expect(out.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      'hook PreToolUse/^Bash$: matcher mapped to Bash',
+      'hook PreToolUse/Edit: matcher mapped to Edit|Write',
+      'hook PreToolUse/apply_patch|Bash: matcher mapped to Edit|Write|Bash',
+      'hook PreToolUse/spawn_agent: matcher mapped to Agent',
+      'hook PreToolUse/update_plan: no listed tool has a claude-code counterpart; group not delivered',
+      'hook PermissionRequest/apply_patch: matcher mapped to Edit|Write',
+    ])
+  })
+
+  it('maps file edits to ApplyPatch too for Droid, and leaves PermissionRequest, which Droid does not run, alone', () => {
+    const tools = ['Bash', 'Edit|Write|ApplyPatch', 'Edit|Write|ApplyPatch|Bash', 'Agent', 'mcp__fs__read']
+    expect(hooksText(to('droid', hooksDocument(source)))).toBe(
+      hooksDocument(events([...tools, 'mcp__fs__.*', '*'], 'apply_patch')),
+    )
+  })
+
+  it('maps a name once, at its first position, dropping duplicates and the anchors', () => {
+    const out = to('claude-code', hooksDocument({PreToolUse: ['^Write|apply_patch|Bash|Edit$']}))
+    expect(hooksText(out)).toBe(hooksDocument({PreToolUse: ['Edit|Write|Bash']}))
   })
 })

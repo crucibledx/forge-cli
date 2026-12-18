@@ -14,6 +14,7 @@ import {
   droidListShows,
   fixtureRules,
   FIXTURES,
+  installedCopyChecks,
   layoutChecks,
   lockedVersion,
   selectJobs,
@@ -198,5 +199,35 @@ describe('plugin load check (spec 0004)', () => {
     expect(lockedVersion(lock, 'p', 'claude-code')).toBe('0.1.0-c-1234abcd')
     expect(lockedVersion(lock, 'p', 'droid')).toBe('0.1.0')
     expect(lockedVersion(lock, 'q', 'droid')).toBeUndefined()
+  })
+
+  it('0007-AC-12 selects the native-codex jobs and compares Claude Code installed copies with the emitted files', async () => {
+    expect(selectJobs({LOAD_CHECK_FIXTURE: 'native-codex'})).toEqual([
+      {harness: 'claude-code', scope: 'project', fixture: 'native-codex'},
+      {harness: 'droid', scope: 'project', fixture: 'native-codex'},
+    ])
+    const root = mkdtempSync(join(tmpdir(), 'load-check-copies-'))
+    const tree = join(root, 'tree')
+    mkdirSync(join(tree, 'hooks'), {recursive: true})
+    writeFileSync(join(tree, '.mcp.json'), '{"mcpServers": {}}\n')
+    writeFileSync(join(tree, 'hooks', 'hooks.json'), '{"hooks": {}}\n')
+    const files = FIXTURES['native-codex'].installedCopies!
+    const cache = join(root, 'cache')
+    const named = (checks: {check: string; ok: boolean; detail?: string}[]) => checks.map((c) => [c.ok, c.detail])
+    expect(named(await installedCopyChecks(tree, cache, 'native-codex', files))).toEqual([
+      [true, 'no installed copy: loaded in place'],
+      [true, 'no installed copy: loaded in place'],
+    ])
+    const copy = join(cache, 'm', 'native-codex', '1.2.0')
+    mkdirSync(join(copy, 'hooks'), {recursive: true})
+    writeFileSync(join(copy, '.mcp.json'), '{"mcpServers": {}}\n')
+    writeFileSync(join(copy, 'hooks', 'hooks.json'), '{"hooks": {"Stop": []}}\n')
+    // Another plugin's copy is not compared.
+    mkdirSync(join(cache, 'm', 'other'), {recursive: true})
+    writeFileSync(join(cache, 'm', 'other', '.mcp.json'), '{}')
+    expect(named(await installedCopyChecks(tree, cache, 'native-codex', files))).toEqual([
+      [true, 'differing: none'],
+      [false, 'differing: m/native-codex/1.2.0/hooks/hooks.json'],
+    ])
   })
 })

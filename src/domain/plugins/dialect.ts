@@ -150,6 +150,23 @@ function eventMap(document: unknown): {events: Record<string, unknown>; path: st
   return isObject(events) ? {events, path: wrapped ? ['hooks'] : []} : undefined
 }
 
+/**
+ * The text with the value at `path` removed by a targeted edit. jsonc-parser 3.3.1 leaves the last character of an
+ * array's last item behind when the closing bracket follows it directly; for that case this applies the upstream fix
+ * (microsoft/node-jsonc-parser main, unreleased): the removal runs from the previous item to the closing bracket.
+ */
+function removeAt(text: string, path: Array<string | number>): string {
+  const index = path.at(-1)
+  const root = typeof index === 'number' ? parseTree(text) : undefined
+  const parent = root && findNodeAtLocation(root, path.slice(0, -1))
+  const items = parent?.type === 'array' ? (parent.children ?? []) : []
+  if (items.length > 1 && index === items.length - 1) {
+    const previous = items[index - 1]
+    return text.slice(0, previous.offset + previous.length) + text.slice(parent!.offset + parent!.length - 1)
+  }
+  return applyEdits(text, modify(text, path, undefined, {}))
+}
+
 const groupName = (event: string, matcher: string) => (matcher ? `${event}/${matcher}` : event)
 const matcherOf = (group: Record<string, unknown>) => (typeof group.matcher === 'string' ? group.matcher : '')
 
@@ -233,9 +250,9 @@ export function applyMatcherPlans(text: string, plans: readonly MatcherPlan[]): 
   if (!removals.size) return out
   const {events} = eventMap(JSON.parse(text))!
   for (const [event, {path, indices}] of removals) {
-    if (indices.length === (events[event] as unknown[]).length) out = edit(out, path, undefined)
+    if (indices.length === (events[event] as unknown[]).length) out = removeAt(out, path)
     // From the last index back, so each remaining index still names its group.
-    else for (const index of indices.sort((a, b) => b - a)) out = edit(out, [...path, index], undefined)
+    else for (const index of indices.sort((a, b) => b - a)) out = removeAt(out, [...path, index])
   }
   return out
 }
@@ -516,7 +533,7 @@ export function codexHooksFor(text: string, harness: PluginHarnessId): string {
     // After every handler edit, and from the last group back: removing a group shifts only the ones after it.
     else removals.push(...emptied.reverse().map((index) => [...path, index]))
   }
-  const out = removals.reduce((edited, path) => applyEdits(edited, modify(edited, path, undefined, {})), text)
+  const out = removals.reduce(removeAt, text)
   return rewriteCodexVariables(out)
 }
 
@@ -526,7 +543,8 @@ function matchedFieldDetail(event: string, harness: PluginHarnessId): string | u
   const name = HARNESS_NAMES[harness]
   if (codex === field) return undefined
   if (field === null) return `${name} ignores the matcher, so this hook runs on every ${event}`
-  if (codex === null) return `Codex ignores this matcher; ${name} tests it against ${field}, so this hook may run less often`
+  if (codex === null)
+    return `Codex ignores this matcher; ${name} tests it against ${field}, so this hook may run less often`
   return `${name} tests this matcher against ${field}, Codex against ${codex}`
 }
 

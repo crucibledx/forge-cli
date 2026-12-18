@@ -133,7 +133,7 @@ describe('0007 AC-2 Codex manifests (spec 0007 §2)', () => {
 describe('0007 AC-2 and AC-3 Codex packages', () => {
   const dir = useTmpDir('native-codex')
 
-  it('reports native-codex per harness: dropped fields, the nested skill, the interim hook drop and the MCP lines', () => {
+  it('reports native-codex per harness: dropped fields, the hook lines, the MCP lines, the nested skill and the script', () => {
     const check = checkPluginFiles(fixtureFiles(NATIVE_CODEX_DIR), {name: 'native-codex'})
     expect(check.errors).toEqual([])
     expect(check.pkg?.manifest).toMatchObject({name: 'native-codex', version: '1.2.0'})
@@ -143,8 +143,41 @@ describe('0007 AC-2 and AC-3 Codex packages', () => {
       'dropped manifest apps: manifest field "apps": Codex apps (connectors) are not delivered',
       'dropped manifest interface: manifest field "interface": Codex display fields are not delivered',
       'dropped manifest codexSecurity: manifest field "codexSecurity" is not delivered',
-      'dropped hook hooks/hooks.json: Codex hooks are delivered from the next release',
     ]
+    const codexSkips = (harness: string) => [
+      `dropped hook PreModelRequest: ${harness} does not run PreModelRequest hooks`,
+      `dropped hook PostModelRequest: ${harness} does not run PostModelRequest hooks`,
+      'dropped hook Notification: Codex does not run Notification hooks',
+      'dropped hook PostToolUseFailure: Codex does not run PostToolUseFailure hooks',
+    ]
+    const claudeHooks = [
+      'dropped hook PreToolUse/^Bash$: prompt handler removed: Codex skips it',
+      'approximated hook PreToolUse/apply_patch: mcp_tool calls server "local"; check that Claude Code names the ' +
+        "plugin's server that way",
+      'dropped hook PreToolUse/*: agent handler removed: Codex skips it',
+      'dropped hook PostToolUse/update_plan: no Claude Code tool matches',
+      'approximated hook SubagentStart/worker: Claude Code tests this matcher against agent_type, Codex against ' +
+        'codex_agent_type',
+      'approximated hook SubagentStop/worker: Claude Code tests this matcher against agent_type, Codex against ' +
+        'codex_agent_type',
+      'approximated hook Interrupt/user: Codex ignores this matcher; Claude Code tests it against source, so this ' +
+        'hook may run less often',
+      ...codexSkips('Claude Code'),
+    ]
+    const droidHooks = [
+      'dropped hook PreToolUse/^Bash$: prompt handler removed: Codex skips it',
+      'dropped hook PreToolUse/apply_patch: mcp_tool handler removed: Droid does not run it',
+      'dropped hook PreToolUse/*: agent handler removed: Codex skips it',
+      'dropped hook PostToolUse/update_plan: no Droid tool matches',
+      'dropped hook PermissionRequest: Droid does not run PermissionRequest hooks',
+      'dropped hook SubagentStart: Droid does not run SubagentStart hooks',
+      'approximated hook SubagentStop/worker: Droid ignores the matcher, so this hook runs on every SubagentStop',
+      'dropped hook PostCompact: Droid does not run PostCompact hooks',
+      'dropped hook Interrupt: Droid does not run Interrupt hooks',
+      ...codexSkips('Droid'),
+    ]
+    const script = (harness: string) =>
+      `approximated file scripts/start.sh: references $PLUGIN_ROOT, which ${harness} does not set; not rewritten`
     const skill =
       'approximated skill skills/hello/deep/SKILL.md: Droid and Claude Code load only skills/<name>/SKILL.md; this skill ships as a file of skill hello'
     const mcp = (harness: string) => [
@@ -161,13 +194,19 @@ describe('0007 AC-2 and AC-3 Codex packages', () => {
       'dropped mcp disabled: disabled in Codex',
       'dropped mcp extra: experimental_feature not carried',
     ]
-    expect(lines('claude-code')).toEqual([...shared, ...mcp('Claude Code'), skill])
+    expect(lines('claude-code')).toEqual([
+      ...shared,
+      ...claudeHooks,
+      ...mcp('Claude Code'),
+      skill,
+      script('Claude Code'),
+    ])
     const droidOnly = [
       "warning mcp remote: bearer_token_env_var not carried; set the header in Droid's MCP settings",
       "warning mcp remote: env_http_headers not carried; set the header in Droid's MCP settings",
       "approximated mcp workspace: scopes not carried; Droid requests the server's scopes",
     ]
-    expect(lines('droid')).toEqual([...shared, ...droidOnly, ...mcp('Droid'), skill])
+    expect(lines('droid')).toEqual([...shared, ...droidHooks, ...droidOnly, ...mcp('Droid'), skill, script('Droid')])
   })
 
   it('names a nameless Codex manifest by its basename in validate, and fails an invalid basename', async () => {
