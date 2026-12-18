@@ -48,9 +48,11 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   if (!config) {
     throw new CommandError(M.errors.noConfig, M.errors.noConfigHint)
   }
-  // Unreadable or ambiguous tracked state must refuse before the prompt and before any scheduler or file change.
+  // Unreadable or ambiguous tracked state must refuse before the prompt and before any scheduler or file change, and
+  // so must a Droid settings file the activation teardown writes to even when state records no key in it.
   const syncState = await loadSyncState(projectRoot)
-  await planOwnedKeyRemoval(projectRoot, syncState)
+  const preview = isGlobalMode() ? await planUninstallActivation(projectRoot, config) : undefined
+  await planOwnedKeyRemoval(projectRoot, syncState, preview?.keep)
   // So must a path to remove that leads through a symlink below the project root: the removal would land outside it.
   const confinement = await createConfinement(projectRoot)
   for (const path of [...FORGE_PATHS, ...createdFiles(syncState)]) await confinement.resolve(path)

@@ -4,11 +4,12 @@
  */
 
 import {existsSync} from 'node:fs'
-import {rm, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {readFile, rm, writeFile} from 'node:fs/promises'
+import {delimiter, join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
 
+import {STATE_PATH} from '@domain/config/paths'
 import {writeConfig} from '@e2e/fixtures'
 import {
   config,
@@ -20,7 +21,7 @@ import {
   setupDroidHome,
   writePlugin,
 } from '@e2e/fixtures/droid-activation'
-import {useTmpDir} from '@e2e/framework'
+import {runCommand, useTmpDir} from '@e2e/framework'
 
 const getDir = useTmpDir('forge-uninstall-activation')
 const ID = 'hello@crucible-forge-user'
@@ -173,5 +174,28 @@ describe.skipIf(process.platform === 'win32')('forge uninstall --global — Droi
     expect(await commands()).toEqual([UNINSTALL, CLEANUP])
     expect(has(ROOT)).toBe(false)
     expect(has(RECORD)).toBe(false)
+  })
+
+  it('0003-AC-31: refuses a malformed Droid settings file before any change, even with no sync state', async () => {
+    const setup = await synced('cli')
+    const {home, uninstall, commands, has} = setup
+    await writeConfig(home, config('cli', [join(home, 'src', 'hello')]) + 'sync:\n  schedule: "0 9 * * 1"\n')
+    // The sandbox PATH carries the offline scheduler backend, so this install and the uninstall below are real for it.
+    const sandbox = {HOME: home}
+    expect((await runCommand(home, '--global', ['scheduler', 'install'], sandbox)).exitCode).toBe(0)
+    await rm(join(home, STATE_PATH))
+    const malformed = '{"enabledPlugins": '
+    await writeFile(join(home, SETTINGS), malformed)
+
+    const result = await uninstall({PATH: [setup.bin, process.env.PATH ?? ''].join(delimiter)})
+    expect(result.exitCode).toBe(1)
+    expect(flat(result.output)).toContain(SETTINGS)
+    expect(await commands()).toEqual([])
+    expect((await runCommand(home, '--global', ['scheduler', 'status'], sandbox)).output).toContain(
+      'Scheduler: installed',
+    )
+    expect(await readFile(join(home, SETTINGS), 'utf8')).toBe(malformed)
+    expect(has(ROOT)).toBe(true)
+    expect(has(RECORD)).toBe(true)
   })
 })
