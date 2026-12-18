@@ -19,7 +19,7 @@ import {
 
 import {readPluginFiles, readRootDirs} from './files'
 import {checkManifest, checkMcpConfig, checkNativeManifest, isPluginName} from './manifest'
-import {checkNativeMcp} from './mcp'
+import {checkCodexMcp, checkNativeMcp} from './mcp'
 
 export interface PluginCheck {
   pkg?: PluginPackage
@@ -137,10 +137,8 @@ export function checkPluginFiles(
     const path = files.includes(file) ? file.path : DROID_ROOT_HOOKS
     const parsed = parseJson(file, path)
     if (parsed.error) errors.push(parsed.error)
-    // Codex MCP servers are not delivered until spec 0007 §4's conversion, so their format is not checked yet.
-    else if (component.kind === K.MCP && component.dialect === CODEX_DIALECT) continue
     else if (component.kind === K.MCP && component.dialect) {
-      const mcp = checkNativeMcp(path, parsed.value)
+      const mcp = (component.dialect === CODEX_DIALECT ? checkCodexMcp : checkNativeMcp)(path, parsed.value)
       errors.push(...mcp.errors)
       warnings.push(...mcp.warnings)
     } else if (component.kind === K.MCP) errors.push(...checkMcpConfig(path, parsed.value))

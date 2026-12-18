@@ -10,7 +10,7 @@ export const COVER_ALL_EXPECTED = join(import.meta.dir, 'plugins', 'cover-all.ex
 /** Spec 0006 §3: every native path in Claude Code's layout, and the same content in Droid's. */
 export const NATIVE_CLAUDE_DIR = join(import.meta.dir, 'plugins', 'native-claude')
 export const NATIVE_DROID_DIR = join(import.meta.dir, 'plugins', 'native-droid')
-/** Spec 0007: every Codex manifest field and path. */
+/** Spec 0007: every Codex manifest field and path, and an MCP server per §4 row. */
 export const NATIVE_CODEX_DIR = join(import.meta.dir, 'plugins', 'native-codex')
 /** Spec 0006 §2 part 3: a Claude Code manifest without `version`, and a Claude Code plugin with no manifest. */
 export const NATIVE_CLAUDE_VERSIONLESS_DIR = join(import.meta.dir, 'plugins', 'native-claude-versionless')

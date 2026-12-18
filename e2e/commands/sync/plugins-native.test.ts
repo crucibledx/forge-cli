@@ -361,14 +361,16 @@ describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
 })
 describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
   const CODEX_LAYOUT = '  layout: codex (.codex-plugin/plugin.json), read in place'
-  const DROPS = [
+  const LINES = [
     'dropped hook hooks/hooks.json: Codex hooks are delivered from the next release',
-    'dropped mcp .mcp.json: Codex MCP servers are delivered from the next release',
+    'approximated mcp workspace: oauth.callback_port not carried',
+    'dropped mcp disabled: disabled in Codex',
     'approximated skill skills/hello/deep/SKILL.md: Droid and Claude Code load only skills/<name>/SKILL.md; this ' +
       'skill ships as a file of skill hello',
   ]
   const TREE = [
     '.claude-plugin/plugin.json',
+    '.mcp.json',
     'README.md',
     'assets/notes.txt',
     'commands/greet.md',
@@ -384,8 +386,12 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
     expect(result.exitCode).toBe(0)
     const lines = result.output.split('\n')
     const at = lines.indexOf('  ✓ Plugin native-codex@1.2.0 is valid')
-    expect(lines.slice(at + 1, at + 3)).toEqual([CODEX_LAYOUT, '  Portability for claude-code:'])
-    for (const line of DROPS) expect(result.output).toContain(`    ${line}`)
+    expect(lines.slice(at + 1, at + 4)).toEqual([
+      CODEX_LAYOUT,
+      '    .mcp.json → .mcp.json (converted)',
+      '  Portability for claude-code:',
+    ])
+    for (const line of LINES) expect(result.output).toContain(`    ${line}`)
     const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', NATIVE_CODEX_DIR, '--json'])).stdout)
     expect(json).toMatchObject({
       valid: true,
@@ -396,14 +402,12 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
       manifestPath: '.codex-plugin/plugin.json',
       errors: [],
     })
-    expect(json.portability.droid.map((e: {kind: string}) => e.kind)).toEqual([
-      'manifest',
-      'manifest',
-      'manifest',
-      'hook',
-      'mcp',
-      'skill',
-    ])
+    expect(json.portability.droid).toContainEqual({
+      kind: 'mcp',
+      name: 'disabled',
+      status: 'dropped',
+      detail: 'disabled in Codex',
+    })
   })
 
   it('the sync plan and report show (codex layout); a second sync with the cache kept changes nothing', async () => {
@@ -414,13 +418,16 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
     const first = await sync()
     expect(first.exitCode).toBe(0)
     expect(first.output).toContain('native-codex (codex layout) 1.2.0: resolved and locked')
-    for (const line of DROPS) expect(first.output).toContain(line)
+    for (const line of LINES) expect(first.output).toContain(line)
     for (const catalog of ['.factory-plugin', '.claude-plugin'] as const) {
       const root = await tree(catalog)
       expect(files(root).filter((path) => !path.startsWith('.factory-plugin/'))).toEqual(TREE)
       expect(await readFile(join(root, 'skills/hello/deep/SKILL.md'))).toEqual(
         await readFile(join(NATIVE_CODEX_DIR, 'skills/hello/deep/SKILL.md')),
       )
+      const {mcpServers} = await readJson(join(root, '.mcp.json'))
+      expect(mcpServers.local).toMatchObject({type: 'stdio', command: '${CLAUDE_PLUGIN_ROOT}/scripts/start.sh'})
+      expect(mcpServers.disabled).toBeUndefined()
     }
     const lock = await readFile(join(proj, '.crucible/forge.lock'), 'utf8')
     const cached = await snapshot(cache)
@@ -540,6 +547,10 @@ describe('docs/plugins.md Codex plugin sources (0007 AC-11)', () => {
       '| Skills below another skill | Loaded as skills | Only `skills/<name>/SKILL.md` | Shipped as files of the parent, ' +
         '`approximated` |',
       '| `agents/`, root `hooks.json` | Not loaded | Would load | Not delivered |',
+      "| MCP `oauth.client_id` | Codex's client | Own client | Not carried; sign in once per harness |",
+      '| MCP `env_vars`, timeouts, tool filters | Supported | Not in plugin MCP files | Not carried, named (tool filters warn) |',
+      '| MCP `cwd` | Joined to the plugin root | Plugin root (Claude Code); Droid not documented | ' +
+        '`${CLAUDE_PLUGIN_ROOT}` form, `./` paths rewritten |',
     ])
       expect(doc).toContain(text)
     expect(doc).not.toContain('not read yet (#138)')

@@ -470,7 +470,7 @@ function agentLines(component: PluginComponent, table: DialectTable): Line[] {
  */
 export function dialectEntries(component: PluginComponent, harness: PluginHarnessId, compile: boolean): Line[] {
   if (!component.dialect || component.dialect === harness) return []
-  if (component.dialect === CODEX_DIALECT) return codexLines(component)
+  if (component.dialect === CODEX_DIALECT) return codexLines(component, harness)
   const table = compile ? COMPILE_SUPPORT[harness]?.normalize.dialects[component.dialect] : undefined
   const hooks = () => parseJson(component.files.find((file) => file.path === `${component.root}/hooks.json`))
   if (harness === H.DROID) return component.kind === K.HOOK ? claudeHooksForDroid(hooks(), table) : []

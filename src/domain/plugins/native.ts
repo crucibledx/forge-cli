@@ -461,7 +461,10 @@ const delivers = (pkg: PluginPackage, harness: PluginHarnessId, path: string) =>
     component.files.some((file) => file.path === path || file.path.startsWith(`${path}/`)),
   )
 
-const HARNESS_NAMES: Readonly<Record<PluginHarnessId, string>> = {[H.DROID]: 'Droid', [H.CLAUDE_CODE]: 'Claude Code'}
+export const HARNESS_NAMES: Readonly<Record<PluginHarnessId, string>> = {
+  [H.DROID]: 'Droid',
+  [H.CLAUDE_CODE]: 'Claude Code',
+}
 
 /**
  * The paths a native layout remaps, per layout: an agent directory names what each harness makes of it, a file the
@@ -486,7 +489,7 @@ const REMAPS: Readonly<Record<NativeLayout, readonly Remap[]>> = {
     {path: 'droids', agents: [H.DROID, H.CLAUDE_CODE]},
     {path: 'mcp.json', target: '.mcp.json'},
   ],
-  [L.CODEX]: [],
+  [L.CODEX]: [{path: '.mcp.json', target: '.mcp.json (converted)'}],
 }
 const AGENT_NAMES: Readonly<Record<PluginHarnessId, string>> = {
   [H.DROID]: 'Droid droids',

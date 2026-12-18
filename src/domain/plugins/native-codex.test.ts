@@ -9,6 +9,7 @@ import {buildPluginPackage, layerComponents} from './package'
 import type {PluginFile, PluginPackage} from './types'
 
 const encoder = new TextEncoder()
+const decoder = new TextDecoder()
 const file = (path: string, text = '{}'): PluginFile => ({path, content: encoder.encode(text)})
 const MANIFEST = '.codex-plugin/plugin.json'
 const manifest = {name: 'native-codex', version: '1.2.0', forge: {}}
@@ -114,15 +115,19 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
       'agents/openai.yaml: not read from a codex plugin (not delivered)',
       'hooks.json: not read from a codex plugin (not delivered)',
     ])
-    expect(layoutLines(pkg)).toEqual(['layout: codex (.codex-plugin/plugin.json), read in place'])
+    expect(layoutLines(pkg)).toEqual([
+      'layout: codex (.codex-plugin/plugin.json), read in place',
+      '.mcp.json → .mcp.json (converted)',
+    ])
   })
 
-  it('ships skills (the nested SKILL.md inside its parent), commands, scripts and assets byte for byte, and no hooks or .mcp.json yet', () => {
+  it('ships skills (the nested SKILL.md inside its parent), commands, scripts and assets byte for byte', () => {
     for (const [harness, tree] of Object.entries(trees(pkg))) {
       expect([harness, tree.map((f) => f.path)]).toEqual([
         harness,
         [
           '.claude-plugin/plugin.json',
+          '.mcp.json',
           'README.md',
           'assets/notes.txt',
           'commands/greet.md',
@@ -133,9 +138,48 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
           'skills/hello/reference.md',
         ],
       ])
-      for (const emitted of tree.filter((f) => f.path !== '.claude-plugin/plugin.json'))
+      for (const emitted of tree.filter((f) => !['.claude-plugin/plugin.json', '.mcp.json'].includes(f.path)))
         expect([emitted.path, emitted.content]).toEqual([emitted.path, source[emitted.path]])
       expect(tree.find((f) => f.path === 'scripts/start.sh')?.executable).toBe(process.platform !== 'win32')
+    }
+  })
+
+  it('writes .mcp.json converted for each harness', () => {
+    const ROOT = '${CLAUDE_PLUGIN_ROOT}'
+    for (const [harness, tree] of Object.entries(trees(pkg))) {
+      const text = decoder.decode(tree.find((f) => f.path === '.mcp.json')!.content)
+      const {mcpServers} = JSON.parse(text) as {mcpServers: Record<string, Record<string, unknown>>}
+      expect(text.endsWith('}\n')).toBe(true)
+      expect(Object.keys(mcpServers)).toEqual([
+        'local',
+        'nested',
+        'plain',
+        'remote',
+        'workspace',
+        'envvars',
+        'filtered',
+        'slow',
+        'described',
+        'extra',
+      ])
+      expect(mcpServers.local).toEqual({
+        type: 'stdio',
+        command: `${ROOT}/scripts/start.sh`,
+        args: [`${ROOT}/mcp/server.js`, '--data', '${CLAUDE_PLUGIN_DATA}/notes'],
+        env: {NOTES_HOME: '$CLAUDE_PLUGIN_ROOT/mcp'},
+        cwd: ROOT,
+      })
+      expect(mcpServers.nested).toEqual({
+        type: 'stdio',
+        command: 'node',
+        args: [`${ROOT}/mcp/server.js`],
+        cwd: `${ROOT}/mcp`,
+      })
+      expect(mcpServers.remote.headers).toEqual(
+        harness === 'droid'
+          ? {'X-Client': 'forge'}
+          : {'X-Client': 'forge', Authorization: 'Bearer ${NOTES_TOKEN}', 'X-Org': '${NOTES_ORG}'},
+      )
     }
   })
 
