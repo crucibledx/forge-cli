@@ -33,4 +33,11 @@ export const UNINSTALL_MESSAGES = {
       : 'Forge has been uninstalled from this project.'
   },
   cancelled: 'Uninstall cancelled.',
+  droidHeader: 'Droid CLI teardown:',
+  droidByHand: 'No later sync retries these droid commands; run them by hand if you still want them:',
+  droidCommand: (command: string, key?: string) =>
+    `${command}${key ? ` (blocked: ${key} in ~/.factory/settings.json was changed outside forge)` : ''}`,
+  droidRootKept: (root: string) =>
+    `Kept ${root} and extraKnownMarketplaces["crucible-forge-user"] in ~/.factory/settings.json: Droid still records crucible-forge-user there. Run \`droid plugin marketplace remove crucible-forge-user\` (Droid deletes the key when it succeeds), then delete ${root}.`,
+  droidStepFailed: (error: string) => `The Droid CLI teardown stopped: ${error}.`,
 } as const

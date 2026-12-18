@@ -1,9 +1,13 @@
 import {existsSync, readdirSync} from 'node:fs'
-import {readFile, realpath, rename, writeFile} from 'node:fs/promises'
-import {join, resolve} from 'node:path'
+import {chmod, readFile, realpath, rename, writeFile} from 'node:fs/promises'
+import {delimiter, join, resolve} from 'node:path'
 
 import {z} from 'zod'
 
+import {SYNC_MESSAGES} from '../src/application/commands/sync/messages'
+import {pluginId, USER_MARKETPLACE} from '../src/domain/plugins/activation'
+import {DROID_ACTIVATION_ROOT} from '../src/infrastructure/plugins/activation-record'
+import {readDroidInstalledPlugins} from '../src/infrastructure/plugins/install-check'
 import {
   CLAUDE_VERSION,
   claudeCli,
@@ -39,12 +43,13 @@ import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
  * Env: LOAD_CHECK_HARNESS / LOAD_CHECK_SCOPE select one job (default: every job of the fixture),
  * LOAD_CHECK_FORCE_FALLBACK=1 forces fallback mode, LOAD_CHECK_FIXTURE=broken-manifest-path moves the delivered
  * manifest to a wrong path after sync, and LOAD_CHECK_FIXTURE=crucible-loop installs the Droid-layout crucible-loop
- * plugin instead and checks what spec 0006's dialect tables deliver (AC-14).
+ * plugin instead and checks what spec 0006's dialect tables deliver (AC-14). LOAD_CHECK_FIXTURE=cli-activation sets
+ * `plugin_activation: cli` and checks that forge installs cover-all with the real droid CLI (spec 0003 AC-35).
  * POSIX only (the lane runs on ubuntu-latest): shell-form hooks run through `sh -c`, and Droid's rule hook needs node.
  */
 
 type Harness = PluginLoadCheckJob['harness']
-export type Fixture = 'cover-all' | 'broken-manifest-path' | 'crucible-loop'
+export type Fixture = 'cover-all' | 'broken-manifest-path' | 'crucible-loop' | 'cli-activation'
 
 const PLUGIN = 'cover-all'
 const fixtureDir = (plugin: string) => resolve(repositoryRoot, 'e2e/fixtures/plugins', plugin)
@@ -52,20 +57,24 @@ const FIXTURE_DIR = fixtureDir(PLUGIN)
 
 interface FixtureSpec {
   plugin: string
+  /** The `fixture` of the load-check jobs it runs in; cover-all jobs have none. */
+  jobs: string
   /** Whether the fixture ships rules, whose delivery each job checks. */
   rules: boolean
   /** The agents a Claude Code session must list for the plugin. */
   agents: readonly string[]
 }
-const COVER_ALL: FixtureSpec = {plugin: PLUGIN, rules: true, agents: []}
+const COVER_ALL: FixtureSpec = {plugin: PLUGIN, jobs: PLUGIN, rules: true, agents: []}
 export const FIXTURES: Readonly<Record<Fixture, FixtureSpec>> = {
   'cover-all': COVER_ALL,
   'broken-manifest-path': COVER_ALL,
   'crucible-loop': {
     plugin: 'crucible-loop',
+    jobs: 'crucible-loop',
     rules: false,
     agents: ['code-reviewer', 'researcher', 'spec-reviewer-arch', 'spec-reviewer-product', 'verifier'],
   },
+  'cli-activation': {plugin: PLUGIN, jobs: 'cli-activation', rules: false, agents: []},
 }
 const MANIFEST = '.claude-plugin/plugin.json'
 // The CI lane has 10 minutes including checkout, install and build; leave room for those and cleanup.
@@ -302,13 +311,16 @@ function ifRulesCheck(label: string, handlers: unknown): Check {
 
 /**
  * `droid plugin list` prints one block per plugin; one block must carry the exact plugin id, the exact version and the
- * Enabled status as whole fields, so a longer id or a version like 11.0.0 never matches.
+ * Enabled status as whole fields, so a longer id or a version like 11.0.0 never matches. Without `version` any version
+ * counts: a plugin the droid CLI installed carries Droid's own version id, not the manifest's.
  */
-export function droidListShows(stdout: string, id: string, version: string): boolean {
+export function droidListShows(stdout: string, id: string, version?: string): boolean {
   return stdout.split(/\n\s*\n/).some((block) => {
     const fields = block.split(/[\s()[\],:;|]+/).filter(Boolean)
     return (
-      fields.includes(id) && fields.includes('Enabled') && fields.some((field) => field.replace(/^v/, '') === version)
+      fields.includes(id) &&
+      fields.includes('Enabled') &&
+      (version === undefined || fields.some((field) => field.replace(/^v/, '') === version))
     )
   })
 }
@@ -371,12 +383,13 @@ function paths(job: PluginLoadCheckJob, project: string, home: string) {
   }
 }
 
-const forgeConfig = (harness: Harness, plugin?: string) =>
+const forgeConfig = (harness: Harness, plugin?: string, activation?: 'cli') =>
   [
     'version: "1"',
     'assistants:',
     `  - id: ${harness}`,
     '    enabled: true',
+    ...(activation ? [`    plugin_activation: ${activation}`] : []),
     'sync:',
     '  keep_local: false',
     ...(plugin
@@ -572,6 +585,86 @@ async function claudeValidate(ctx: Context, tree: string) {
   )
 }
 
+/** A `droid` executable for forge to find on PATH: the pinned CLI, sharing the sandbox's package cache. */
+async function droidOnPath(ctx: Context): Promise<string> {
+  const bin = join(ctx.home, 'bin')
+  const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+  await Bun.write(
+    join(bin, 'droid'),
+    [
+      '#!/bin/sh',
+      `BUN_INSTALL_CACHE_DIR=${quote(ctx.cliEnv.BUN_INSTALL_CACHE_DIR)}`,
+      'export BUN_INSTALL_CACHE_DIR',
+      `exec ${droidCli.map(quote).join(' ')} "$@"`,
+      '',
+    ].join('\n'),
+  )
+  await chmod(join(bin, 'droid'), 0o755)
+  return bin
+}
+
+/**
+ * Spec 0003 AC-35: with `plugin_activation: cli`, a user sync installs the plugin with the real droid CLI, no login
+ * needed, so Droid lists it without the logged-in session settings-only delivery waits for; the next sync has nothing
+ * to run, and removing the plugin from the config uninstalls it. Always harness mode: fallback has nothing to prove.
+ */
+async function cliActivationIn(ctx: Context): Promise<string> {
+  const where = paths(ctx.job, ctx.project, ctx.home)
+  const {plugin} = ctx.fixture
+  const id = pluginId(plugin)
+  const env = {...ctx.env, PATH: [await droidOnPath(ctx), ctx.env.PATH].filter(Boolean).join(delimiter)}
+  const sync = (label: string, extra: string[] = []) =>
+    exec(ctx, label, [ctx.binary, ...where.sync, ...extra], env, 240000)
+  const droidList = (label: string) =>
+    exec(ctx, label, [...droidCli, 'plugin', 'list', '--scope', 'user'], ctx.cliEnv, 60000)
+  const ran = (result: RunResult, command: string) =>
+    check(`forge ran \`${command}\``, result.stdout.includes(`ran ${command}`), diagnostic(result))
+
+  await Bun.write(where.config, forgeConfig(ctx.job.harness, plugin, 'cli'))
+  const first = await sync('forge sync (cli activation)')
+  ctx.checks.push(check('forge sync exits 0', succeeded(first), diagnostic(first)))
+  ctx.checks.push(ran(first, `droid plugin marketplace add ${join(ctx.home, DROID_ACTIVATION_ROOT)}`))
+  ctx.checks.push(ran(first, `droid plugin install ${id} --scope user`))
+  const list = await droidList('droid plugin list')
+  ctx.checks.push(
+    check(
+      `droid plugin list --scope user shows ${id} Enabled`,
+      succeeded(list) && droidListShows(list.stdout, id),
+      diagnostic(list),
+    ),
+  )
+  const installed = settingsOf(await readJsonFile(where.settings), where.settings)
+  if (installed.problem) ctx.checks.push(installed.problem)
+  ctx.checks.push(...settingsChecks(installed.settings, ctx.job.harness, USER_MARKETPLACE, true, plugin))
+
+  const plan = await sync('forge sync --dry-run (no drift)', ['--dry-run'])
+  ctx.checks.push(
+    check(
+      'the next sync plans no droid command and reports no drift',
+      succeeded(plan) && plan.stdout.includes(SYNC_MESSAGES.activation.nothing) && !plan.stdout.includes('drift'),
+      diagnostic(plan),
+    ),
+  )
+
+  await Bun.write(where.config, forgeConfig(ctx.job.harness, undefined, 'cli'))
+  const removal = await sync('forge sync after removal')
+  ctx.checks.push(check('forge sync after removal exits 0', succeeded(removal), diagnostic(removal)))
+  ctx.checks.push(ran(removal, `droid plugin uninstall ${id} --scope user`))
+  // Spec 0003 §11 left `marketplace remove` unprobed: the cleanup must succeed and the key restore drop the root.
+  ctx.checks.push(ran(removal, `droid plugin marketplace remove ${USER_MARKETPLACE}`))
+  ctx.checks.push(check('the Droid-only root is gone', !existsSync(join(ctx.home, DROID_ACTIVATION_ROOT))))
+  const records = await readDroidInstalledPlugins(ctx.home)
+  ctx.checks.push(check(`Droid keeps no install record for ${id}`, !records.has(id), [...records].join(', ')))
+  const after = await droidList('droid plugin list after removal')
+  ctx.checks.push(
+    check(`droid plugin list no longer shows ${id}`, succeeded(after) && !after.stdout.includes(id), diagnostic(after)),
+  )
+  const removed = settingsOf(await readJsonFile(where.settings), where.settings)
+  if (removed.problem) ctx.checks.push(removed.problem)
+  ctx.checks.push(...settingsChecks(removed.settings, ctx.job.harness, USER_MARKETPLACE, false, plugin))
+  return 'harness (droid plugin list after CLI activation, no login)'
+}
+
 async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolean): Promise<string> {
   const {job} = ctx
   const where = paths(job, ctx.project, ctx.home)
@@ -583,6 +676,7 @@ async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolea
     )
   const {plugin} = ctx.fixture
   await harnessVersion(ctx)
+  if (fixture === 'cli-activation') return cliActivationIn(ctx)
   await Bun.write(where.config, forgeConfig(job.harness, plugin))
   await exec(ctx, 'forge plan', [ctx.binary, ...where.sync, '--dry-run'], ctx.env, 90000)
   const sync = await exec(ctx, 'forge sync (portability report)', [ctx.binary, ...where.sync], ctx.env, 90000)
@@ -693,10 +787,10 @@ export async function loadCheck(
 
 /** The jobs the CI matrix env selects; an empty LOAD_CHECK_FIXTURE is cover-all, like an unset one. */
 export function selectJobs(env: Record<string, string | undefined>): PluginLoadCheckJob[] {
-  const plugin = FIXTURES[(env.LOAD_CHECK_FIXTURE || 'cover-all') as Fixture]?.plugin
+  const fixture = FIXTURES[(env.LOAD_CHECK_FIXTURE || 'cover-all') as Fixture]?.jobs
   const jobs = pluginLoadCheckJobs.filter(
     (job) =>
-      ('fixture' in job ? job.fixture : PLUGIN) === plugin &&
+      ('fixture' in job ? job.fixture : PLUGIN) === fixture &&
       (!env.LOAD_CHECK_HARNESS || job.harness === env.LOAD_CHECK_HARNESS) &&
       (!env.LOAD_CHECK_SCOPE || job.scope === env.LOAD_CHECK_SCOPE),
   )

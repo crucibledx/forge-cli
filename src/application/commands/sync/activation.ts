@@ -7,12 +7,14 @@ import type {
   ActivationInput,
   ActivationLayout,
   ActivationRecord,
+  ActivationRun,
   CommandOutcome,
   DeliveredPlugin,
   DroidRegistry,
   PluginActivation,
 } from '@domain/plugins'
 import {
+  ACTIVATION_RUNS,
   ACTIVATION_STEPS,
   COMMAND_OUTCOMES,
   isStale,
@@ -53,7 +55,8 @@ import {restoreKeys} from './key-restore'
 import {SYNC_MESSAGES} from './messages'
 import type {PluginReport} from './plugins'
 
-const M = SYNC_MESSAGES.activation
+const messagesFor = (run: ActivationRun) =>
+  run === ACTIVATION_RUNS.UNINSTALL ? SYNC_MESSAGES.uninstallActivation : SYNC_MESSAGES.activation
 
 /** The settings file as the committed run leaves it: what the ownership check compares forge's keys against. */
 export interface SettingsSnapshot {
@@ -62,9 +65,9 @@ export interface SettingsSnapshot {
   owned: Readonly<Record<string, string>>
 }
 
-/** Spec 0003 §5 "Droid CLI activation", for a user sync with Droid enabled. */
+/** Spec 0003 §5 "Droid CLI activation", for a user sync with Droid enabled or a `forge uninstall --global`. */
 export interface ActivationState {
-  mode: PluginActivation
+  mode: ActivationRun
   delivered: DeliveredPlugin[]
   /** The Droid-only root, absolute, and the same path with symlinks resolved. */
   root: string
@@ -79,6 +82,8 @@ export interface ActivationState {
   /** Dry run: the commands the step would run. Committed run: the commands that succeeded. */
   lines?: string[]
   warnings?: string[]
+  /** Committed run: each planned command that did not succeed, with the key that blocked it when the ownership check did. */
+  unfinished?: Array<{command: string; key?: string}>
 }
 
 /** The `droid` entry's opt-in; `settings` when absent. */
@@ -154,6 +159,7 @@ const recordPath = join('~', ACTIVATION_RECORD_PATH).replaceAll('\\', '/')
 
 /** The dry run runs no command, not even `droid --version`: it lists what the step would run. */
 export async function previewActivation(state: ActivationState, home: string): Promise<void> {
+  const M = messagesFor(state.mode)
   const read = await readActivationRecord(home)
   state.warnings = read.state === RECORD_STATES.UNREADABLE ? [M.recordUnreadable(recordPath)] : []
   state.lines = planActivation(inputFor(state, read.record, state.registry)).commands.map((command) =>
@@ -180,17 +186,21 @@ const without = (plugins: Readonly<Record<string, string>>, names: readonly stri
 
 /**
  * Runs the step after the commit. Nothing here can roll the sync back: every failure is a warning, and the next sync
- * decides again from Droid's registry and the record, so it retries what failed.
+ * decides again from Droid's registry and the record, so it retries what failed. Returns Droid's registry as the
+ * commands left it.
  */
 export async function runActivation(
   state: ActivationState,
   home: string,
   dependencies: ActivationDependencies = {},
-): Promise<void> {
+): Promise<DroidRegistry> {
+  const M = messagesFor(state.mode)
   const lines: string[] = []
   const warnings: string[] = []
+  const unfinished: NonNullable<ActivationState['unfinished']> = []
   state.lines = lines
   state.warnings = warnings
+  state.unfinished = unfinished
   const roots = {root: state.root, cacheRoot: state.cacheRoot}
   const read = await readActivationRecord(home)
   if (read.state === RECORD_STATES.UNREADABLE) warnings.push(M.recordUnreadable(recordPath))
@@ -209,60 +219,75 @@ export async function runActivation(
   const first = planActivation(inputFor(state, read.record, state.registry))
   plugins = without(plugins, first.dropped)
   let executed = 0
-  if (first.commands.length) {
-    const resolved = (dependencies.resolve ?? resolveDroid)(read.record.droid)
-    const run = dependencies.run ?? runDroid
-    const timeout = dependencies.timeoutMs ?? activationTimeout()
-    if ('missing' in resolved)
-      warnings.push(resolved.shellScript ? M.droidNeedsShell(resolved.shellScript) : M.droidMissing)
-    else {
-      const probe = await run(resolved.path, ['--version'], timeout)
-      const version = probe.outcome === COMMAND_OUTCOMES.SUCCEEDED ? parseDroidVersion(probe.stdout) : null
-      const probeLine = commandLine({args: ['--version']})
-      if (probe.outcome === COMMAND_OUTCOMES.FAILED)
-        warnings.push(M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr)))
-      else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) warnings.push(M.probeTimedOut(probeLine, timeout / 1000))
-      else if (!version || !meetsDroidMinimum(version)) warnings.push(M.droidTooOld(version, DROID_MIN_VERSION))
+  const done: Array<{command: ActivationCommand; outcome: CommandOutcome}> = []
+  let planned = first.commands
+  try {
+    if (first.commands.length) {
+      const resolved = (dependencies.resolve ?? resolveDroid)(read.record.droid)
+      const run = dependencies.run ?? runDroid
+      const timeout = dependencies.timeoutMs ?? activationTimeout()
+      if ('missing' in resolved)
+        warnings.push(resolved.shellScript ? M.droidNeedsShell(resolved.shellScript) : M.droidMissing)
       else {
-        const path = resolved.path
-        droid = path
-        const done: Array<{command: ActivationCommand; outcome: CommandOutcome}> = []
-        const execute = async (commands: ReturnType<typeof planActivation>['commands']) => {
-          for (const command of commands) {
-            let outcome: CommandOutcome
-            if (command.skipped) {
-              outcome = COMMAND_OUTCOMES.SKIPPED_OWNER
-              warnings.push(M.ownerSkipped(commandLine(command), command.key))
-            } else if (!mayRun(command, done)) outcome = COMMAND_OUTCOMES.SKIPPED
-            else {
-              const result = await run(path, command.args, timeout)
-              executed++
-              outcome = result.outcome
-              if (outcome === COMMAND_OUTCOMES.SUCCEEDED) lines.push(M.ran(commandLine(command)))
-              else if (outcome === COMMAND_OUTCOMES.FAILED)
-                warnings.push(M.failed(commandLine(command), result.exitCode, firstLine(result.stderr)))
-              else warnings.push(M.timedOut(commandLine(command), timeout / 1000))
+        const probe = await run(resolved.path, ['--version'], timeout)
+        const version = probe.outcome === COMMAND_OUTCOMES.SUCCEEDED ? parseDroidVersion(probe.stdout) : null
+        const probeLine = commandLine({args: ['--version']})
+        if (probe.outcome === COMMAND_OUTCOMES.FAILED)
+          warnings.push(M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr)))
+        else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) warnings.push(M.probeTimedOut(probeLine, timeout / 1000))
+        else if (!version || !meetsDroidMinimum(version)) warnings.push(M.droidTooOld(version, DROID_MIN_VERSION))
+        else {
+          const path = resolved.path
+          droid = path
+          const execute = async (commands: ReturnType<typeof planActivation>['commands']) => {
+            for (const command of commands) {
+              let outcome: CommandOutcome
+              if (command.skipped) {
+                outcome = COMMAND_OUTCOMES.SKIPPED_OWNER
+                warnings.push(M.ownerSkipped(commandLine(command), command.key))
+              } else if (!mayRun(command, done)) outcome = COMMAND_OUTCOMES.SKIPPED
+              else {
+                const result = await run(path, command.args, timeout)
+                executed++
+                outcome = result.outcome
+                if (outcome === COMMAND_OUTCOMES.SUCCEEDED) lines.push(M.ran(commandLine(command)))
+                else if (outcome === COMMAND_OUTCOMES.FAILED)
+                  warnings.push(M.failed(commandLine(command), result.exitCode, firstLine(result.stderr)))
+                else warnings.push(M.timedOut(commandLine(command), timeout / 1000))
+              }
+              done.push({command, outcome})
+              const before = JSON.stringify(plugins)
+              plugins = recordAfter(plugins, command, outcome)
+              if (outcome === COMMAND_OUTCOMES.SUCCEEDED || JSON.stringify(plugins) !== before) await save()
             }
-            done.push({command, outcome})
-            const before = JSON.stringify(plugins)
-            plugins = recordAfter(plugins, command, outcome)
-            if (outcome === COMMAND_OUTCOMES.SUCCEEDED || JSON.stringify(plugins) !== before) await save()
           }
+          const marketplace = first.commands.filter((command) => command.step === ACTIVATION_STEPS.MARKETPLACE)
+          let rest = first.commands.filter((command) => command.step !== ACTIVATION_STEPS.MARKETPLACE)
+          await execute(marketplace)
+          if (marketplace.length) {
+            // The effect of `marketplace remove` on existing installs was not probed: plan steps 2 and 3 afresh.
+            const registry = await readDroidActivationRegistry(home, roots)
+            const next = planActivation(inputFor(state, {droid, plugins}, registry), {afterMarketplace: true})
+            plugins = without(plugins, next.dropped)
+            rest = next.commands
+            planned = [...marketplace, ...rest]
+          }
+          await execute(rest)
+          const skipped = done.filter(({outcome}) => outcome === COMMAND_OUTCOMES.SKIPPED)
+          if (skipped.length) warnings.push(M.skipped(skipped.map(({command}) => commandLine(command))))
         }
-        const marketplace = first.commands.filter((command) => command.step === ACTIVATION_STEPS.MARKETPLACE)
-        let rest = first.commands.filter((command) => command.step !== ACTIVATION_STEPS.MARKETPLACE)
-        await execute(marketplace)
-        if (marketplace.length) {
-          // The effect of `marketplace remove` on existing installs was not probed: plan steps 2 and 3 afresh.
-          const registry = await readDroidActivationRegistry(home, roots)
-          const next = planActivation(inputFor(state, {droid, plugins}, registry), {afterMarketplace: true})
-          plugins = without(plugins, next.dropped)
-          rest = next.commands
-        }
-        await execute(rest)
-        const skipped = done.filter(({outcome}) => outcome === COMMAND_OUTCOMES.SKIPPED)
-        if (skipped.length) warnings.push(M.skipped(skipped.map(({command}) => commandLine(command))))
       }
+    }
+  } finally {
+    // A missing droid or a run that threw leaves every planned command that did not succeed.
+    const outcomes = new Map(done.map(({command, outcome}) => [command, outcome]))
+    for (const command of planned) {
+      const outcome = outcomes.get(command) ?? COMMAND_OUTCOMES.SKIPPED
+      if (outcome !== COMMAND_OUTCOMES.SUCCEEDED)
+        unfinished.push({
+          command: commandLine(command),
+          ...(outcome === COMMAND_OUTCOMES.SKIPPED_OWNER || command.skipped ? {key: command.key} : {}),
+        })
     }
   }
   const after = await readDroidActivationRegistry(home, roots)
@@ -274,6 +299,7 @@ export async function runActivation(
   if (!keepRecord(state.mode, plugins, stale)) {
     if (read.state !== RECORD_STATES.MISSING || saved !== null) await deleteActivationRecord(home)
   } else if (JSON.stringify(plugins) !== saved) await save()
+  return after
 }
 
 /** Runs the step and refreshes the #129 check line, which reports what Droid has installed after it. */
@@ -283,7 +309,10 @@ export async function activateAfterCommit(report: PluginReport, home: string): P
   try {
     await runActivation(state, home)
   } catch (error) {
-    state.warnings = [...(state.warnings ?? []), M.stepFailed(error instanceof Error ? error.message : String(error))]
+    state.warnings = [
+      ...(state.warnings ?? []),
+      SYNC_MESSAGES.activation.stepFailed(error instanceof Error ? error.message : String(error)),
+    ]
   }
   const check = PLUGIN_INSTALL_CHECKS[PLUGIN_HARNESSES.DROID]
   if (check && report.harnessInstalled[PLUGIN_HARNESSES.DROID]) {

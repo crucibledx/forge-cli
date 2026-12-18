@@ -50,12 +50,13 @@ BR-11 amends this contract with new rows instead of re-scoping BR-02..06. Its ac
 BR-12 covers the one place where a harness program edits forge-owned keys outside forge's transaction. Forge runs the
 `droid` CLI only after a committed `forge sync --global` that opted in (`plugin_activation: cli` on the user config's
 `droid` entry) or that tears down an earlier opt-in (the activation record or a stale Droid marketplace record), and
-never after an abort, a rollback or in a dry run. A project sync never runs it. Each command runs with an argument
+never after an abort, a rollback or in a dry run. A project sync never runs it. `forge uninstall --global` runs the
+teardown after it has removed forge's keys, and prints each command that failed or was skipped to run by hand. Each command runs with an argument
 list, no shell and stdin closed, and only when the settings key it writes or deletes is absent or still holds the value
 whose hash state records; a key changed outside forge skips its command with a warning naming the key. The commands
 cannot be rolled back: a failure or timeout is a warning, the sync exits 0 and the next sync retries. Droid reformats
 the settings object it touches; state hashes compare canonical values, so that is not drift (`0003-AC-27`,
-`0003-AC-28`, `0003-AC-34`).
+`0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`).
 
 ### Native plugin MCP (spec 0006 §4)
 
@@ -180,8 +181,9 @@ batch with incomplete cleanup remains blocked2.
 
 The twelve required modules are quality, business, e2e, human-dx, agent-cli, security, performance, native-macos,
 native-windows, build, harness-smoke and plugin-load-check. `scripts/validation-lanes.ts` defines their commands,
-scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as four matrix jobs, one per v0.8 plugin
-harness (Claude Code, Droid) and scope (user, project), listed in `pluginLoadCheckJobs`; the gate's
+scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as one matrix job per entry in `pluginLoadCheckJobs`:
+one per v0.8 plugin harness (Claude Code, Droid) and scope (user, project), plus the crucible-loop and Droid
+CLI-activation fixture jobs; the gate's
 `needs.lanes.result` covers every job, so a failed job fails `Deterministic gate`, and `check:contracts` rejects a
 matrix that drops, duplicates or moves one.
 The macOS lane uses the standard native `macos-15-intel` image. GitHub canceled the earlier ARM `macos-latest`

@@ -177,6 +177,7 @@ export const safetyLedger: SafetyRule[] = [
     tests: [
       'e2e/commands/sync/plugin-activation.test.ts',
       'e2e/commands/sync/plugin-teardown.test.ts',
+      'e2e/commands/uninstall-droid-activation.test.ts',
       'src/infrastructure/plugins/droid-cli.test.ts',
     ],
   },

@@ -6,8 +6,14 @@ export function crontabMarker(title: string): string {
   return `# ${title}`
 }
 
+/** The user's crontab, or empty when there is none or no `crontab` to ask: nothing can be scheduled then. */
 export function readCrontab(): string {
-  const proc = Bun.spawnSync(['crontab', '-l'], {stdout: 'pipe', stderr: 'pipe'})
+  let proc: ReturnType<typeof Bun.spawnSync>
+  try {
+    proc = Bun.spawnSync(['crontab', '-l'], {stdout: 'pipe', stderr: 'pipe'})
+  } catch {
+    return ''
+  }
   if (proc.exitCode !== 0) return ''
   return new TextDecoder().decode(proc.stdout)
 }
