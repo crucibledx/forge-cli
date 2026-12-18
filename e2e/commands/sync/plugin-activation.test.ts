@@ -132,6 +132,33 @@ describe.skipIf(process.platform === 'win32')('forge sync --global — Droid CLI
     expect((await readJson(join(home, '.factory/settings.json'))).enabledPlugins).toBeUndefined()
   })
 
+  for (const [mode, env] of [
+    ['fails', {FAKE_DROID_FAIL: 'uninstall'}],
+    ['times out', {FAKE_DROID_SLEEP: 'uninstall', FORGE_TEST_DROID_TIMEOUT_MS: '1500'}],
+  ] as const)
+    it(`0003-AC-31, AC-32: when the last plugin's uninstall ${mode} (C4), a sync with nothing else to do retries it`, async () => {
+      const {home, run, commands} = await setup()
+      const hello = join(home, 'src', 'hello')
+      await writePlugin(hello, 'hello')
+      await writeConfig(home, config('cli', [hello]))
+      expect((await run()).exitCode).toBe(0)
+      await rm(join(home, '.factory/plugins/known_marketplaces'), {recursive: true})
+      // No sources and no plugins: the lock, the cache and the root go in this sync.
+      await writeConfig(home, config('cli', []))
+      expect((await run([], env)).exitCode).toBe(0)
+      expect(await commands()).toEqual(['plugin uninstall hello@crucible-forge-user --scope user'])
+      expect(existsSync(join(home, ROOT))).toBe(false)
+      expect((await readJson(join(home, RECORD))).plugins).toEqual({hello: expect.any(String)})
+
+      const retry = await run()
+      expect(retry.exitCode).toBe(0)
+      expect(await commands()).toEqual(['plugin uninstall hello@crucible-forge-user --scope user'])
+      expect(existsSync(join(home, RECORD))).toBe(false)
+      // Nothing is left to retry, so a config with nothing to deliver is invalid again.
+      expect((await run()).exitCode).toBe(1)
+      expect(await commands()).toEqual([])
+    })
+
   it('0003-AC-29: removes and re-adds a marketplace Droid records at another path; a failed add skips install', async () => {
     const {home, run, commands, real} = await setup()
     const hello = join(home, 'src', 'hello')
@@ -175,6 +202,18 @@ describe.skipIf(process.platform === 'win32')('forge sync --global — Droid CLI
     const old = await run([], {FAKE_DROID_VERSION: '1.26.9'})
     expect(old.exitCode).toBe(0)
     expect(flat(old.output)).toContain('found droid 1.26.9, needs 1.27.0 or later')
+    expect(await commands()).toEqual([])
+
+    // A failing or hanging version probe reports itself, not an old droid.
+    const probeFailed = await run([], {FAKE_DROID_FAIL: 'version'})
+    expect(probeFailed.exitCode).toBe(0)
+    expect(flat(probeFailed.output)).toContain(
+      'Droid CLI activation skipped: `droid --version` failed (exit 1): Error: version refused.',
+    )
+    expect(flat(probeFailed.output)).not.toContain('needs 1.27.0')
+    const probeHung = await run([], {FAKE_DROID_SLEEP: 'version', FORGE_TEST_DROID_TIMEOUT_MS: '1500'})
+    expect(probeHung.exitCode).toBe(0)
+    expect(flat(probeHung.output)).toContain('Droid CLI activation skipped: `droid --version` timed out after 1.5s.')
     expect(await commands()).toEqual([])
 
     const timedOut = await run([], {FAKE_DROID_SLEEP: 'add', FORGE_TEST_DROID_TIMEOUT_MS: '1500'})
