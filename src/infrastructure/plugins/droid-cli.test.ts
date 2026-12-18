@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import {meetsDroidMinimum, parseDroidVersion, resolveDroid, runDroid} from './droid-cli'
+import {DROID_OUTPUT_LIMIT, meetsDroidMinimum, parseDroidVersion, resolveDroid, runDroid} from './droid-cli'
 
 const getDir = useTmpDir('droid-cli')
 const posix = process.platform !== 'win32'
@@ -72,18 +72,30 @@ describe('0003 AC-32 droid process tree on Windows (AC-26)', () => {
         `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid))\nawait Bun.sleep(30000)\n`,
       )
       // cmd's `start /b` creates the child with handle inheritance, so the child keeps the leader's stdout open after
-      // cmd exits: the Windows form of a wrapper that leaves a helper behind.
+      // cmd exits: the Windows form of a wrapper that leaves a helper behind. It starts the child at once, before a
+      // leader assigned to a job after it starts could join. The batch file keeps cmd's quoting out of the argument
+      // list, where Bun would escape the inner quotes in a way cmd does not read.
+      const leader = join(dir, 'leader.cmd')
+      await writeFile(leader, `@start "" /b "${process.execPath}" "${child}"\r\n@echo started\r\n`)
       const cmd = process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe'
       const started = Date.now()
-      const result = await runDroid(
-        cmd,
-        ['/d', '/s', '/c', `start "" /b "${process.execPath}" "${child}" & echo started`],
-        4000,
-      )
+      const result = await runDroid(cmd, ['/d', '/c', leader], 4000)
       expect(result).toMatchObject({outcome: 'timed-out', exitCode: null})
       expect(Date.now() - started).toBeLessThan(10000)
       expect(existsSync(pidFile)).toBe(true)
-      expect(await waitGone(Number(await readFile(pidFile, 'utf8')))).toBe(true)
+      const childPid = Number(await readFile(pidFile, 'utf8'))
+      try {
+        expect(await waitGone(childPid)).toBe(true)
+      } finally {
+        if (alive(childPid)) process.kill(childPid)
+      }
+      // This test process joined the job as forge does, and the kill spares it: it is still here, and a later run
+      // nests a new job and succeeds.
+      expect(alive(process.pid)).toBe(true)
+      expect(await runDroid(cmd, ['/d', '/c', 'echo again'], 10000)).toMatchObject({
+        outcome: 'succeeded',
+        stdout: expect.stringContaining('again'),
+      })
     },
     40000,
   )
@@ -107,6 +119,13 @@ describe.skipIf(!posix)('0003 AC-30 AC-32 running droid', () => {
       exitCode: 3,
       stderr: 'Add the marketplace first\nmore\n',
     })
+  })
+
+  it('keeps a bounded part of a long output while reading it to the end', async () => {
+    const droid = await script(getDir(), `yes forge | head -c ${4 * DROID_OUTPUT_LIMIT}; echo done >&2`)
+    const result = await runDroid(droid, [], 10000)
+    expect(result).toMatchObject({outcome: 'succeeded', exitCode: 0, stderr: 'done\n'})
+    expect(result.stdout).toBe('forge\n'.repeat(DROID_OUTPUT_LIMIT).slice(0, DROID_OUTPUT_LIMIT))
   })
 
   it('kills a command that outlives its timeout', async () => {
