@@ -14,6 +14,8 @@ export const UNINSTALL_MESSAGES = {
   syncedFilesFailed: (count: number) => `Could not remove ${count} synced file(s); they are still on disk.`,
   preexistingKept: (paths: string[]) =>
     `Kept ${paths.length} synced file(s) that were there before forge first synced them: ${paths.join(', ')}`,
+  backupsKept: (paths: string[]) =>
+    `Kept ${paths.length} backup(s) of local edits that sync replaced: ${paths.join(', ')}`,
   ownedKeysRemoved: (count: number) => `Removed forge-owned keys from ${count} settings file(s).`,
   ownedKeyKept: (key: string) => `Kept ${key}: it was changed outside forge.`,
   configRemoved: "Removed forge's config, state and plugin cache.",

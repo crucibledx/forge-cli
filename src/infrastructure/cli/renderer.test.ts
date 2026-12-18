@@ -141,6 +141,20 @@ describe('renderSyncFile', () => {
 
     expect(logs[0]).toContain('+')
   })
+
+  it('names a replaced local edit and the backup file, or says there is none', () => {
+    const logs: string[] = []
+    const spy = spyOn(console, 'log').mockImplementation((...args) => logs.push(String(args[0])))
+
+    renderer.renderSyncFile('a/ts.md', 'update', true, {localEdit: true, backup: 'a/ts.md.bak'})
+    renderer.renderSyncFile('a/ts.md', 'deleted', false, {localEdit: true})
+    renderer.renderSyncFile('a/ts.md', 'update', false, {backup: 'a/ts.md.bak'})
+    spy.mockRestore()
+
+    expect(logs[0]).toContain('(update, local edit replaced, backup: ts.md.bak)')
+    expect(logs[1]).toContain('(removed from source, local edit removed, no backup)')
+    expect(logs[2]).toContain('(update)')
+  })
 })
 
 describe('renderOutputEntries', () => {
