@@ -56,132 +56,67 @@ function drain(stream: ReadableStream<Uint8Array>) {
   return {done, cancel: () => reader.cancel().catch(() => {})}
 }
 
-export interface WindowsProcess {
-  pid: number
-  parent: number
-  /** Creation time, epoch milliseconds. */
-  created: number
+const PROCESS_SET_QUOTA = 0x0100
+const PROCESS_TERMINATE = 0x0001
+
+interface WindowsJob {
+  /** Puts a running process in the job; false when Windows refuses or the process is gone. */
+  assign(pid: number): boolean
+  terminate(): void
+  close(): void
 }
 
-const WINDOWS_PROCESS_LISTING = [
-  'powershell.exe',
-  '-NoProfile',
-  '-NonInteractive',
-  '-Command',
-  'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToFileTimeUtc())" }',
-]
-const WINDOWS_LISTING_TIMEOUT_MS = 15_000
+async function kernel32() {
+  const {dlopen} = await import('bun:ffi')
+  return dlopen('kernel32.dll', {
+    CreateJobObjectW: {args: ['ptr', 'ptr'], returns: 'ptr'},
+    AssignProcessToJobObject: {args: ['ptr', 'ptr'], returns: 'bool'},
+    TerminateJobObject: {args: ['ptr', 'u32'], returns: 'bool'},
+    OpenProcess: {args: ['u32', 'bool', 'u32'], returns: 'ptr'},
+    CloseHandle: {args: ['ptr'], returns: 'bool'},
+  }).symbols
+}
+let bindings: ReturnType<typeof kernel32> | undefined
 
 /**
- * Every process on a Windows machine, with its parent and creation time. Never rejects: a listing that cannot start
- * (no PowerShell on a scheduled run's PATH), fails or times out yields an empty list.
+ * An unnamed job object for one run, or null when kernel32 cannot be reached. Every process a job member starts joins
+ * the job too, so terminating it reaches a descendant whose parent already exited: Windows has no process groups, and
+ * `taskkill /T` walks the tree from a live process only.
  */
-export async function windowsProcesses(
-  command: readonly string[] = WINDOWS_PROCESS_LISTING,
-): Promise<WindowsProcess[]> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+async function openWindowsJob(): Promise<WindowsJob | null> {
   try {
-    const listing = Bun.spawn([...command], {stdin: 'ignore', stdout: 'pipe', stderr: 'ignore'})
-    timer = setTimeout(() => listing.kill(), WINDOWS_LISTING_TIMEOUT_MS)
-    const text = await new Response(listing.stdout).text()
-    return text.split(/\r?\n/).flatMap((line) => {
-      const [pid, parent, fileTime] = line.trim().split(' ').map(Number)
-      // FILETIME counts 100 ns intervals since 1601-01-01.
-      return Number.isInteger(pid) && Number.isInteger(parent) && Number.isFinite(fileTime)
-        ? [{pid, parent, created: fileTime / 10_000 - 11_644_473_600_000}]
-        : []
-    })
+    const native = await (bindings ??= kernel32())
+    const handle = native.CreateJobObjectW(null, null)
+    if (!handle) return null
+    return {
+      assign(pid) {
+        const target = native.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid)
+        if (!target) return false
+        try {
+          return native.AssignProcessToJobObject(handle, target)
+        } finally {
+          native.CloseHandle(target)
+        }
+      },
+      terminate: () => void native.TerminateJobObject(handle, 1),
+      close: () => void native.CloseHandle(handle),
+    }
   } catch {
-    return []
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * The processes descended from `roots` that started at or after `since`. Each root must be a process known to be
- * the run's own: a PID alone may have been reused by unrelated work since.
- */
-export function windowsDescendants(
-  processes: readonly WindowsProcess[],
-  roots: readonly number[],
-  since: number,
-): WindowsProcess[] {
-  const candidates = processes.filter((each) => each.created >= since)
-  const parents = new Set(roots)
-  const found = new Map<number, WindowsProcess>()
-  for (let grew = true; grew;) {
-    grew = false
-    for (const each of candidates)
-      if (!found.has(each.pid) && parents.has(each.parent)) {
-        found.set(each.pid, each)
-        parents.add(each.pid)
-        grew = true
-      }
-  }
-  return [...found.values()]
-}
-
-/**
- * The PIDs to kill at the deadline. Roots are only processes proven to be the run's: the leader while it still runs,
- * and each recorded process still running with its recorded creation time. A recorded PID that now belongs to another
- * process, and an exited leader's PID, are never followed, so a reused PID's children are never killed.
- */
-export function windowsKillTargets(
-  now: readonly WindowsProcess[],
-  recorded: readonly WindowsProcess[],
-  leader: {pid: number; running: boolean},
-  since: number,
-): number[] {
-  const still = now.filter((each) => recorded.some((old) => old.pid === each.pid && old.created === each.created))
-  const roots = [...(leader.running ? [leader.pid] : []), ...still.map((each) => each.pid)]
-  return [...new Set([...roots, ...windowsDescendants(now, roots, since).map((each) => each.pid)])]
-}
-
-/**
- * Windows has no process groups, and `taskkill /T` walks the tree from a live process only. When the leader exits while
- * a descendant still holds its pipes, the leader's descendants are recorded right then, while the tree is most intact
- * (children created after the exit cannot be the leader's: its PID was reused). At the deadline `windowsKillTargets`
- * decides what `taskkill /F /T` ends; without a process listing that is the leader alone, while it runs. A descendant
- * whose parent exited before the leader did is out of reach.
- */
-function windowsTree(proc: Bun.Subprocess, since: number, drained: Promise<unknown>) {
-  let recorded: Promise<WindowsProcess[]> = Promise.resolve([])
-  void proc.exited.then(async () => {
-    const exitedAt = Date.now()
-    const open = await Promise.race([drained.then(() => false), Bun.sleep(100).then(() => true)])
-    if (open)
-      recorded = windowsProcesses().then((list) =>
-        windowsDescendants(
-          list.filter((each) => !(each.parent === proc.pid && each.created > exitedAt)),
-          [proc.pid],
-          since,
-        ),
-      )
-  })
-  return async () => {
-    const targets = windowsKillTargets(
-      await windowsProcesses(),
-      await recorded,
-      {pid: proc.pid, running: proc.exitCode === null},
-      since,
-    )
-    if (targets.length)
-      Bun.spawnSync(['taskkill', '/F', '/T', ...targets.flatMap((pid) => ['/pid', String(pid)])], {
-        stdout: 'ignore',
-        stderr: 'ignore',
-      })
+    return null
   }
 }
 
 /**
  * Ends the command and everything it started. On POSIX it leads its own process group, so the group signal also
- * reaches a descendant whose parent already exited; on Windows `killWindowsTree` does the same from its records.
+ * reaches a descendant whose parent already exited; on Windows its job does the same. Without a job, `taskkill /T`
+ * ends the leader's tree while the leader still runs.
  */
-async function killTree(proc: Bun.Subprocess, killWindowsTree?: () => Promise<void>): Promise<void> {
+function killTree(proc: Bun.Subprocess, job: WindowsJob | null): void {
   try {
     if (process.platform !== 'win32') process.kill(-proc.pid, 'SIGKILL')
-    else await killWindowsTree?.()
+    else if (job) job.terminate()
+    else if (proc.exitCode === null)
+      Bun.spawnSync(['taskkill', '/F', '/T', '/pid', String(proc.pid)], {stdout: 'ignore', stderr: 'ignore'})
   } catch {
     // The group is already gone.
   }
@@ -192,36 +127,42 @@ async function killTree(proc: Bun.Subprocess, killWindowsTree?: () => Promise<vo
  * Runs `droid` with an argument list, no shell and stdin closed. The deadline covers the whole run, output included:
  * a wrapper or helper that leaves a descendant holding an inherited pipe after the leader exits must not hang the
  * sync. Once `timeoutMs` passes, the process tree is killed and its pipes abandoned.
+ *
+ * On Windows the leader joins its job just after it starts, so a process it started before that moment is outside the
+ * job and survives the kill; so does the whole tree when the job cannot be created, once the leader has exited.
  */
 export async function runDroid(path: string, args: readonly string[], timeoutMs: number): Promise<DroidRun> {
-  const since = Date.now()
+  const job = process.platform === 'win32' ? await openWindowsJob() : null
   const proc = Bun.spawn([path, ...args], {
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
     detached: process.platform !== 'win32',
   })
-  const stdout = drain(proc.stdout)
-  const stderr = drain(proc.stderr)
-  const killWindowsTree =
-    process.platform === 'win32' ? windowsTree(proc, since, Promise.all([stdout.done, stderr.done])) : undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const expired = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), timeoutMs)))
-  const finished = Promise.all([proc.exited, stdout.done, stderr.done])
-  const winner = await Promise.race([finished, expired])
-  clearTimeout(timer)
-  if (winner === 'timeout') {
-    await killTree(proc, killWindowsTree)
-    finished.catch(() => {})
-    await Promise.all([stdout.cancel(), stderr.cancel()])
-    return {outcome: COMMAND_OUTCOMES.TIMED_OUT, exitCode: null, stdout: '', stderr: ''}
-  }
-  const [exitCode, out, err] = winner
-  return {
-    outcome: exitCode === 0 ? COMMAND_OUTCOMES.SUCCEEDED : COMMAND_OUTCOMES.FAILED,
-    exitCode,
-    stdout: out,
-    stderr: err,
+  const contained = job?.assign(proc.pid) ? job : null
+  try {
+    const stdout = drain(proc.stdout)
+    const stderr = drain(proc.stderr)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const expired = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), timeoutMs)))
+    const finished = Promise.all([proc.exited, stdout.done, stderr.done])
+    const winner = await Promise.race([finished, expired])
+    clearTimeout(timer)
+    if (winner === 'timeout') {
+      killTree(proc, contained)
+      finished.catch(() => {})
+      await Promise.all([stdout.cancel(), stderr.cancel()])
+      return {outcome: COMMAND_OUTCOMES.TIMED_OUT, exitCode: null, stdout: '', stderr: ''}
+    }
+    const [exitCode, out, err] = winner
+    return {
+      outcome: exitCode === 0 ? COMMAND_OUTCOMES.SUCCEEDED : COMMAND_OUTCOMES.FAILED,
+      exitCode,
+      stdout: out,
+      stderr: err,
+    }
+  } finally {
+    job?.close()
   }
 }
 
