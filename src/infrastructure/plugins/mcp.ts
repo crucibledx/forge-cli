@@ -104,22 +104,34 @@ export function checkMcpServers(path: string, config: McpConfig): string[] {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-/** The plugin root variable, braced or bare, where a path starts: followed by `/`, `\` or the end. */
-const ROOT_VARIABLE =
-  /^(?:\$\{(?:CLAUDE|DROID)_PLUGIN_ROOT\}|\$(?:CLAUDE|DROID)_PLUGIN_ROOT(?![A-Za-z0-9_]))(?=[/\\]|$)/
+/** The plugin root variable where a value starts: braced, or bare and not part of a longer name. */
+const ROOT_VARIABLE = /^(?:\$\{(?:CLAUDE|DROID)_PLUGIN_ROOT\}|\$(?:CLAUDE|DROID)_PLUGIN_ROOT(?![A-Za-z0-9_]))/
 /** A credential header that only names environment variables, after an optional auth scheme: no secret in the file. */
 const VARIABLE_ONLY = /^(?:[A-Za-z][A-Za-z0-9-]* +)?(?:\$\{[A-Za-z_][A-Za-z0-9_]*\})+$/
 
-/** The rest of `value` after a leading plugin root variable; `undefined` when it does not start with one. */
-const belowRoot = (value: string) => {
+/**
+ * The rest of `value` after a leading plugin root variable; `undefined` when it does not start with one, and `null`
+ * when text other than `/` or `\` follows the variable: `${CLAUDE_PLUGIN_ROOT}./../x` expands to a sibling of the root
+ * (`<root>.`), never a path below it.
+ */
+const belowRoot = (value: string): string | null | undefined => {
   const root = ROOT_VARIABLE.exec(value)
-  return root ? value.slice(root[0].length) : undefined
+  if (!root) return undefined
+  const rest = value.slice(root[0].length)
+  return rest === '' || /^[/\\]/.test(rest) ? rest : null
 }
 
-/** A value below the plugin root that climbs out of it, as `./../x` does once a Codex `cwd` is joined. */
+/** A value starting with the plugin root that leaves it, as `./../x` does once a Codex `cwd` is joined. */
 const escapesRoot = (value: unknown) => {
   const rest = typeof value === 'string' ? belowRoot(value) : undefined
-  return rest !== undefined && !staysInside(rest)
+  return rest === null || (rest !== undefined && !staysInside(rest))
+}
+
+/** A command that is a path, root-relative or `./`-relative, and leaves the plugin root. */
+const commandEscapes = (command: string) => {
+  const rest = belowRoot(command)
+  if (rest !== undefined) return escapesRoot(command)
+  return /[/\\]/.test(command) && !staysInside(command.replace(/^\.[/\\]/, ''))
 }
 
 /**
@@ -141,13 +153,8 @@ export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; w
       at(errors)('', 'must be an object with a string "command" or a string "url"')
       continue
     }
-    if (typeof server.command === 'string' && /[/\\]/.test(server.command))
-      at(errors)(
-        'command',
-        staysInside(belowRoot(server.command) ?? server.command.replace(/^\.[/\\]/, ''))
-          ? undefined
-          : 'resolves outside the plugin root',
-      )
+    if (typeof server.command === 'string' && commandEscapes(server.command))
+      at(errors)('command', 'resolves outside the plugin root')
     if (Array.isArray(server.args) && server.args.some(escapesRoot))
       at(errors)('args', 'resolves outside the plugin root')
     if (escapesRoot(server.cwd)) at(errors)('cwd', 'resolves outside the plugin root')

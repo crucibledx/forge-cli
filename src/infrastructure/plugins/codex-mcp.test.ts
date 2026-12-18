@@ -66,6 +66,21 @@ describe('0007-AC-6 Codex MCP validation (spec 0007 §4)', () => {
       {command: '${PLUGIN_ROOT}\\bin\\..\\..\\outside'},
       at('s', 'command', 'resolves outside the plugin root'),
     ],
+    [
+      'a command glued onto a braced ${PLUGIN_ROOT}',
+      {command: '${PLUGIN_ROOT}./../outside'},
+      at('s', 'command', 'resolves outside the plugin root'),
+    ],
+    [
+      'a command glued onto a bare $PLUGIN_ROOT, without a separator',
+      {command: '$PLUGIN_ROOT-evil'},
+      at('s', 'command', 'resolves outside the plugin root'),
+    ],
+    [
+      'an args value glued onto a braced ${PLUGIN_ROOT}',
+      {command: 'node', args: ['${PLUGIN_ROOT}./../outside.js']},
+      at('s', 'args', 'resolves outside the plugin root'),
+    ],
   ])('rejects %s, naming .mcp.json', (_label, server, error) => {
     expect(check({s: server}).errors).toEqual([error])
   })
@@ -80,6 +95,24 @@ describe('0007-AC-6 Codex MCP validation (spec 0007 §4)', () => {
     expect(checkNativeMcp('.mcp.json', {mcpServers: {s: {command: 'node', args: [`${root}/a/../b`]}}}).errors).toEqual(
       [],
     )
+  })
+
+  it('rejects text glued onto ${CLAUDE_PLUGIN_ROOT} in command, args and cwd, braced or bare', () => {
+    for (const root of ['${CLAUDE_PLUGIN_ROOT}', '${DROID_PLUGIN_ROOT}', '$CLAUDE_PLUGIN_ROOT'])
+      expect(
+        checkNativeMcp('.mcp.json', {
+          mcpServers: {s: {command: `${root}./../x`, args: [`${root}.`], cwd: `${root}-x/y`}},
+        }).errors,
+      ).toEqual([
+        at('s', 'command', 'resolves outside the plugin root'),
+        at('s', 'args', 'resolves outside the plugin root'),
+        at('s', 'cwd', 'resolves outside the plugin root'),
+      ])
+    expect(
+      checkNativeMcp('.mcp.json', {
+        mcpServers: {s: {command: '${CLAUDE_PLUGIN_ROOT}', args: ['$CLAUDE_PLUGIN_ROOTS.x']}},
+      }).errors,
+    ).toEqual([])
   })
 
   it('accepts root-relative values in every spelling that stay inside the plugin', () => {

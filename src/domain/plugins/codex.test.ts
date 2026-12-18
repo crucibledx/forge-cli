@@ -181,6 +181,15 @@ describe('0007-AC-5 Codex MCP conversion (spec 0007 §4)', () => {
     expect(servers.s).toEqual({type: 'stdio', command: `${expected}/run`, args: rewritten, cwd: expected})
   })
 
+  it.each([
+    ['mcp/${PLUGIN_DATA}', `${ROOT}/mcp/${'${CLAUDE_PLUGIN_DATA}'}`],
+    ['mcp/$PLUGIN_DATA/x', `${ROOT}/mcp/$CLAUDE_PLUGIN_DATA/x`],
+  ])('renames Codex variables inside cwd %s, as in the values joined to it', (cwd, expected) => {
+    const {servers, errors} = convert({s: {command: './run', cwd}}, 'claude-code')
+    expect(errors).toEqual([])
+    expect(servers.s).toEqual({type: 'stdio', command: `${expected}/run`, cwd: expected})
+  })
+
   it('rewrites nothing without a cwd', () => {
     expect(convert({s: {command: './run', args: ['./a']}}, 'droid').servers.s).toEqual({
       type: 'stdio',
