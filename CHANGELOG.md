@@ -5,13 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.9.0] — 2026-12-18
+
+Plugin sources and activation release: forge reads plugins written for Codex, can activate user plugins in Droid
+through the droid CLI, and shows plugins and their drift in `forge status` and `forge health`. See
+[Plugin delivery](https://github.com/crucibledx/forge-cli/blob/main/docs/plugins.md).
+
+### Added
+
+- **Codex plugin sources** — a plugin in Codex's own layout (`.codex-plugin/plugin.json`) is read in place from `local` and `git` sources and delivered to Droid and Claude Code, with every change listed per harness. Its `.mcp.json` is converted to each harness's format (`${PLUGIN_ROOT}` and `${PLUGIN_DATA}` become the `CLAUDE_` names, bearer-token and environment headers and OAuth scopes become Claude Code headers and `oauth.scopes`), and its `hooks/hooks.json` is delivered by targeted edits: events and handler types a harness would run where Codex does not are removed, and tool matchers are mapped. A manifest without `name` takes the name of its `plugins:` entry. Fields and paths Codex never loads are reported and left out.
+- **Droid CLI activation (opt-in)** — `plugin_activation: cli` on the Droid harness in the user config makes `forge sync --global` install, update and uninstall user plugins through the droid CLI (Droid 1.27.0 or later), from a Droid-only marketplace root. A missing or old `droid`, a failed command or a timeout is a warning and the next sync retries; the dry run lists the commands without running any. Setting it back to `settings` uninstalls what forge activated and restores the settings keys, and `forge uninstall --global` does the same, printing any command left to run by hand. Forge also warns about a second Droid marketplace that points at its plugin cache.
+- **Plugins in `forge status` and `forge health`** — `forge status` lists each locked plugin of the scope with its version, its source and, per harness, the plugin id and the version that harness receives, with Droid's installed check. It reports drift between the lock, the plugin cache, the marketplace catalog and the forge-owned settings keys, and says that `forge sync` restores them. `forge health` shows the plugin count and the drift items. Both only read.
+- **Versionless and manifest-less Claude Code plugins** — a Droid or Claude Code manifest without `version`, and a Claude Code plugin without a manifest (a folder with `skills/`, `commands/`, `agents/` or `output-styles/`), get a version synthesized from the content hash (`0.0.0+content-<h>`; Claude Code gets `0.0.0-content-<h>`). `forge plugin validate` and the sync plan say the version is synthesized. Every edit of such a plugin is a new version and moves its install path; a running session points at the removed directory until `/reload-plugins` or a restart (Droid: until it reinstalls).
+- **`commandRegex` as Claude Code `if` rules** — a simple `commandRegex` on a `PreToolUse` or `PostToolUse` group of a Droid hooks file reaches Claude Code as one handler copy per alternative with an `if` rule (for example `git\s+push` becomes `Bash(*git push*)`), reported as approximated; a `commandRegex` that does not compile drops its group. Other patterns are still removed with a warning.
+
+### Changed
+
+- **Recompiled plugins** — the compiler version is now 9, so the first sync after upgrading recompiles and relocks the plugins it delivers.
+- **PATH warning in `forge health`** — the warning that `forge` is not on `PATH` now needs an installed compile guardian; an enabled compile alone reports `guardian off`.
 ## [0.8.1] — 2026-12-18
 
 Fix release for v0.8.0.
 
 ### Fixed
 
-- **Claude Code emitted versions** — a compiled Claude Code plugin's emitted version is always valid SemVer (`1.2.3-c-<hex>` instead of `1.2.3-c.<hex>`, which was invalid when the hex part started with `0`). Sync no longer writes a lock that the next command fails to read. A lock written by 0.8.0 with such a version still parses, and the next sync recompiles and rewrites it.
+- **Claude Code emitted versions** — a compiled Claude Code plugin's emitted version is always valid SemVer (`1.2.3-c-<hex>` instead of `1.2.3-c.<hex>`, which was invalid when the hex part was all digits and started with `0`). Sync no longer writes a lock that the next command fails to read. A lock written by 0.8.0 with such a version still parses, and the next sync recompiles and rewrites it.
 - **Files that predate forge** — `forge uninstall` and source removal keep files that existed before forge first synced them, instead of deleting them. Uninstall removes only forge's own paths under `.crucible` (for the user scope, `~/.crucible` keeps its logs, reports and telemetry) and lists what it kept. With `keep_local: false`, a preexisting file a source drops is kept and no longer tracked.
 - **Replaced local edits** — when `forge sync` or its dry run replaces or removes a local edit, the file's line says so and names the backup, or says none is kept (`backup: false`). `forge uninstall` names the backups of local edits it keeps.
 - **Last sync time** — `forge sync` prints the last sync time in local time with its UTC offset, for example `Last sync: 2026-12-17 19:27 (UTC+01:00)`, instead of UTC without a zone.
