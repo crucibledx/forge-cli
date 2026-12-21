@@ -132,8 +132,10 @@ delivered, 0006). The tree is built from `pkg.components.codex`, with `com.opena
 **Command migration.** Pure `codexCommandSkips(commands)` (`src/domain/plugins/codex.ts`) mirrors Codex 0.179.0's
 `command_migration.rs` and `command_migration/plugin.rs`, which skip a command silently. Reasons, in Codex's order: a
 `README.md` (`README files are not migrated`); no non-empty frontmatter `description` (`no description`); the slug
-`source-command-<path, / as ->` over 64 characters (`name over 64 characters`); a body with `$ARGUMENTS`, `$<digit>`,
-`{{…}}`, ``!` `` or `@<path>` (`uses arguments, templates, shell or file includes`); two commands with one slug
+`source-command-<path, / as ->` over 64 characters (`name over 64 characters`); a body (after the frontmatter) that
+contains `$ARGUMENTS`, `$` followed by an ASCII digit, both `{{` and `}}` anywhere, ``!` `` or ``! ` ``, or a
+whitespace-separated token of `@` plus at least one character (`uses arguments, templates, shell or file includes`;
+`has_unsupported_command_template_features`, every variant one fixture command); two commands with one slug
 (`duplicate name`, both); the skill rendered with Codex's template (`render_command_skill`) over 4,000 bytes
 (`migrated skill over 4,000 bytes`). Codex-layout sources get no such line: Codex treats them the same from any
 source.
@@ -316,9 +318,9 @@ Milestone v0.10.0, five PRs under ~1,500 changed lines each; none changes a sche
 companion PR, linked at its head commit until it merges, then at `main`.
 
 - **A1: emit.** §1, §2, §4, §5, `### Known differences for Codex` (hook rows), fixture
-  `e2e/fixtures/plugins/codex-target/` (every §2 component kind, one command per §2 skip reason plus a described
-  command whose migrated skill is exactly 4,000 bytes, `hooks/hooks.json` with every §4 case, a `com.openai/`
-  folder). The report says `Codex activation arrives in a later release`. Rows AC-1–AC-4, AC-6–AC-9, AC-25–AC-28.
+  `e2e/fixtures/plugins/codex-target/` (every §2 component kind, one command per §2 skip reason and per
+  template-feature variant, plus a described command whose migrated skill is exactly 4,000 bytes, `hooks/hooks.json`
+  with every §4 case, a `com.openai/` folder). The report says `Codex activation arrives in a later release`. Rows AC-1–AC-4, AC-6–AC-9, AC-25–AC-28.
 - **A2: MCP.** §3, its Known differences rows, `.mcp.json` with one server per row in the fixture. Row AC-5.
 - **B1: activation core.** §6 modules (planner, state, record, generic CLI helpers with the Droid runner moved onto
   them). Rows AC-10–AC-13, AC-29.
@@ -355,7 +357,7 @@ and cache the way the probe recorded.
 |----|---|----------------------------|--------------|-----------------------|
 | AC-1 | A1 | Harness per §1: `codex` registered with detection `~/.codex/` and a set `$CODEX_HOME` (user config only), no target mappings, capability `{emit: 'codex', activate: 'codex-cli', scopes: ['user']}` and no `register`; a capability with neither `register` nor `activate` fails the registry test; Claude Code's and Droid's definitions unchanged | test | registry unit tests |
 | AC-2 | A1 | Scope gate per §1: a project plugin with `harnesses: [codex]` gets no Codex tree or root and the per-plugin line; a project config enabling `codex` with defaulted plugins prints the default-target line once in `--dry-run` and `forge plugin status` and nothing in the sync report; `user-scope-only` appears in the report and never in the lock; exit 0 | cli snapshot | sync plan and report snapshots with a sandbox HOME |
-| AC-3 | A1 | Emitter per §2 on `codex-target`: manifest bytes exactly as specified, including the carried fields and their order; skills, commands, assets and non-`hooks.json` hook files byte-identical; agents, rules, output styles, LSP and settings absent with one `dropped` line each; every command written byte-identical; one `Codex skips command` warning per skip reason in `codex-target` with its text, none for the 4,000-byte command, and two for the duplicate slug; `extensions["com.openai"]` `interface` and `apps` carried verbatim after the other fields; unsupported manifest fields and other extension keys give §2's lines | test | `emitCodex` unit tests, expected trees and lines as data |
+| AC-3 | A1 | Emitter per §2 on `codex-target`: manifest bytes exactly as specified, including the carried fields and their order; skills, commands, assets and non-`hooks.json` hook files byte-identical; agents, rules, output styles, LSP and settings absent with one `dropped` line each; every command written byte-identical; one `Codex skips command` warning per skipped command in `codex-target` with its reason text, covering each reason and each template-feature variant (`$ARGUMENTS`, `$1`, `{{` with `}}`, ``!` ``, ``! ` ``, `@file`), none for the 4,000-byte command or for bodies with only `{{` or with `a@b`, and two for the duplicate slug; `extensions["com.openai"]` `interface` and `apps` carried verbatim after the other fields; unsupported manifest fields and other extension keys give §2's lines | test | `emitCodex` unit tests, expected trees and lines as data |
 | AC-4 | A1 | Codex-layout passthrough per §2: `native-codex` reaches the Codex tree byte-identical (`.codex-plugin/`, `.app.json`, `agents/` included) with zero portability lines; a manifest with `" 1.2.0 "` and one without `version` get only the targeted version edit; a manifest without `name` and one with `"name": " "` get only the name edit (`plugins[].name`), so the emitted name equals the catalog entry's name | test | emitter tests comparing every file with the source |
 | AC-5 | A2 | MCP per §3, one server per table row: output keys, order and format; `sse` absent with its line; `${CLAUDE_PLUGIN_ROOT}` rewritten in `command`, `args`, `cwd` (no cwd → `cwd: "."`; cwd `${CLAUDE_PLUGIN_ROOT}/mcp` → `mcp` with `..` in args); `env` `${NAME}` → `env_vars`, other `${…}` warning; headers literal → `http_headers`, `${VAR}` → `env_http_headers`, `Bearer ${VAR}` → `bearer_token_env_var`, mixed → warning; `oauth.scopes` → array; other `oauth` and unknown keys give their lines; Droid `disabled: true` → `enabled: false`; `checkNativeMcp` rejects an escaping `cwd` or `args` and warns on a literal credential in `http_headers`; a Codex-dialect `.mcp.json` byte-identical; tests in the `security` suite | test | `mcpForCodex` unit tests, input and expected output as data; `scripts/registry/suites.ts` |
 | AC-6 | A1 | Hooks per §4: bare map wrapped; Droid `commandRegex` removed with its warning and Droid variables rewritten; `Notification` group removed with its line; `prompt` handler removed, `mcp_tool` kept with its line; group left empty removed; `Read\|Bash` kept with exactly one "Read is not a known Codex tool name" warning, `Bash\|Edit\|mcp__fs__read` no line; `SessionStart` `startup` byte-identical with no line; other bytes unchanged | test | `codexHooks` unit tests, emitter golden |
