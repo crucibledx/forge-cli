@@ -1,0 +1,398 @@
+---
+id: "0008"
+title: "Codex as a delivery target"
+status: approved
+scope: project
+target_repos: [forge-cli]
+assets: needed
+size: mission
+idea_issue: "crucibledx/forge-cli#184"
+created: 2026-12-21
+---
+
+# 0008: Codex as a delivery target
+
+Builds on [0003](0003-plugin-packages-and-delivery.md) (package, emitters, Droid CLI activation) and
+[0007](0007-codex-plugin-sources.md) (Codex layouts as sources). Forge delivers plugins to Codex: a `codex` emitter
+writes the Codex plugin tree, and after a committed `forge sync --global` forge installs it with the Codex CLI.
+Codex installs plugins only under `$CODEX_HOME`, so delivery is user scope only.
+Amends [0005](0005-compile-and-guardian.md) §9 (Codex delivery "at project scope" becomes user scope under
+`$CODEX_HOME`; Nazar accepted this on #184) and the Codex part of 0003 §9's v0.10 row; both specs carry a note. 0005
+chose project scope because Codex's skill listing drops user-scope skills first (rule 9); how Codex ranks plugin skills
+is an open question, and the docs say so. Ships in v0.10.0 as five PRs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/c5f0275b318a227199e2a72d4b957924deb3018c/forge/diagrams/dark/forge-codex-delivery.svg">
+  <img alt="Codex delivery: the codex emitter writes a Codex plugin tree; forge copies it into a Codex-only marketplace root; after the sync commits, forge runs codex plugin marketplace add and codex plugin add, and Codex copies the tree under CODEX_HOME; forge only reads Codex's config.toml" src="https://github.com/crucibledx/assets/raw/c5f0275b318a227199e2a72d4b957924deb3018c/forge/diagrams/light/forge-codex-delivery.svg">
+</picture>
+
+## Problem
+
+Forge delivers one plugin source to Droid and Claude Code, and since v0.9.0 it reads Codex plugins. It cannot deliver
+anything to Codex: `codex` is not a forge harness, and a user who also works in Codex copies skills into
+`~/.agents/skills/` by hand and loses the lock, the report and updates.
+
+Codex has a plugin system with a CLI (openai/codex `rust-v0.179.0`, `codex-rs/cli/src/plugin_cmd.rs`,
+`marketplace_cmd.rs`): `codex plugin marketplace add|list|remove`, `codex plugin add|list|remove`, each with
+`--json`. `plugin add` copies the plugin into `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/` and
+enables it in `$CODEX_HOME/config.toml`. There is no project-scope install.
+
+## Complete, don't compete
+
+- Codex reads Claude Code's plugin layout and catalog itself, but nothing installs a forge plugin into Codex, and
+  Codex's own marketplaces have no lock across harnesses.
+- Forge keeps its promise (one source, one lock, every change listed per harness) and lets Codex own its config and
+  install store: forge never writes `config.toml` or anything under `$CODEX_HOME`; the Codex CLI does.
+
+## Goals
+
+- `codex` is a built-in harness; `plugins:` entries with `scope: user` deliver to it.
+- The Codex tree holds what Codex loads (skills, commands, MCP servers, hooks) in Codex's format; what Codex does not
+  load is reported, never silently lost. A Codex-layout source reaches Codex byte-identical, with no portability lines.
+- After each committed `forge sync --global`, Codex has exactly the delivered plugins from forge's marketplace,
+  installed at the locked bytes, and retries converge after any failure.
+- `forge sync --dry-run`, `forge plugin status` and `forge uninstall --global` cover Codex.
+
+## Non-goals
+
+- Project-scope Codex delivery (Codex has none), and loose-resource sync for Codex (`.agents/skills/`, `AGENTS.md`,
+  `.codex/agents/`, `mcp_servers` in `config.toml`): a later spec.
+- A Codex compile target (tool-name normalization, description caps, listing budget, guardian): its own issue. The
+  Codex tree is emitted from the uncompiled package.
+- Writing or merging Codex TOML, setting `bypass_hook_trust` or hook trust state, Codex login, Git marketplaces.
+- Rules, agents, output styles, LSP servers and settings for Codex (none is a Codex plugin component; reported).
+- Codex activation on Windows through npm's `codex.cmd` (§6, "Finding `codex`"); load checks on macOS and Windows.
+
+## Design
+
+### 1. Harness
+
+`src/domain/harnesses/codex/index.ts` registers `{id: 'codex', name: 'Codex'}` with detection `~/.codex/` and
+`$CODEX_HOME` when set (user config only: in a project, `forge init` does not preselect Codex and a `.codex/` folder
+prints `Codex plugins are delivered from ~/.crucible/forge.config.yaml`), no `targetMappings` (loose resources are reported "not delivered" for Codex, as for any
+unmapped kind), `components: {}` and `plugin: {emit: 'codex', activate: 'codex-cli', scopes: ['user'],
+installNote}`.
+
+- `HarnessPluginCapability` gains `scopes?: PluginScope[]` (absent: both) and `register` becomes optional. A harness
+  without `register` gets no keyed settings and must set `activate` (a registry test enforces it). Claude Code and
+  Droid are unchanged.
+- **Scope gate.** `lockPlugins` gains the skip reason `user-scope-only` for a harness whose `scopes` excludes the run's
+  scope; like the other reasons it is reported and never persisted. For a `scope: project` plugin whose `harnesses`
+  lists `codex` explicitly, the plan and report print `Codex: plugins are delivered at user scope only; move <name>
+  to ~/.crucible/forge.config.yaml`; when `codex` is only a default target (no `harnesses`), `--dry-run` and `forge
+  plugin status` print `Codex: project plugins are not delivered (user scope only)` once, and sync reports stay
+  silent. Neither is an error.
+- **Ids.** `PLUGIN_HARNESSES` gains `CODEX: 'codex'`; `CODEX_DIALECT` stays `'codex'`. Every
+  `Record<PluginHarnessId, …>` gains a `codex` entry or becomes `Partial`: `VENDOR_NAMESPACES.codex` is `com.openai`
+  (the key Codex uses in `extensions`); `MARKETPLACE_CATALOGS` stays without `codex` (§5); `COMPILE_SUPPORT` and
+  `PLUGIN_INSTALL_CHECKS` stay without one.
+- **Compile.** The `compile.harnesses` schema enum and `forge compile --harness` accept `Object.keys(COMPILE_SUPPORT)`
+  instead of `PLUGIN_HARNESS_IDS`, so the config schema does not change and `--harness codex` fails with `compile is
+  not supported for codex yet`. In sync, Codex gets that line and the uncompiled tree; `emitted.codex` is never set.
+- **0007 code paths.** `convertCodexMcp`, `codexLines` and `codexVariableLines` and 0007's hook rules run only for
+  Droid and Claude Code targets; Codex-dialect files reach Codex untouched (§2).
+- **Vendor folder.** A top-level `com.openai/` directory is an asset for Droid and Claude Code today; it becomes the
+  Codex layer, so those harnesses stop receiving it and their `outputs` change. Such a package gets one line per
+  harness: `com.openai/: Codex extension folder, delivered to Codex only`.
+
+### 2. Emitter
+
+**Why the compatibility layout.** Codex 0.179.0 also loads the Agent Plugins layout (root `plugin.json`, `mcp.json`,
+`extensions.com.openai`), which OpenAI's plugin docs prefer over the `.codex-plugin/` "compatibility fallback". Forge
+emits `.codex-plugin/` because in 0.179.0 only that layout keeps a plugin's commands: Codex turns them into skills
+under `.codex-plugin/migrated-command-skills/` on install and skips this for Agent Plugins plugins (`store.rs`, probe
+f). Agent Plugins hooks also load only through `extensions.com.openai.hooks`, and the probe's `codex mcp list --json`
+showed no server from an Agent Plugins `mcp.json`. When Codex migrates Agent Plugins commands, a follow-up switches
+non-Codex sources to that layout; 0003 §9's `agent-plugins` emitter stays planned for Copilot.
+
+`emitCodex` (`src/domain/plugins/emit/codex.ts`, pure) returns `{plugin}`. Output goes to
+`<cache>/<name>/<version>/codex/` like the other emitters; `outputs.codex` is its `hashDelivered`. Lock, state and
+config schemas do not change (`outputs` and `variants` are keyed by string).
+
+**Codex-layout source.** The tree is the package's files, byte-identical, including `.codex-plugin/`, `.app.json`
+and `agents/openai.yaml` (Codex's display metadata). The one edit: when the locked version differs from the manifest's
+`version` string (trimmed or synthesized, 0007 §2), that value is replaced or the key added, by a targeted edit. No
+portability line.
+
+**Other layouts** (Agent Plugins, and Claude- or Droid-layout native sources, whose own manifest folders are never
+delivered, 0006). The tree is built from `pkg.components.codex`, with `com.openai/` as the vendor layer (0003 §1):
+
+| Component | Codex tree | Portability line (`codex`) |
+|---|---|---|
+| manifest | `.codex-plugin/plugin.json`: `name`, `version` (locked), then `description`, `author`, `homepage`, `repository`, `license`, `keywords` when the source manifest has them, in that order; then `interface` and `apps` from `extensions["com.openai"]` verbatim (the same keys in both layouts, `agent_plugin_manifest.rs`); two-space indent, final newline; no component keys (Codex defaults to `skills/`, `.mcp.json`, `hooks/hooks.json`, `core-plugins/src/loader.rs`) | other `passThrough` fields and `droppedFields`: `dropped`, 0006's text; other `extensions["com.openai"]` keys: `dropped`, naming the key |
+| skill | `skills/<name>/**`, byte-identical | — |
+| command | `commands/<name>.md`, byte-identical; Codex turns plugin commands into skills when it installs them (`plugin-materialization/src/store.rs`, probe f) | without a `description` in frontmatter: `warning`: `Codex skips a command without a description` |
+| hook | `hooks/hooks.json` per §4; other `hooks/**` files byte-identical | §4 |
+| mcp | `.mcp.json` per §3 | §3 |
+| asset | 0003's asset rule | — |
+| agent, rule, output style, LSP, setting | not written | `dropped`: `Codex plugins do not load <kind>s` |
+
+### 3. MCP for Codex
+
+Codex ignores Claude Code's `headers` and does not expand variables in plugin MCP files: the probe showed
+`${CLAUDE_PLUGIN_ROOT}` kept literally by `codex mcp list --json`, a relative `cwd` joined to the installed plugin
+root, and `headers` dropped. Pure `mcpForCodex(path, json)` in `src/domain/plugins/codex.ts` converts a Claude-shaped
+file (Agent Plugins MCP after `mapPluginVariables`; a Droid-dialect file after 0006's `rewriteDroidVariables`).
+Output: `{"mcpServers": …}`, servers in source order, keys in the order `type`, `command`, `args`, `env`, `env_vars`,
+`cwd`, `url`, `http_headers`, `env_http_headers`, `bearer_token_env_var`, `scopes`, `enabled`, two-space indent,
+final newline. Lines read `mcp <name>: <text>`.
+
+| Source key | Codex output | Line |
+|---|---|---|
+| `type: stdio`, `http`, none | Same value; none stays none | — |
+| `type: sse` | Server not written | `dropped`: `Codex does not support SSE servers` |
+| `command`, `args` | Same, after the root rewrite below | — |
+| `${CLAUDE_PLUGIN_ROOT}` in `command`, `args` or `cwd` | Replaced by the relative path from the server's `cwd` to the plugin root (`.`, `..`, …); a server without `cwd` gets `cwd: "."` | — |
+| `cwd` `${CLAUDE_PLUGIN_ROOT}/<dir>` | `<dir>` | — |
+| `env` value exactly `${NAME}` with the key `NAME` | Key moved to `env_vars` (Codex forwards it from its environment) | — |
+| `env` value with `${CLAUDE_PLUGIN_ROOT}` | Replaced as above | `approximated`: `env <key> holds a path relative to the server's working directory` |
+| `env` value with any other `${…}` | Kept literally | `warning`: `env <key>: Codex does not expand ${…}; set it in Codex's environment` |
+| `url` | Same; with `${…}` kept literally | with `${…}`: `warning`: `url: Codex does not expand ${…}` |
+| `headers` value without `${…}` | `http_headers` | — |
+| `headers` value exactly `${VAR}` | `env_http_headers[<header>] = VAR` | — |
+| `headers.Authorization` exactly `Bearer ${VAR}` | `bearer_token_env_var = VAR` | — |
+| other `headers` value with `${…}` | `http_headers`, literal | `warning`: `header <h>: Codex does not expand ${…}` |
+| `oauth.scopes` (string, space-separated) | `scopes` (array) | — |
+| other `oauth` keys | Not written | `approximated`: `OAuth <key> not carried; Codex registers its own client` |
+| `disabled: true` (Droid) | `enabled: false` | — |
+| `${CLAUDE_PLUGIN_DATA}` anywhere | Kept literally | `warning`: `Codex does not set CLAUDE_PLUGIN_DATA for MCP servers` |
+| any other key | Not written | `dropped`, naming the key |
+
+A `./` command with `cwd: "."` is the form Codex's own plugins use (0007's corpus: 6 stdio servers). 0006's
+`checkNativeMcp` runs on the result, with `http_headers` checked like `headers`. The tests join the `security` suite.
+
+### 4. Hooks for Codex
+
+Codex reads Claude Code's hook shape from `hooks/hooks.json` and sets `PLUGIN_ROOT`, `PLUGIN_DATA` and the `CLAUDE_`
+names for hook commands (`hooks/src/engine/discovery.rs`). A non-Codex hooks file is delivered with targeted edits
+only (`codexHooks` in `dialect.ts`):
+
+- A bare event map is wrapped in `{"hooks": …}` (as `emitClaude` does). Droid-dialect: 0006's variable rewrite;
+  `commandRegex` is removed with a `warning` line (`commandRegex not carried; the hook runs for every command`).
+- An event missing from `HOOK_MATCH_FIELDS.codex` (0007 §5) is removed: `dropped`: `hook <event>: Codex does not run
+  <event> hooks`.
+- Handlers: `command` kept; `mcp_tool` kept, `approximated`: `hook <event>/<matcher>: mcp_tool calls server "<s>";
+  check that Codex names the plugin's server that way`; any other type removed, `dropped`. A group left without
+  handlers is removed.
+- Matchers: 0007 §5's matched-field rule, with the source dialect (Agent Plugins counts as `claude-code`) and Codex as
+  the target. `CODEX_TOOL_NAMES` (`dialect.ts`) is `Bash`, `apply_patch`, `Edit`, `Write`, `Agent`, `spawn_agent`
+  (Codex's hookable tools and aliases, Codex hooks docs), plus any name starting `mcp__`. Codex also matches other
+  local function tools such as `update_plan`, so on tool events each `|`-joined name outside that set gets
+  `warning`: `hook <event>/<matcher>: <name> is not a known Codex tool name; check that it matches`. Names are not rewritten (the Codex compile target's job); Claude Code's `Edit`, `Write`, `Bash`
+  and `Agent` are already Codex names.
+
+Codex asks the user to review plugin hooks before they run, again when a hook script changes; forge never sets hook
+trust. When §6 step 2 runs `plugin add` for a plugin whose Codex tree has `hooks/hooks.json` (any layout), the report
+prints the note `Codex will ask you to review <name>'s hooks (/hooks, or Settings > Hooks in the app)`.
+
+### 5. Codex marketplace root
+
+Droid and Claude Code read catalogs from the cache root, so the Codex catalog goes elsewhere, as 0003 §5 does for
+Droid: `~/.crucible/forge/marketplaces/codex/` holds `.agents/plugins/marketplace.json` and, per plugin delivered to
+Codex, `<name>/<version>/`, a byte copy of `<cache>/<name>/<version>/codex/`. Catalog (two-space indent in the file):
+
+```json
+{"name": "crucible-forge-user", "interface": {"displayName": "Crucible Forge"}, "plugins": [{"name": "<name>", "source": {"source": "local", "path": "./<name>/<version>"}}]}
+```
+
+- Codex names the marketplace from the catalog's `name` and reads `.agents/plugins/marketplace.json` first
+  (`core-plugins/src/marketplace.rs`); `interface.displayName` labels it in Codex's plugin picker. The probe used
+  this shape (no `policy` or `category`), and Codex accepted versions such as `1.0.0+c.0a1b2c3d` and `0.0.0+content-0123456789ab` as cache directory names.
+- `codexRoot(plugins)` in `src/infrastructure/plugins/marketplace.ts` builds the files; they are cache files planned
+  in the sync transaction, rewritten whole, so a rollback restores them. The root exists while plugins are delivered
+  to Codex, and also, with an empty `plugins` list, while Codex's marketplace entry points at it: with the root
+  missing, `codex plugin list` fails for every marketplace (probe). Otherwise it is removed.
+- `forge plugin status` checks the root's catalog and copies against the lock (missing or different entries are
+  drift), instead of `catalogDrift`'s cache-root shape.
+
+### 6. Codex CLI activation
+
+Runs after every committed `forge sync --global` with Codex enabled in the user config (never after an abort, a
+rollback or a dry run), after `forge uninstall --global`, and at the end of `forge plugin add|remove|update --global`
+(0003 §7). A `codex` entry that is absent counts as `enabled: false`. There is no `plugin_activation` key: the CLI is
+Codex's only way to install a plugin, so enabling `codex` is the opt-in, and `forge init` says so: the harness picker
+shows Codex with the `installNote`, and `--yes` prints `Codex: <installNote>` when it enables Codex.
+
+**Modules.** Pure planner `src/domain/plugins/codex-activation.ts`; `src/infrastructure/plugins/codex-state.ts`
+(state read, record); generic `resolveHarnessCli(name, recorded)` and `runHarnessCli(path, args, timeoutMs)` in
+`src/infrastructure/plugins/harness-cli.ts`, extracted from `droid-cli.ts` (Windows job object and kill tree
+included) and used by both; `src/application/commands/sync/codex-activation.ts` runs the step, reusing
+`COMMAND_OUTCOMES`.
+
+**State.** `$CODEX_HOME` (relative: against the working directory, as Codex does), else `~/.codex`. A set
+`CODEX_HOME` that does not exist skips the step with one warning (Codex fails too: `failed to resolve CODEX_HOME`).
+Forge reads `config.toml` with `Bun.TOML.parse`, in real runs and dry runs alike: the Codex marketplace entry is
+`marketplaces.crucible-forge-user`, at the root when `source_type` is `local` and `source` equals the root after
+resolving symlinks on both sides (on Windows also stripping `\\?\` and comparing case-insensitively); a plugin is
+installed when `plugins."<name>@crucible-forge-user"` exists, and disabled when its `enabled` is `false`. A missing
+file is an empty state; an unparseable one skips the step with one warning naming the file. Not `codex plugin list
+--json`: it hides installs whose marketplace is gone and fails when a marketplace root is missing (probe). AC-22
+checks that it agrees with this read on a healthy install.
+
+**Record.** `~/.crucible/forge/marketplaces/codex-activation.json`: `{"version": 1, "codex": "<absolute path>",
+"codexHome": "<absolute path>", "plugins": {"<name>": "<outputs.codex hash>"}}`, written atomically after each
+successful command, with 0003 §5's read rules (missing, unreadable or other version reads as empty; unreadable warns).
+Codex keys its copy by manifest version, which does not change when a `local` source changes without a version bump,
+so the hash decides updates. When the record's `codexHome` differs from the current one, forge reads the recorded
+home's `config.toml`: with no `crucible-forge-user` entry or plugin there, it drops the record and goes on; otherwise
+it skips the step with one warning naming both homes, followed by the commands to run: one `CODEX_HOME=<recorded>
+codex plugin remove <name>@crucible-forge-user` per recorded plugin, then `CODEX_HOME=<recorded> codex plugin
+marketplace remove crucible-forge-user`; the next sync then drops the record.
+
+**Commands**, in order, each `codex <args>` with a 120-second timeout:
+
+| Step | When | Args |
+|---|---|---|
+| 1 | Plugins delivered and no Codex marketplace entry | `plugin marketplace add <root>` |
+| 1 | Plugins delivered and the entry points elsewhere | `plugin marketplace remove crucible-forge-user`, then `add` (Codex refuses `add` from a different source; installs stay recorded) |
+| 2 | Delivered, not installed | `plugin add <name>@crucible-forge-user` |
+| 2 | Delivered, installed, enabled, record hash differs (or record empty) | `plugin add <name>@crucible-forge-user` (re-adding replaces Codex's copy) |
+| 2 | Delivered, installed, disabled | none (`codex plugin add` enables it again); the plan and `forge plugin status` note `<name> is disabled in Codex; forge does not update it`; the report warns only when the record hash differs: `<name> is disabled in Codex and out of date; enable it in Codex and run forge sync --global` |
+| 3 | Installed from `crucible-forge-user`, not delivered | `plugin remove <name>@crucible-forge-user` (works without the marketplace or its root, probe) |
+| cleanup | No plugin delivered and a Codex marketplace entry exists | `plugin marketplace remove crucible-forge-user`, only after every step 3 succeeded (removing it first would leave installs recorded but hidden) |
+
+- **Order rules** (`mayRun`): a timeout skips every later command with one warning; a failed or skipped step-1
+  `remove` skips its `add`; a failed step 1 skips step 2 but not step 3; the cleanup waits for step 3. After step 1
+  forge re-reads the state and plans steps 2 and 3 again. A record entry is set after a successful `add` and deleted
+  after a successful `remove`; an entry whose plugin Codex no longer records is dropped without a command. Forge
+  deletes the record once it has no entries and the state, re-read after the commands, has no Codex marketplace entry.
+- **State table.** X1: plugins, no entry or one elsewhere → steps 1, 2, 3. X2: plugins, entry at the root → steps
+  2, 3. X3: no plugin for Codex (none configured, or Codex left `harnesses`), entry exists → step 3 for every install
+  from `crucible-forge-user`, then cleanup; the root stays (empty catalog) until a later read shows no entry. X4: no
+  plugin, no entry → step 3 for any install, else nothing. U1/U2: `forge uninstall --global` → as X3/X4 before the
+  root is removed, then the record is removed and each failed or skipped command is printed to run by hand. A
+  successful run moves X1 to X2 and X3 to X4; a failure keeps the state that retries it.
+- **Leftovers.** The record, or a Codex marketplace entry at the root, makes `planPlugins` plan the step even with no
+  plugins, lock or cache, like Droid's `activationLeftovers`.
+- **Finding `codex`.** `resolveHarnessCli`: PATH (PATHEXT-aware), else the record's `codex` if still executable;
+  argument list, no shell, stdin closed, forge's environment passed through. On Windows a `.cmd` or `.bat`
+  resolution (npm's `codex.cmd`) counts as missing: `Codex activation needs codex.exe on PATH (found <path>); see
+  docs/plugins.md#enable-codex`.
+  Minimum 0.179.0, the probed version: `codex --version` prints `codex-cli <semver>`; lower or unparseable skips the
+  step with one warning naming the found and minimum versions.
+- **Failures.** A missing or too-old `codex`, a non-zero exit or a timeout cannot roll back the sync: one warning per
+  failed command (command line, exit code or "timed out", first stderr line); sync exits 0; the next sync retries.
+- **Plan and report.** The dry run reads the state and record and lists the commands under Codex's plugin lines,
+  running none (not even `--version`). `installNote`: `forge installs it with the codex CLI after sync (CODEX_HOME:
+  <path>)`. The report prints each command's outcome. `forge plugin status` shows Codex rows with `installed` and
+  `disabled` from the state read; disabled is not drift.
+- **Disabling Codex** runs nothing and keeps the record and root; the teardown runs when it is enabled again.
+- **Safety contract.** BR-12 stays. New rows: BR-13, run `codex` only after a committed user-scope run that delivers
+  to Codex or tears down an earlier delivery, never in a dry run or after an abort; BR-14, forge never writes under
+  `$CODEX_HOME`. Both go into `docs/safety-contract.md` and `scripts/safety-ledger.ts` with `0008-AC-*` ids;
+  `bun run check:contracts` passes.
+- **Downgrade.** `docs/plugins.md`: before downgrading below v0.10.0, remove `codex` from the plugins' harnesses and
+  run `forge sync --global` until it runs no Codex command.
+
+### 7. Docs
+
+`docs/plugins.md` gains `## Deliver to Codex` with subsections `### Enable Codex` (Windows: activation needs
+`codex.exe` on PATH and is otherwise unsupported), `### What Codex receives` (§2, why the compatibility layout),
+`### Known differences for Codex` (one row per §3 and §4 line text, and a row saying Codex may list plugin skills
+after project skills when its listing budget is exceeded), `### What forge runs` (§6 commands, `CODEX_HOME` shared by
+the Codex CLI, IDE extension and desktop app, hook review again after a hook script changes, disabling a plugin in
+Codex, retry) and `### Leave Codex` (uninstall, the downgrade text of §6). README's harness table gains a Codex row (`plugins, user scope`). This spec's PR adds the note `Amended by 0008:
+Codex plugins are delivered at user scope under $CODEX_HOME.` to 0005 §9 and 0003 §9.
+
+## Rollout
+
+Milestone v0.10.0, five PRs under ~1,500 changed lines each; none changes a schema. Diagram: crucibledx/assets
+companion PR, linked at its head commit until it merges, then at `main`.
+
+- **A1: emit.** §1, §2, §4, §5, `### Known differences for Codex` (hook rows), fixture
+  `e2e/fixtures/plugins/codex-target/` (every §2 component kind, a command without description, `hooks/hooks.json`
+  with every §4 case, a `com.openai/` folder). The report says `Codex activation arrives in a later release`. Rows
+  AC-1–AC-4, AC-6–AC-9, AC-25–AC-28.
+- **A2: MCP.** §3, its Known differences rows, `.mcp.json` with one server per row in the fixture. Row AC-5.
+- **B1: activation core.** §6 modules (planner, state, record, generic CLI helpers with the Droid runner moved onto
+  them). Rows AC-10–AC-13, AC-29.
+- **B2: wiring.** Sync, dry run, uninstall, `plugin add|remove|update`, status, leftovers, safety rows, the rest of §7.
+  Rows AC-14–AC-21, AC-23, AC-24, AC-30, AC-31.
+- **B3: load check.** `codex` job (Linux, like every current load-check lane): `CODEX_VERSION = '0.179.0'` and
+  `codexCli` in `scripts/harness-cli.ts`; `@openai/codex@0.179.0` installed exactly with `bun add --exact` into a
+  job-local directory whose `node_modules/.bin` goes on PATH; the `docs/safety-contract.md` network exception names
+  it; matrix entry in `ci.yml` and `scripts/validation-lanes.ts`. Row AC-22.
+
+Release note: "Enable the `codex` harness in `~/.crucible/forge.config.yaml` and forge delivers your user-scope plugins
+to Codex: it writes a Codex plugin tree and installs it with the codex CLI after `forge sync --global`. Review plugin
+hooks in Codex before they run. A top-level `com.openai/` folder
+in a plugin now goes to Codex only."
+
+## Open questions
+
+- Rule 9: does Codex's 8,000-character skill listing drop plugin skills with user-scope skills, before project ones?
+  Needs a probe with an oversized listing; until then the docs row in §7 warns about it.
+- Windows: npm's `codex.cmd` is not run (no shell). Resolving the npm package's bundled binary needs a Windows probe;
+  until then Windows users put `codex.exe` on PATH. Relative `./` MCP commands with `cwd` are also unprobed there.
+- Carried from 0007: how Codex, Droid and Claude Code name a plugin's MCP server in `mcp_tool` hooks and `mcp__`
+  matchers (reported `approximated`); Droid's MCP working directory (0007 AC-12 evidence).
+- Rules for Codex could become a generated `SessionStart` hook, as for Droid, once Codex's hook output for added
+  context is probed.
+
+## Acceptance contract
+
+Written before implementation. The implementing agent may not edit this section. Fixture paths are under
+`e2e/fixtures/plugins/`; "fake CLI" is a `codex` test executable that logs its args and edits a sandbox `config.toml`
+and cache the way the probe recorded.
+
+| ID | Part | Behavior that must be true | Check (type) | How to run / evidence |
+|----|---|----------------------------|--------------|-----------------------|
+| AC-1 | A1 | Harness per §1: `codex` registered with detection `~/.codex/` and a set `$CODEX_HOME` (user config only), no target mappings, capability `{emit: 'codex', activate: 'codex-cli', scopes: ['user']}` and no `register`; a capability with neither `register` nor `activate` fails the registry test; Claude Code's and Droid's definitions unchanged | test | registry unit tests |
+| AC-2 | A1 | Scope gate per §1: a project plugin with `harnesses: [codex]` gets no Codex tree or root and the per-plugin line; a project config enabling `codex` with defaulted plugins prints the default-target line once in `--dry-run` and `forge plugin status` and nothing in the sync report; `user-scope-only` appears in the report and never in the lock; exit 0 | cli snapshot | sync plan and report snapshots with a sandbox HOME |
+| AC-3 | A1 | Emitter per §2 on `codex-target`: manifest bytes exactly as specified, including the carried fields and their order; skills, commands, assets and non-`hooks.json` hook files byte-identical; agents, rules, output styles, LSP and settings absent with one `dropped` line each; a command without `description` written with the `warning` line; `extensions["com.openai"]` `interface` and `apps` carried verbatim after the other fields; unsupported manifest fields and other extension keys give §2's lines | test | `emitCodex` unit tests, expected trees and lines as data |
+| AC-4 | A1 | Codex-layout passthrough per §2: `native-codex` reaches the Codex tree byte-identical (`.codex-plugin/`, `.app.json`, `agents/` included) with zero portability lines; a manifest with `" 1.2.0 "` and one without `version` get only the targeted version edit | test | emitter tests comparing every file with the source |
+| AC-5 | A2 | MCP per §3, one server per table row: output keys, order and format; `sse` absent with its line; `${CLAUDE_PLUGIN_ROOT}` rewritten in `command`, `args`, `cwd` (no cwd → `cwd: "."`; cwd `${CLAUDE_PLUGIN_ROOT}/mcp` → `mcp` with `..` in args); `env` `${NAME}` → `env_vars`, other `${…}` warning; headers literal → `http_headers`, `${VAR}` → `env_http_headers`, `Bearer ${VAR}` → `bearer_token_env_var`, mixed → warning; `oauth.scopes` → array; other `oauth` and unknown keys give their lines; Droid `disabled: true` → `enabled: false`; `checkNativeMcp` rejects an escaping `cwd` or `args` and warns on a literal credential in `http_headers`; a Codex-dialect `.mcp.json` byte-identical; tests in the `security` suite | test | `mcpForCodex` unit tests, input and expected output as data; `scripts/registry/suites.ts` |
+| AC-6 | A1 | Hooks per §4: bare map wrapped; Droid `commandRegex` removed with its warning and Droid variables rewritten; `Notification` group removed with its line; `prompt` handler removed, `mcp_tool` kept with its line; group left empty removed; `Read\|Bash` kept with exactly one "Read is not a known Codex tool name" warning, `Bash\|Edit\|mcp__fs__read` no line; `SessionStart` `startup` byte-identical with no line; other bytes unchanged | test | `codexHooks` unit tests, emitter golden |
+| AC-7 | A1 | Root per §5: with user plugins for Codex, the root holds exactly §5's catalog and byte copies of each `codex/` tree; the cache root has no `.agents/`; the Claude and Droid catalogs are byte-identical to before; a forced rollback restores the previous root | test + e2e | marketplace unit test; sandboxed sync e2e with a forced rollback |
+| AC-8 | A1 | Lock and schemas: `outputs.codex` equals `hashDelivered` of the Codex tree; a cache-hit sync reproduces it; lock, state and config schema snapshots unchanged; `forge compile --harness codex` fails with `compile is not supported for codex yet` | test + cli snapshot | lock round-trip test; schema snapshot comparison; compile command snapshot |
+| AC-9 | A1 | Compatibility: `cover-all`, `native-claude`, `native-droid`, `native-codex` and `crucible-loop` goldens for Claude Code and Droid byte-identical; a user config without `codex` produces the same plan, report and files as before; 0007's Codex lines still appear for Droid and Claude Code and never for Codex | test | existing golden suites; sync snapshot without `codex` |
+| AC-10 | B1 | State read per §6: `$CODEX_HOME` honored (relative against the working directory), else `~/.codex`; a nonexistent `CODEX_HOME` and an unparseable `config.toml` each skip with their warning; entry at the root after symlink resolution, elsewhere for another path or `source_type` git; on Windows a `\\?\` and differently-cased source matches; installed and disabled read from `plugins."<id>"`; fixtures include the `config.toml` the probe produced, with user comments | test | `codex-state.ts` unit tests over `config.toml` fixtures; Windows lane |
+| AC-11 | B1 | Planner per §6, one case per state-table row X1–X4, U1, U2 and per step row: exact command lists and order; the disabled row gives no command, §6's note, and the warning only when the record hash differs; an empty record gives one `add` per installed enabled plugin; re-planning after step 1 uses the re-read state | test | `codex-activation.ts` unit tests, inputs and expected commands as data |
+| AC-12 | B1 | Order rules per §6: a timeout skips the rest with one warning; a failed step-1 `remove` skips its `add`; failed step 1 skips step 2, not step 3; cleanup only after every step 3 succeeded; record entries set and deleted per command; entries for plugins Codex no longer records dropped; record deleted only when empty with no marketplace entry; a `codexHome` mismatch skips with §6's warning and the copy-paste commands, one `plugin remove` per recorded plugin; a mismatch whose recorded home has no `crucible-forge-user` entry or plugin drops the record and runs the step; an unreadable record warns and reads as empty | test | `mayRun` and record unit tests; atomic-write test |
+| AC-13 | B1 | Finding `codex`: PATH first, record fallback, a `.cmd` on Windows counts as missing with §6's warning and docs anchor, `codex-cli 0.178.9` and garbage versions skip with one warning naming found and minimum; spawned with an argument list, stdin closed, the parent environment | test | `harness-cli.ts` tests with fake executables; Windows lane |
+| AC-14 | B2 | Sync end to end with the fake CLI: first `forge sync --global` runs `marketplace add <root>` and `plugin add` per plugin; a second unchanged sync runs nothing; a content change without a version bump runs one `plugin add`; adding a plugin runs one `plugin add` and no marketplace command; removing one runs `plugin remove`; removing the last runs `remove`, then the cleanup, and a later sync removes the root; a failing command leaves exit 0, its warning text, and the next sync retries it; the hook-review note appears exactly for the `plugin add` runs of plugins with `hooks/hooks.json`, and not on the unchanged sync | e2e | sandboxed sync e2e with the fake CLI |
+| AC-15 | B2 | Never under `$CODEX_HOME`: before and after each forge invocation in AC-14, AC-17 and AC-18 the test snapshots every path and hash under the sandbox `CODEX_HOME`; every changed path appears in the fake CLI's write log | e2e | snapshot diff in those e2e tests |
+| AC-16 | B2 | Dry run lists the planned Codex commands and the `installNote`, runs no `codex` process (the fake CLI's log stays empty) and changes no file | cli snapshot | `forge sync --global --dry-run` snapshot with the fake CLI |
+| AC-17 | B2 | `forge uninstall --global` with plugins installed in Codex runs `plugin remove` for each, then the cleanup, removes the root and the record, and prints each failed or skipped command to run by hand | e2e + cli snapshot | uninstall e2e with the fake CLI, one run failing a command |
+| AC-18 | B2 | `forge plugin add`, `remove` and `update` with `--global` end with the Codex step; in `--json` its warnings join `warnings` | e2e | command e2e with the fake CLI |
+| AC-19 | B2 | `forge plugin status --global` shows a Codex row per plugin with `installed` and `disabled`; a disabled plugin is not drift and gets §6's note; the sync report warns for a disabled plugin only when its hash differs; a root catalog entry or copy that differs from the lock is drift; the cache-root catalogs are not checked for Codex | cli snapshot | status snapshots with `config.toml` and root fixtures |
+| AC-20 | B2 | Disabling `codex` (or removing its entry) runs no command and keeps the record and root; re-enabling with no plugin runs the X3 teardown | e2e | sync e2e with the fake CLI |
+| AC-21 | B2 | Safety contract: BR-12 unchanged; BR-13 and BR-14 in `docs/safety-contract.md` and `scripts/safety-ledger.ts` with `0008-AC-*` ids; `bun run check:contracts` passes | test | `check:contracts` |
+| AC-22 | B3 | Load check `LOAD_CHECK_FIXTURE=codex-target`, `LOAD_CHECK_HARNESS=codex` with real Codex 0.179.0, sandbox `HOME` and `CODEX_HOME`, no login: after `forge sync --global`, `codex plugin list --json` shows each plugin installed and enabled from `crucible-forge-user` at the locked version and agrees with §6's state read; every emitted file exists in the installed copy with equal bytes; `codex mcp list --json` shows the fixture's servers with `cwd` inside the installed copy; a second sync adding a plugin and a third changing content without a version bump leave Codex's copies equal to the new trees; removal leaves no `crucible-forge-user` entry or plugin table. Evidence only: the log shows the skills Codex lists, including migrated commands | e2e | load-check matrix case; job log |
+| AC-23 | B2 | Docs: `docs/plugins.md` has `## Deliver to Codex` with the five §7 subsections, one Known differences row per §3 and §4 line text and the skill-listing row, the downgrade sentence of §6; README's harness table has the Codex row; 0005 §9 and 0003 §9 carry §7's note | doc | heading, row and string checks in the docs test |
+| AC-24 | B2 | The report prints each Codex command's outcome; A1's interim line is gone | cli snapshot | sync report snapshot with the fake CLI |
+| AC-25 | A1 | Native sources to Codex: `native-claude` and `native-droid` give Codex trees with no `.claude-plugin/` or `.factory-plugin/`, the manifest per §2 and their components per §2's table | test | emitter tests over those fixtures |
+| AC-26 | A1 | Vendor folder per §1: a package with a top-level `com.openai/` delivers it as the Codex layer only; Droid and Claude Code trees lack it and each get the §1 line | test | package and emitter tests |
+| AC-27 | A1 | Root lifecycle per §5: with no plugin for Codex and a Codex marketplace entry at the root, the root stays with an empty `plugins` list; with neither, it is removed | test | sync planner test with state fixtures |
+| AC-28 | A1 | Until B2 merges, A1's interim report line `Codex activation arrives in a later release` appears once per sync that delivers to Codex; B2 replaces this snapshot (AC-24) | cli snapshot | report snapshot |
+| AC-29 | B1 | The Droid activation passes its existing tests unchanged after moving onto `resolveHarnessCli` and `runHarnessCli` | test | existing `droid-cli` and activation suites |
+| AC-30 | B2 | Leftovers per §6: with `plugins:` empty and the cache deleted, a record or a Codex marketplace entry at the root still makes `forge sync --global` run the X3 teardown | e2e | sync e2e with the fake CLI |
+| AC-31 | B2 | `forge init` per §1 and §6: the global picker shows Codex with the `installNote` when `~/.codex/` exists; `--yes --global` prints `Codex: <installNote>`; in a project, Codex is not preselected and a `.codex/` folder prints §1's hint | cli snapshot | init snapshots with a sandbox HOME |
+
+## Sources
+
+- Codex CLI probes, 2026-12-21: `@openai/codex@0.179.0` (`codex-cli 0.179.0`) via `npm install -g --prefix
+  <sandbox>/npm`, with `HOME` and `CODEX_HOME` in the sandbox, no login; `~/.codex` absent before and after; sandbox
+  and install deleted after each probe. Commands: `codex plugin marketplace add <dir> --json` (new; same name from
+  another directory: refused; same directory again: `alreadyAdded`; a root with only `.claude-plugin/marketplace.json`:
+  accepted), `marketplace list --json`, `marketplace upgrade <name>` (local: "not configured as a Git marketplace"),
+  `marketplace remove <name> --json` (absent: exit 1; with a plugin installed: the plugin's table and copy stay and
+  `plugin list` stops showing it; with the root deleted: succeeds), `codex plugin add <p>@<m> --json` (new; new
+  version; same version with new content: refreshed; a catalog entry added later: installed without a marketplace
+  command; while disabled: enabled again; versions with `+` metadata and none: `local`), `codex plugin list --json`
+  (with the root deleted: "failed to load configured marketplace snapshot(s)"), `codex plugin remove <p>@<m> --json`
+  (absent, without the marketplace, or with the root deleted: exit 0), `codex mcp list --json` (variables literal,
+  relative `cwd` joined to the installed copy, `headers` ignored), and `CODEX_HOME` set to a missing directory
+  ("failed to resolve CODEX_HOME") and to a relative path (resolved). User `config.toml` content and comments kept
+  byte for byte after the removals. Probe f: an Agent Plugins plugin (root `plugin.json` with `$schema` and
+  `extensions.com.openai`) and a `.codex-plugin/` plugin from one local marketplace whose catalog has
+  `interface.displayName`: both installed; only the `.codex-plugin/` plugin's command was migrated to a skill; `codex
+  mcp list --json` showed no server from the Agent Plugins `mcp.json`.
+- `openai/codex` at `def35dc` (rust-v0.179.0): `codex-rs/cli/src/plugin_cmd.rs`, `marketplace_cmd.rs`,
+  `core-plugins/src/marketplace.rs` (catalog paths and order), `agent_plugin_manifest.rs` (`com.openai` extension keys), `core-plugins/src/loader.rs` (default component paths,
+  plugin MCP), `plugin-materialization/src/store.rs` and `command_migration/plugin.rs` (install, command migration),
+  `hooks/src/engine/discovery.rs` (hook environment), `hooks/src/config_rules.rs` and `engine/plugin_trust.rs` (hook
+  trust).
+- Codex plugins (Agent Plugins layout; `.codex-plugin/plugin.json` as compatibility fallback; marketplace
+  `interface.displayName`): https://developers.openai.com/plugins/build/plugins; hooks (tool names and aliases):
+  https://developers.openai.com/codex/hooks (accessed 2026-12-17).

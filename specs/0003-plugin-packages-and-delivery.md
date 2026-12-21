@@ -526,6 +526,8 @@ relative-path source. Producers commit all of it.
 | Plugin default settings (opt-in keyed merge, `--accept-settings`, `settings: allow`) | v0.10 harness wave |
 | `forge plugin pack`, `npx plugins` interop | Backlog, not scheduled |
 
+Amended by 0008: Codex plugins are delivered at user scope under $CODEX_HOME.
+
 ### 10. Direction: from delivery to artifact management
 
 With this spec, forge stops being a file sync and becomes a package manager for coding harnesses. A plugin is an
