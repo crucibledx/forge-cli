@@ -320,7 +320,8 @@ companion PR, linked at its head commit until it merges, then at `main`.
 - **A1: emit.** §1, §2, §4, §5, `### Known differences for Codex` (hook rows), fixture
   `e2e/fixtures/plugins/codex-target/` (every §2 component kind, one command per §2 skip reason and per
   template-feature variant, plus a described command whose migrated skill is exactly 4,000 bytes, `hooks/hooks.json`
-  with every §4 case, a `com.openai/` folder). The report says `Codex activation arrives in a later release`. Rows AC-1–AC-4, AC-6–AC-9, AC-25–AC-28.
+  with every §4 case, a `com.openai/` folder). The report says `Codex activation arrives in a later release`. Rows
+  AC-1–AC-4, AC-6–AC-9, AC-25–AC-28.
 - **A2: MCP.** §3, its Known differences rows, `.mcp.json` with one server per row in the fixture. Row AC-5.
 - **B1: activation core.** §6 modules (planner, state, record, generic CLI helpers with the Droid runner moved onto
   them). Rows AC-10–AC-13, AC-29.
