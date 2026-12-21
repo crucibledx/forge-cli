@@ -22,8 +22,8 @@ chose project scope because Codex's skill listing drops user-scope skills first 
 is an open question, and the docs say so. Ships in v0.10.0 as five PRs.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/c5f0275b318a227199e2a72d4b957924deb3018c/forge/diagrams/dark/forge-codex-delivery.svg">
-  <img alt="Codex delivery: the codex emitter writes a Codex plugin tree; forge copies it into a Codex-only marketplace root; after the sync commits, forge runs codex plugin marketplace add and codex plugin add, and Codex copies the tree under CODEX_HOME; forge only reads Codex's config.toml" src="https://github.com/crucibledx/assets/raw/c5f0275b318a227199e2a72d4b957924deb3018c/forge/diagrams/light/forge-codex-delivery.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/457204cb752e5a15a1ffc30afcc0113c3bdd4d6a/forge/diagrams/dark/forge-codex-delivery.svg">
+  <img alt="Codex delivery: the codex emitter writes a Codex plugin tree; forge copies it into a Codex-only marketplace root; after the sync commits, forge runs codex plugin marketplace add and codex plugin add, and Codex copies the tree under CODEX_HOME; forge only reads Codex's config.toml" src="https://github.com/crucibledx/assets/raw/457204cb752e5a15a1ffc30afcc0113c3bdd4d6a/forge/diagrams/light/forge-codex-delivery.svg">
 </picture>
 
 ## Problem
