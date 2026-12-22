@@ -53,7 +53,7 @@ async function setup(harnesses: string[], extra = '') {
 
 describe('0008-AC-2 scope gate', () => {
   it('a project plugin listing codex gets the per-plugin line, no Codex tree and no Codex lock output', async () => {
-    const {proj, project} = await setup(['droid', 'codex'], '    harnesses: [droid, codex]\n')
+    const {home, proj, project} = await setup(['droid', 'codex'], '    harnesses: [droid, codex]\n')
     for (const args of [['--dry-run'], []]) {
       const result = await project('sync', ...args)
       expect(result.exitCode).toBe(0)
@@ -65,6 +65,7 @@ describe('0008-AC-2 scope gate', () => {
     expect(Object.keys(JSON.parse(lockText).plugins[0].outputs)).toEqual(['droid'])
     expect(lockText).not.toContain('user-scope-only')
     expect(existsSync(join(proj, '.crucible/plugins/codex-target/1.0.0/codex'))).toBe(false)
+    expect(existsSync(join(home, '.crucible/forge/marketplaces/codex'))).toBe(false)
   })
 
   it('a defaulted project plugin prints the default-target line once in the plan and status, never in the report', async () => {
