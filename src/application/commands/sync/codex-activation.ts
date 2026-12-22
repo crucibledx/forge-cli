@@ -65,22 +65,56 @@ export interface CodexActivationStep {
   unfinished?: string[]
 }
 
-const quoted = (arg: string) => (/[\s"'$`\\]/.test(arg) ? JSON.stringify(arg) : arg)
+// PowerShell reads `,` as an array and a leading `@` as splatting, so neither counts as safe.
+const SHELL_SAFE = /^(?!@)[\w@%+=:./-]+$/
 
-export const codexCommandLine = (command: Pick<CodexCommand, 'args'>) =>
-  ['codex', ...command.args.map(quoted)].join(' ')
+/**
+ * Quotes an argument for pasting: single quotes keep `$`, backticks and backslashes literal in POSIX shells and in
+ * PowerShell, the shell these lines target on Windows; only the way to write a quote inside differs.
+ */
+const shellQuoted = (arg: string, platform: NodeJS.Platform) =>
+  SHELL_SAFE.test(arg)
+    ? arg
+    : platform === 'win32'
+      ? `'${arg.replaceAll("'", "''")}'`
+      : `'${arg.replaceAll("'", `'\\''`)}'`
+
+export const codexCommandLine = (command: Pick<CodexCommand, 'args'>, platform = process.platform) =>
+  ['codex', ...command.args.map((arg) => shellQuoted(arg, platform))].join(' ')
 
 const recordPath = join('~', CODEX_ACTIVATION_RECORD_PATH).replaceAll('\\', '/')
 
-/** The commands that remove forge's plugins and marketplace from a `CODEX_HOME` forge no longer uses. */
-const movedHomeCommands = (recorded: string, plugins: Readonly<Record<string, string>>) =>
-  [
-    ...Object.keys(plugins).map((name) => ['plugin', 'remove', pluginId(name)]),
-    ['plugin', 'marketplace', 'remove', USER_MARKETPLACE],
-  ].map((args) => `CODEX_HOME=${quoted(recorded)} ${codexCommandLine({args})}`)
+const teardownArgs = (plugins: Readonly<Record<string, string>>) => [
+  ...Object.keys(plugins).map((name) => ['plugin', 'remove', pluginId(name)]),
+  ['plugin', 'marketplace', 'remove', USER_MARKETPLACE],
+]
+
+/**
+ * The commands that remove forge's plugins and marketplace from a `CODEX_HOME` forge no longer uses. PowerShell has
+ * no per-command environment, so each Windows line sets `CODEX_HOME` and puts the previous value back.
+ */
+export const movedHomeCommands = (
+  recorded: string,
+  plugins: Readonly<Record<string, string>>,
+  platform = process.platform,
+) =>
+  teardownArgs(plugins).map((args) => {
+    const home = shellQuoted(recorded, platform)
+    const line = codexCommandLine({args}, platform)
+    return platform === 'win32'
+      ? `& { $h = $env:CODEX_HOME; $env:CODEX_HOME = ${home}; ${line}; $env:CODEX_HOME = $h }`
+      : `CODEX_HOME=${home} ${line}`
+  })
+
+/** What a skipped uninstall leaves to run by hand: removing each recorded plugin and the marketplace. */
+const leftByUninstall = (record: CodexRecord, codexHome: string) =>
+  record.codexHome && !samePath(record.codexHome, codexHome)
+    ? movedHomeCommands(record.codexHome, record.plugins)
+    : teardownArgs(record.plugins).map((args) => codexCommandLine({args}))
 
 type Prepared =
-  {skip: true} | {skip: false; state: CodexState; record: CodexRecord; recordState: string; dropRecord: boolean}
+  | {skip: true; record: CodexRecord}
+  | {skip: false; state: CodexState; record: CodexRecord; recordState: string; dropRecord: boolean}
 
 /**
  * Reads the record and Codex's state, both read-only, and settles a record left for another `CODEX_HOME`: with
@@ -92,9 +126,9 @@ async function prepare(step: CodexActivationStep, home: string, warnings: string
   if (read.state === RECORD_STATES.UNREADABLE) warnings.push(M.recordUnreadable(recordPath))
   const current = await readCodexState(step.codexHome, step.root, {homeRequired: step.codexHomeSet})
   if (current.status === CODEX_STATE_READS.MISSING_HOME)
-    return (warnings.push(M.homeMissing(step.codexHome)), {skip: true})
+    return (warnings.push(M.homeMissing(step.codexHome)), {skip: true, record: read.record})
   if (current.status === CODEX_STATE_READS.UNREADABLE)
-    return (warnings.push(M.configUnreadable(current.path)), {skip: true})
+    return (warnings.push(M.stateUnreadable(current.path, current.error)), {skip: true, record: read.record})
   let record = read.record
   let dropRecord = false
   const recordedHome = record.codexHome
@@ -106,7 +140,7 @@ async function prepare(step: CodexActivationStep, home: string, warnings: string
       !there.state.plugins.length
     if (!empty) {
       warnings.push(M.homeMoved(recordedHome, step.codexHome, movedHomeCommands(recordedHome, record.plugins)))
-      return {skip: true}
+      return {skip: true, record}
     }
     record = {plugins: {}}
     dropRecord = true
@@ -132,7 +166,7 @@ export async function previewCodexActivation(step: CodexActivationStep, home: st
   const prepared = await prepare(step, home, warnings)
   if (prepared.skip) return
   const plan = planCodexActivation(inputFor(step, prepared.state, prepared.record))
-  step.lines = plan.commands.map(codexCommandLine)
+  step.lines = plan.commands.map((command) => codexCommandLine(command))
   step.notes = plan.disabled.map(({name}) => M.disabled(name))
 }
 
@@ -169,7 +203,14 @@ export async function runCodexActivation(
   const unfinished: string[] = []
   Object.assign(step, {lines, warnings, notes, unfinished})
   const prepared = await prepare(step, home, warnings)
-  if (prepared.skip) return
+  if (prepared.skip) {
+    // No later sync retries an uninstall: the record goes, and what it names is left to run by hand.
+    if (step.run === CODEX_RUNS.UNINSTALL) {
+      unfinished.push(...leftByUninstall(prepared.record, step.codexHome))
+      await deleteCodexActivationRecord(home)
+    }
+    return
+  }
   if (prepared.dropRecord) await deleteCodexActivationRecord(home)
   let codex = prepared.record.codex
   let plugins: Record<string, string> = {...prepared.record.plugins}
@@ -199,58 +240,63 @@ export async function runCodexActivation(
       const resolved = (dependencies.resolve ?? resolveCodex)(prepared.record.codex)
       const run = dependencies.run ?? runHarnessCli
       const timeout = dependencies.timeoutMs ?? activationTimeout()
+      let blocked: string | undefined
       if ('missing' in resolved)
-        warnings.push(resolved.shellScript ? M.codexNeedsExe(resolved.shellScript) : M.codexMissing(CODEX_MIN_VERSION))
+        blocked = resolved.shellScript ? M.codexNeedsExe(resolved.shellScript) : M.codexMissing(CODEX_MIN_VERSION)
       else {
         const probe = await run(resolved.path, ['--version'], timeout)
         const version = probe.outcome === COMMAND_OUTCOMES.SUCCEEDED ? parseCodexVersion(probe.stdout) : null
         const probeLine = codexCommandLine({args: ['--version']})
         if (probe.outcome === COMMAND_OUTCOMES.FAILED)
-          warnings.push(M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr)))
-        else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) warnings.push(M.probeTimedOut(probeLine, timeout / 1000))
-        else if (!version || !meetsCodexMinimum(version)) warnings.push(M.codexTooOld(version, CODEX_MIN_VERSION))
-        else {
-          const path = resolved.path
-          codex = path
-          const execute = async (commands: readonly CodexCommand[]) => {
-            for (const command of commands) {
-              let outcome: CommandOutcome = COMMAND_OUTCOMES.SKIPPED
-              if (mayRunCodex(command, done)) {
-                const result = await run(path, command.args, timeout)
-                outcome = result.outcome
-                if (outcome === COMMAND_OUTCOMES.SUCCEEDED) {
-                  lines.push(M.ran(codexCommandLine(command)))
-                  if (command.step === CODEX_STEPS.ADD && command.plugin && step.hooks?.includes(command.plugin))
-                    notes.push(M.hookReview(command.plugin))
-                } else if (outcome === COMMAND_OUTCOMES.FAILED)
-                  warnings.push(M.failed(codexCommandLine(command), result.exitCode, firstLine(result.stderr)))
-                else warnings.push(M.timedOut(codexCommandLine(command), timeout / 1000))
-              }
-              done.push({command, outcome})
-              const before = JSON.stringify(plugins)
-              plugins = codexRecordAfter(plugins, command, outcome)
-              if (outcome === COMMAND_OUTCOMES.SUCCEEDED || JSON.stringify(plugins) !== before) await save()
+          blocked = M.probeFailed(probeLine, probe.exitCode, firstLine(probe.stderr))
+        else if (probe.outcome === COMMAND_OUTCOMES.TIMED_OUT) blocked = M.probeTimedOut(probeLine, timeout / 1000)
+        else if (!version || !meetsCodexMinimum(version)) blocked = M.codexTooOld(version, CODEX_MIN_VERSION)
+      }
+      if ('missing' in resolved || blocked !== undefined) {
+        if (blocked !== undefined) warnings.push(blocked)
+        // The disabled plugins come from the state already read, whether or not codex can run.
+        disabled(first)
+      } else {
+        const path = resolved.path
+        codex = path
+        const execute = async (commands: readonly CodexCommand[]) => {
+          for (const command of commands) {
+            let outcome: CommandOutcome = COMMAND_OUTCOMES.SKIPPED
+            if (mayRunCodex(command, done)) {
+              const result = await run(path, command.args, timeout)
+              outcome = result.outcome
+              if (outcome === COMMAND_OUTCOMES.SUCCEEDED) {
+                lines.push(M.ran(codexCommandLine(command)))
+                if (command.step === CODEX_STEPS.ADD && command.plugin && step.hooks?.includes(command.plugin))
+                  notes.push(M.hookReview(command.plugin))
+              } else if (outcome === COMMAND_OUTCOMES.FAILED)
+                warnings.push(M.failed(codexCommandLine(command), result.exitCode, firstLine(result.stderr)))
+              else warnings.push(M.timedOut(codexCommandLine(command), timeout / 1000))
             }
+            done.push({command, outcome})
+            const before = JSON.stringify(plugins)
+            plugins = codexRecordAfter(plugins, command, outcome)
+            if (outcome === COMMAND_OUTCOMES.SUCCEEDED || JSON.stringify(plugins) !== before) await save()
           }
-          const marketplace = first.commands.filter((command) => command.step === CODEX_STEPS.MARKETPLACE)
-          let rest = first.commands.filter((command) => command.step !== CODEX_STEPS.MARKETPLACE)
-          let plan = first
-          await execute(marketplace)
-          if (marketplace.length) {
-            // A marketplace `remove` and `add` may change what Codex records: plan steps 2 and 3 afresh.
-            const reread = await readCodexState(step.codexHome, step.root)
-            if (reread.status === CODEX_STATE_READS.OK) {
-              plan = planCodexActivation(inputFor(step, reread.state, {codex, plugins}), {afterMarketplace: true})
-              plugins = without(plugins, plan.dropped)
-              rest = plan.commands
-            }
-            planned = [...marketplace, ...rest]
-          }
-          disabled(plan)
-          await execute(rest)
-          const skipped = done.filter(({outcome}) => outcome === COMMAND_OUTCOMES.SKIPPED)
-          if (skipped.length) warnings.push(M.skipped(skipped.map(({command}) => codexCommandLine(command))))
         }
+        const marketplace = first.commands.filter((command) => command.step === CODEX_STEPS.MARKETPLACE)
+        let rest = first.commands.filter((command) => command.step !== CODEX_STEPS.MARKETPLACE)
+        let plan = first
+        await execute(marketplace)
+        if (marketplace.length) {
+          // A marketplace `remove` and `add` may change what Codex records: plan steps 2 and 3 afresh.
+          const reread = await readCodexState(step.codexHome, step.root)
+          if (reread.status === CODEX_STATE_READS.OK) {
+            plan = planCodexActivation(inputFor(step, reread.state, {codex, plugins}), {afterMarketplace: true})
+            plugins = without(plugins, plan.dropped)
+            rest = plan.commands
+          }
+          planned = [...marketplace, ...rest]
+        }
+        disabled(plan)
+        await execute(rest)
+        const skipped = done.filter(({outcome}) => outcome === COMMAND_OUTCOMES.SKIPPED)
+        if (skipped.length) warnings.push(M.skipped(skipped.map(({command}) => codexCommandLine(command))))
       }
     }
   } finally {

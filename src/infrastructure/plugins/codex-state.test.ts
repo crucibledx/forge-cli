@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs'
-import {mkdir, readdir, readFile, symlink, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, readdir, readFile, symlink, writeFile} from 'node:fs/promises'
 import {dirname, join, resolve} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -157,6 +157,33 @@ enabled = true
     expect(await readCodexState(missing, dir(), {homeRequired: true})).toEqual({status: 'missing-home'})
     expect(await readCodexState(missing, dir())).toEqual({status: 'ok', state: {marketplace: 'none', plugins: []}})
   })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'reads a home or cache it cannot list as unreadable, not as empty',
+    async () => {
+      const locked = join(dir(), 'locked')
+      const home = join(locked, 'codex')
+      await mkdir(home, {recursive: true})
+      await chmod(locked, 0o000)
+      try {
+        expect(await readCodexState(home, dir())).toEqual({status: 'unreadable', path: home, error: 'EACCES'})
+      } finally {
+        await chmod(locked, 0o755)
+      }
+      const {codexHome, root} = await layout()
+      await mkdir(cache(codexHome, 'alpha', 'local'), {recursive: true})
+      await chmod(cache(codexHome), 0o000)
+      try {
+        expect(await readCodexState(codexHome, root)).toEqual({
+          status: 'unreadable',
+          path: cache(codexHome),
+          error: 'EACCES',
+        })
+      } finally {
+        await chmod(cache(codexHome), 0o755)
+      }
+    },
+  )
 
   it.skipIf(process.platform !== 'win32')('matches a \\\\?\\ and differently-cased source on Windows', async () => {
     const {codexHome, root} = await layout()
