@@ -27,6 +27,20 @@ it('AC-28 documentation inputs contain only the document actually validated', ()
   expect(contractInputs().docs.map((doc) => doc.path)).toEqual(['docs/safety-contract.md'])
 })
 
+it('AC-25 a test file with Windows-only cases must be in the platform suite', () => {
+  const original = contractInputs()
+  const fake = 'src/infrastructure/plugins/fake-windows.test.ts'
+  const input = {
+    ...original,
+    testFiles: [...original.testFiles, fake],
+    // Joined at run time so this file does not itself read as holding a Windows-only case.
+    testText: (path: string) =>
+      path === fake ? ['it', "skipIf(posix)('runs on Windows', () => {})"].join('.') : original.testText(path),
+  }
+  expect(validateContracts(input)).toContain(`${fake}: Windows-only cases outside the platform suite never run in CI`)
+  expect(original.testFiles).toContain('src/infrastructure/plugins/droid-cli.test.ts')
+})
+
 it('AC-1,24,25,27,28 validates the real ledger, pin, workflows and boundaries', () => {
   expect(validateContracts(contractInputs())).toEqual([])
 })
