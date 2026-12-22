@@ -1,10 +1,16 @@
+import {join} from 'node:path'
+
+import type {ProjectConfig} from '@domain/config/types'
 import {PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
 import {isGlobalMode} from '@domain/scope'
 import {SYNC_FILE_STATUSES as S} from '@domain/sync/types'
 import * as prompts from '@infrastructure/cli/prompts'
 import * as renderer from '@infrastructure/cli/renderer'
+import io from '@infrastructure/io'
+import {PLUGIN_LOCK_PATHS, readPluginLock} from '@infrastructure/plugins'
 
+import {configDisplayPath} from '../shared/scope'
 import type {SyncHooks, SyncRun} from '../sync/handler'
 import {runSyncWithDependencies} from '../sync/handler'
 import {CommandError} from '../types'
@@ -21,11 +27,14 @@ export interface PluginCommandOptions {
 export interface PluginChange {
   /** As the JSON result names it, e.g. `plugin add`. */
   command: string
-  plugin: string
+  /** Null for `plugin update` with no name, which updates every plugin. */
+  plugin: string | null
   confirm: string
-  done: string
-  /** Builds the config edit; a flag error throws here, before anything is read. */
-  edit: () => Pick<SyncHooks, 'config' | 'configBytes'>
+  done: (run: SyncRun) => string
+  /** Builds the config edit; a flag error or a refused plugin throws here, before anything is planned. */
+  edit: () => Promise<Pick<SyncHooks, 'config' | 'configBytes' | 'refresh'>>
+  /** Extra fields of the JSON result. */
+  result?: (run: SyncRun | null) => Record<string, unknown>
 }
 
 interface Failure {
@@ -34,6 +43,20 @@ interface Failure {
 }
 
 const CHANGED: readonly string[] = [S.NEW, S.UPDATE, S.DELETED]
+
+/** Spec 0005 §5: a plugin forge generates (the guardian) has no config entry to change. */
+export async function refuseGenerated(name: string, command: string): Promise<void> {
+  const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
+  const lock = await readPluginLock(join(io.resolveProjectRoot(), PLUGIN_LOCK_PATHS[scope]))
+  if (lock.plugins.some((entry) => entry.name === name && entry.source.type === 'generated'))
+    throw new CommandError(M.generated(name, command), M.generatedHint)
+}
+
+/** The config entry a command changes; a name not in the config fails before anything is planned. */
+export function requirePlugin(config: ProjectConfig, name: string): void {
+  if (!config.plugins?.some((entry) => entry.name === name))
+    throw new CommandError(M.notFound(name, configDisplayPath()), M.notFoundHint)
+}
 
 export async function runPluginChange(change: PluginChange, options: PluginCommandOptions): Promise<void> {
   const json = Boolean(options.json)
@@ -45,7 +68,7 @@ export async function runPluginChange(change: PluginChange, options: PluginComma
     // Without a terminal the prompt cannot be answered; with one, it would corrupt the JSON.
     if (!options.yes && !dryRun && (json || !process.stdin.isTTY))
       throw new CommandError(M.needsYes(change.command), M.needsYesHint)
-    const edit = change.edit()
+    const edit = await change.edit()
     renderer.collectWarnings(json ? warnings : null)
     run = await runSyncWithDependencies(
       {dryRun, verbose: false, silent: json, force: Boolean(options.force)},
@@ -68,7 +91,7 @@ export async function runPluginChange(change: PluginChange, options: PluginComma
   if (run && !run.applied && !dryRun) {
     process.exitCode = 1
     if (!json) renderer.renderWarning(M.cancelled)
-  } else if (run?.applied && !json) renderer.renderSuccess(change.done)
+  } else if (run?.applied && !json) renderer.renderSuccess(change.done(run))
   if (json) process.stdout.write(JSON.stringify(jsonResult(change, dryRun, run, warnings, failure), null, 2) + '\n')
 }
 
@@ -94,6 +117,7 @@ function jsonResult(
       ...(run?.keyChanges ?? []).map((item) => ({path: item.path, setting: item.key, status: item.change})),
     ],
     variants: run?.report?.variants ?? {},
+    ...change.result?.(run),
     warnings,
     error,
   }

@@ -153,6 +153,8 @@ Only active tools are synced. If your project doesn't use Windsurf, Forge won't 
 | `forge source edit`       | Edit source with pre-filled values                                                |
 | `forge scheduler install` | Register OS-level auto-sync (launchd/crontab/schtasks)                            |
 | `forge plugin add`        | Add a [plugin](docs/plugins.md) to the config, then lock and install it           |
+| `forge plugin update`     | Relock plugins whose git ref moved upstream                                       |
+| `forge plugin remove`     | Remove a plugin with its settings keys, files and cached versions                 |
 | `forge plugin validate`   | Validate a [plugin package](docs/plugins.md); per-harness portability             |
 | `forge compile`           | Show what sync would [compile](docs/compile.md), without writing                  |
 | `forge telemetry`         | Show telemetry status and collected data; `forge telemetry reset` clears events   |

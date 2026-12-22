@@ -41,3 +41,28 @@ export function configWithPlugin(current: Uint8Array | null, config: ProjectConf
   const expected = {...before, [KEY]: [...listed, plugin]}
   return reread.errors.length || !isDeepStrictEqual(reread.toJS(), expected) ? fallback() : Buffer.from(edited)
 }
+
+/**
+ * The config file bytes with the `plugins:` entry named `name` deleted, edited the same way as `configWithPlugin`;
+ * `config` is the whole config after the edit, serialized in full when the file cannot be edited in place.
+ */
+export function configWithoutPlugin(current: Uint8Array | null, config: ProjectConfig, name: string): Buffer {
+  const fallback = () => Buffer.from(serializeProjectConfig(config))
+  if (current === null) return fallback()
+  const doc = parseDocument(new TextDecoder('utf-8').decode(current))
+  const contents = doc.contents
+  if (doc.errors.length || !isMap(contents) || contents.flow) return fallback()
+  const before = doc.toJS() as Record<string, unknown>
+  const listed = before[KEY]
+  const sequence = (contents as YAMLMap<unknown, unknown>).get(KEY, true)
+  if (!Array.isArray(listed) || !isSeq(sequence)) return fallback()
+  const index = listed.findIndex((entry) => (entry as {name?: unknown} | null)?.name === name)
+  if (index === -1) return fallback()
+  sequence.items.splice(index, 1)
+  // An emptied block list would print as a bare `plugins:`, which reads back as null.
+  if (!sequence.items.length) sequence.flow = true
+  const edited = doc.toString({lineWidth: 0})
+  const reread = parseDocument(edited)
+  const expected = {...before, [KEY]: listed.filter((_, position) => position !== index)}
+  return reread.errors.length || !isDeepStrictEqual(reread.toJS(), expected) ? fallback() : Buffer.from(edited)
+}

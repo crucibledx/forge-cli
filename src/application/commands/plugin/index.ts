@@ -3,6 +3,8 @@ import type {CommandDefinition} from '../types'
 import {runPluginAdd} from './add'
 import {runPlugin, runPluginValidate} from './handler'
 import {PLUGIN_MESSAGES as M} from './messages'
+import {runPluginRemove} from './remove'
+import {runPluginUpdate} from './update'
 
 const changeOptions = [
   {flags: '--dry-run', description: M.dryRunOption, defaultValue: false},
@@ -28,6 +30,18 @@ export const pluginCommand: CommandDefinition = {
         ...changeOptions,
       ],
       action: runPluginAdd,
+    },
+    {
+      name: 'remove <name>',
+      description: M.remove.description,
+      options: changeOptions,
+      action: runPluginRemove,
+    },
+    {
+      name: 'update [name]',
+      description: M.update.description,
+      options: [{flags: '--force', description: M.forceOption, defaultValue: false}, ...changeOptions],
+      action: runPluginUpdate,
     },
     {
       name: 'validate [path]',

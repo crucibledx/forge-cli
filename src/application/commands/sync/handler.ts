@@ -66,12 +66,14 @@ interface SyncDependencies {
   transaction?: TransactionIO
 }
 
-/** How a command that edits the config before syncing (`forge plugin add`) shapes the run. */
+/** How a `forge plugin` command that edits the config, or re-resolves plugins, before syncing shapes the run. */
 export interface SyncHooks {
   /** The config the run plans from, edited in memory; throws to refuse the edit before anything is read. */
   config?: (config: ProjectConfig) => ProjectConfig
   /** The config file bytes the transaction writes, edited the same way, before `lastSync` is set. */
   configBytes?: (current: Uint8Array | null, config: ProjectConfig) => Uint8Array
+  /** The plugins whose git `ref` resolves again, from the edited config (`forge plugin update`). */
+  refresh?: (config: ProjectConfig) => ReadonlySet<string>
   /** Asked after the plan is shown and before the first write; false cancels the run. */
   confirm?: () => Promise<boolean>
   /** Receives the redacted failure the run renders. */
@@ -150,6 +152,7 @@ export async function runSyncWithDependencies(
       enabled,
       compile: config.compile,
       activation: pluginActivation(config),
+      refresh: hooks.refresh?.(config),
     })
     refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]
