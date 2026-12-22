@@ -4,7 +4,7 @@ import {dirname, join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {afterEach, beforeEach, describe, expect, it, mock} from 'bun:test'
 
-import {emptyPluginLock} from '@domain/plugins'
+import {emptyPluginLock, hashDelivered} from '@domain/plugins'
 import type {DriftSummary} from '@domain/sync/drift'
 import {DRIFT_STATUSES} from '@domain/sync/drift'
 import {emptySyncState} from '@domain/sync/state'
@@ -278,13 +278,19 @@ describe('runStatus', () => {
           version: '1.0.0',
           source: {type: 'local', path: '/plugins/hello'},
           contentHash: '0'.repeat(64),
-          outputs: {'claude-code': '0'.repeat(64)},
+          outputs: {
+            'claude-code': hashDelivered({
+              plugin: [],
+              claudeRules: [{path: 'hello--style.md', content: Buffer.from('Be brief.\n')}],
+            }),
+          },
         },
       ],
     })
-    const cacheRule = async (text: string) => {
+    const cacheRule = async (text: string | null) => {
       const base = join(mockRoot, '.crucible/plugins/hello/1.0.0')
       await mkdir(join(base, 'claude-code'), {recursive: true})
+      if (text === null) return
       await mkdir(join(base, 'claude-code.rules'), {recursive: true})
       await writeFile(join(base, 'claude-code.rules/hello--style.md'), text)
     }
@@ -329,8 +335,26 @@ describe('runStatus', () => {
       mockSources = [{name: 'team', type: 'local', path: '/team'}]
       expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
       rendererCalls = []
-      await cacheRule('Be briefer.\n')
+      tracked({[rule]: {text: 'Be verbose.\n', sourceName: 'plugins'}})
       expect(await drift()).toEqual([[rule, DRIFT_STATUSES.REMOTE_UPDATED]])
+    })
+
+    it('checks a locked rule only for local drift while its cached rules do not match the lock', async () => {
+      await writeLock(ruleLock)
+      await cacheRule(null)
+      tracked({[rule]: {text: 'Be brief.\n', sourceName: 'plugins'}})
+      mockSources = [{name: 'team', type: 'local', path: '/team'}]
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
+      rendererCalls = []
+      await cacheRule('Be briefer.\n')
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
+    })
+
+    it('checks plugin rules only for local drift when the lock cannot be read', async () => {
+      await writeLock('{not json')
+      tracked({[rule]: {text: 'Be brief.\n', sourceName: 'plugins'}})
+      mockSources = [{name: 'team', type: 'local', path: '/team'}]
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
     })
 
     it('reports a retained rule of a plugin no longer in the lock as removed from source', async () => {

@@ -6,7 +6,7 @@ import {SYNC_CONFIG_DEFAULTS} from '@domain/config/types'
 import {formatShortDateTime} from '@domain/format'
 import {getHarness} from '@domain/harnesses'
 import type {PluginScope} from '@domain/plugins'
-import {PLUGIN_SCOPES} from '@domain/plugins'
+import {hashDelivered, PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
 import {describeCron, nextCronRun} from '@domain/scheduler'
 import {isGlobalMode} from '@domain/scope'
@@ -129,7 +129,8 @@ const ruleDecoder = new TextDecoder('utf-8', {ignoreBOM: true})
 
 /**
  * The plugin rule files the current lock delivers, read from the plugin cache as sync installs them. `unread` holds the
- * rule-file name prefix (`<dir><plugin>--`) of each locked delivery whose cached tree is missing or unreadable.
+ * rule-file name prefix (`<dir><plugin>--`) of each locked delivery whose cached tree does not match the lock, or `''`
+ * for every plugin rule when the lock cannot be read: those rules get a local-only check, never a false removal.
  */
 async function lockedPluginRules(
   root: string,
@@ -138,16 +139,21 @@ async function lockedPluginRules(
   const contents: Record<string, string> = {}
   const unread: string[] = []
   const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope])).catch(() => null)
+  if (!lock) return {contents, unread: ['']}
   const cacheRoot = join(root, PLUGIN_CACHE_DIRS[scope])
-  for (const entry of lock?.plugins ?? [])
+  for (const entry of lock.plugins)
     for (const harness of Object.keys(entry.outputs)) {
       const rule = getHarness(harness).components.rule
       const dir = scope === PLUGIN_SCOPES.USER ? rule?.global?.replace(/^~\//, '') : rule?.project
       if (!dir) continue
       const cached = await readCachedOutput(cacheRoot, entry, harness)
-      // Rule files are named `<plugin>--<rule>.md` (claudeRuleFileName).
-      if (!cached) unread.push(`${dir}${entry.name}--`)
-      for (const file of cached?.claudeRules ?? []) contents[`${dir}${file.path}`] = ruleDecoder.decode(file.content)
+      // A missing rules directory or rule file reads as fewer rules; only the locked hash makes the list complete.
+      if (!cached || hashDelivered(cached) !== entry.outputs[harness]) {
+        // Rule files are named `<plugin>--<rule>.md` (claudeRuleFileName).
+        unread.push(`${dir}${entry.name}--`)
+        continue
+      }
+      for (const file of cached.claudeRules ?? []) contents[`${dir}${file.path}`] = ruleDecoder.decode(file.content)
     }
   return {contents, unread}
 }
@@ -171,6 +177,7 @@ function sourceDrift(
   const full = detectFullDrift(subset(false), disk, {...remote, ...rules.contents})
   return {...full, files: [...full.files, ...detectDrift(subset(true), disk).files]}
 }
+
 /** Null when a source cannot be read; with no sources configured, every tracked file is out of source. */
 async function fetchRemoteContents(config: ProjectConfig): Promise<Record<string, string> | null> {
   if (config.sources.length === 0) return {}
