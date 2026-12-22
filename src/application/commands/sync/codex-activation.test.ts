@@ -103,6 +103,13 @@ const deps = (fake: ReturnType<typeof fakeCodex>) => ({
   timeoutMs: 120_000,
 })
 
+const WINDOWS = process.platform === 'win32'
+/** A moved-home recovery line as printed: POSIX shells take an inline assignment; PowerShell sets and restores it. */
+const movedLine = (quotedHome: string, args: string) =>
+  WINDOWS
+    ? `  & { $h = $env:CODEX_HOME; $env:CODEX_HOME = ${quotedHome}; codex ${args}; $env:CODEX_HOME = $h }`
+    : `  CODEX_HOME=${quotedHome} codex ${args}`
+
 describe('0008 AC-12 Codex activation step', () => {
   it('adds the marketplace and each plugin, records them, and runs nothing on an unchanged second run', async () => {
     const {home, codexHome, root, step, record} = await setup()
@@ -228,9 +235,9 @@ describe('0008 AC-12 Codex activation step', () => {
     expect(run.warnings).toEqual([
       [
         `Codex activation skipped: forge installed plugins under CODEX_HOME ${old}, but CODEX_HOME is now ${codexHome}. Remove them from ${old} first:`,
-        `  CODEX_HOME='${old}' codex plugin remove alpha@crucible-forge-user`,
-        `  CODEX_HOME='${old}' codex plugin remove beta@crucible-forge-user`,
-        `  CODEX_HOME='${old}' codex plugin marketplace remove crucible-forge-user`,
+        movedLine(`'${old}'`, 'plugin remove alpha@crucible-forge-user'),
+        movedLine(`'${old}'`, 'plugin remove beta@crucible-forge-user'),
+        movedLine(`'${old}'`, 'plugin marketplace remove crucible-forge-user'),
       ].join('\n'),
     ])
     expect(await record()).toEqual(content)
@@ -308,12 +315,12 @@ describe('0008 AC-12 Codex activation step', () => {
     await putRecord(JSON.stringify({version: 1, codex: CODEX, codexHome: old, plugins: {alpha: A.hash}}))
     const run = step()
     await runCodexActivation(run, home, deps(fakeCodex(codexHome)))
-    const quoted = `'${old.replaceAll("'", `'\\''`)}'`
+    const quoted = WINDOWS ? `'${old.replaceAll("'", "''")}'` : `'${old.replaceAll("'", `'\\''`)}'`
     expect(run.warnings?.[0].split('\n').slice(1)).toEqual([
-      `  CODEX_HOME=${quoted} codex plugin remove alpha@crucible-forge-user`,
-      `  CODEX_HOME=${quoted} codex plugin marketplace remove crucible-forge-user`,
+      movedLine(quoted, 'plugin remove alpha@crucible-forge-user'),
+      movedLine(quoted, 'plugin marketplace remove crucible-forge-user'),
     ])
-    expect(quoted).toContain("'\\''s'")
+    expect(quoted).toEndWith(WINDOWS ? "-it''s'" : "-it'\\''s'")
   })
 
   it('renders PowerShell recovery commands on Windows that put CODEX_HOME back', () => {
