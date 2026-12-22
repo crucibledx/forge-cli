@@ -1,15 +1,21 @@
 import {join} from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
 
+import {canonicalJson} from '@domain/compile'
 import type {ProjectConfig} from '@domain/config/types'
 import {getAllHarnesses, getHarness} from '@domain/harnesses'
 import type {PluginHarnessId, PluginLock, PluginLockEntry, PluginScope} from '@domain/plugins'
-import {hashDelivered, PLUGIN_HARNESS_IDS, PLUGIN_SCOPES} from '@domain/plugins'
+import {hashDelivered, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES, PLUGIN_SCOPES} from '@domain/plugins'
 import type {SyncState} from '@domain/sync/state'
 import type {OwnedKey} from '@infrastructure/config/keyed-merge'
 import {formatOwnedKey, hashOwnedValue, parseOwnedKey, readKeyedValues} from '@infrastructure/config/keyed-merge'
 import {createConfinement} from '@infrastructure/fs/confinement'
 import {createFileReader} from '@infrastructure/fs/reader'
 import {
+  CODEX_CATALOG,
+  CODEX_ROOT,
+  codexRoot,
+  codexRootDir,
   MARKETPLACE_CATALOGS,
   marketplaceName,
   PLUGIN_CACHE_DIRS,
@@ -17,6 +23,7 @@ import {
   PLUGIN_LOCK_PATHS,
   PLUGIN_REGISTRARS,
   readCachedOutput,
+  readCodexRootCopy,
   readPluginLock,
 } from '@infrastructure/plugins'
 
@@ -132,8 +139,65 @@ export async function readPluginStatus(input: {
     (path) => read(join(cacheDir, path)),
     (path) => shown(join(cacheDir, path).replaceAll('\\', '/')),
   )
+  if (scope === PLUGIN_SCOPES.USER) await codexRootDrift(report, lock, root, read)
   await keyDrift(report, lock, {read, cacheRoot, state, shown, delivered, harnesses})
   return report
+}
+
+/** The Codex-only root (spec 0008 §5) must list every plugin delivered to Codex and hold its tree as locked. */
+async function codexRootDrift(report: PluginStatusReport, lock: PluginLock, home: string, read: FileReader) {
+  const entries = lock.plugins.filter((entry) => entry.outputs[PLUGIN_HARNESSES.CODEX] !== undefined)
+  if (!entries.length) return
+  const shown = (path: string) => `~/${join(CODEX_ROOT, path).replaceAll('\\', '/')}`
+  const catalog = parsedJson(await read(join(CODEX_ROOT, CODEX_CATALOG)))
+  const listed = pluginsOf(catalog)
+  let missing = false
+  for (const entry of entries) {
+    const drift = report.plugins.find((plugin) => plugin.name === entry.name)!.drift
+    const path = `./${codexRootDir(entry)}`
+    const found = listed.some((item) => {
+      const {name, source} = (item ?? {}) as {name?: unknown; source?: {source?: unknown; path?: unknown}}
+      return name === entry.name && source?.source === 'local' && source.path === path
+    })
+    if (!found) {
+      missing = true
+      drift.push(M.catalogMissing(shown(CODEX_CATALOG)))
+    }
+    const copy = await readCodexRootCopy(home, entry)
+    if (!copy) drift.push(M.rootCopyMissing(shown(codexRootDir(entry))))
+    else if (hashDelivered({plugin: copy}) !== entry.outputs[PLUGIN_HARNESSES.CODEX])
+      drift.push(M.cacheDiffers(shown(codexRootDir(entry))))
+  }
+  // Forge writes the catalog whole, so any other difference (its marketplace name, an extra, repeated or malformed
+  // entry) is drift as well. Entry order carries no meaning.
+  const expected = JSON.parse(
+    new TextDecoder().decode(codexRoot(entries.map((entry) => ({entry, tree: []})))[0].content),
+  )
+  const unordered = (document: unknown) => {
+    if (typeof document !== 'object' || document === null || !Array.isArray((document as {plugins?: unknown}).plugins))
+      return document
+    return {
+      ...document,
+      plugins: pluginsOf(document).toSorted((a, b) => canonicalJson(a).localeCompare(canonicalJson(b))),
+    }
+  }
+  if (!missing && !isDeepStrictEqual(unordered(catalog), unordered(expected)))
+    report.drift.push(M.cacheDiffers(shown(CODEX_CATALOG)))
+}
+
+/** A JSON file's content; a missing or unreadable file reads as null. */
+function parsedJson(content: Buffer | null): unknown {
+  try {
+    return JSON.parse(content?.toString('utf8') ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+/** A catalog's `plugins` list; an unreadable catalog lists nothing. */
+function pluginsOf(catalog: unknown): unknown[] {
+  const plugins = (catalog as {plugins?: unknown} | null)?.plugins
+  return Array.isArray(plugins) ? plugins : []
 }
 
 /** Each harness's marketplace catalog must list every plugin delivered to it at its version and tree. */
@@ -147,15 +211,7 @@ async function catalogDrift(
     const entries = lock.plugins.filter((entry) => entry.outputs[harness] !== undefined)
     const path = MARKETPLACE_CATALOGS[harness]
     if (!entries.length || path === undefined) continue
-    let listed: unknown[] = []
-    try {
-      const content: unknown = JSON.parse((await read(path))?.toString('utf8') ?? 'null')
-      listed = Array.isArray((content as {plugins?: unknown} | null)?.plugins)
-        ? (content as {plugins: unknown[]}).plugins
-        : []
-    } catch {
-      // An unreadable catalog lists nothing.
-    }
+    const listed = pluginsOf(parsedJson(await read(path)))
     for (const entry of entries) {
       const version = entry.emitted?.[harness] ?? entry.version
       const want = JSON.stringify({name: entry.name, version, source: `./${entry.name}/${version}/${harness}`})

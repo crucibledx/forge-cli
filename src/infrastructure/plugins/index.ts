@@ -1,6 +1,7 @@
 export * from './activation-record'
 export * from './cache'
 export * from './check'
+export * from './codex-state'
 export * from './compile-manifest'
 export * from './config-schema'
 export * from './droid-cli'

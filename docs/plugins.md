@@ -371,3 +371,24 @@ From Codex:
 | `apply_patch` matcher                  | File edits                       | `Edit\|Write` (Droid also `ApplyPatch`)         | Mapped (compile on)                                        |
 | `PreModelRequest`, `PostModelRequest`  | Supported                        | None                                            | `dropped`                                                  |
 | `mcp_tool` handler                     | Supported                        | Claude Code only                                | Kept for Claude Code (`approximated`), `dropped` for Droid |
+
+## Deliver to Codex
+
+With `codex` enabled in `~/.crucible/forge.config.yaml`, `forge sync --global` writes a Codex plugin tree per plugin
+(`<cache>/<name>/<version>/codex/`) and copies it into the Codex-only marketplace root,
+`~/.crucible/forge/marketplaces/codex/`, with the catalog Codex reads (`.agents/plugins/marketplace.json`). Codex
+installs only at user scope, so project plugins are never delivered to Codex. Installing the plugins in Codex arrives
+in a later release; until then the report says `Codex activation arrives in a later release`.
+
+### Known differences for Codex
+
+Hooks reach Codex as `hooks/hooks.json` in Claude Code's shape, with targeted edits only:
+
+| Feature                                                     | Codex                                                                                                  | What forge does                                                                                               |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Bare event map                                              | Reads `{"hooks": …}`                                                                                   | Wrapped                                                                                                       |
+| Droid `commandRegex`                                        | Not supported                                                                                          | Removed, `warning`: `commandRegex not carried; the hook runs for every command`                               |
+| Events Codex does not run, such as `Notification`           | Not run                                                                                                | Event removed, `dropped`: `Codex does not run <event> hooks`                                                  |
+| Handler types other than `command` and `mcp_tool`           | Not run                                                                                                | Handler removed, `dropped`: `Codex does not run hook handlers of type "<type>"`; an emptied group goes too    |
+| `mcp_tool` handler                                          | Calls the named server                                                                                 | Kept, `approximated`: `mcp_tool calls server "<server>"; check that Codex names the plugin's server that way` |
+| Tool names outside Codex's set in a matcher, such as `Read` | Matches `Bash`, `apply_patch`, `Edit`, `Write`, `Agent`, `spawn_agent`, `mcp__*` and other local tools | Kept as written, `warning` per name: `<name> is not a known Codex tool name; check that it matches`           |

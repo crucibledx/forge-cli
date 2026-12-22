@@ -16,6 +16,7 @@ export const PLUGIN_STATUS_MESSAGES = {
   cacheMissing: (tree: string) => `${tree} is missing from the cache`,
   cacheDiffers: (tree: string) => `${tree} does not match the lock`,
   catalogMissing: (catalog: string) => `${catalog} does not list it at its locked version`,
+  rootCopyMissing: (tree: string) => `${tree} is missing from the Codex marketplace root`,
   keyMissing: (file: string, key: string) => `${file}: ${key} is missing`,
   keyStale: (file: string, key: string) => `${file}: ${key} does not match the lock`,
   keyChanged: (file: string, key: string) => `${file}: ${key} was changed outside forge`,

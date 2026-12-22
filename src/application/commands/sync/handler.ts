@@ -37,7 +37,7 @@ import {prepareTransaction, reportUnrestoredRecovery, transactionIO} from '@infr
 import type {IOContext, IOService} from '@infrastructure/io'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
-import {DROID_ACTIVATION_ROOT, removeEmptyCacheDirs} from '@infrastructure/plugins'
+import {CODEX_ROOT, DROID_ACTIVATION_ROOT, removeEmptyCacheDirs} from '@infrastructure/plugins'
 import type {ReportService} from '@infrastructure/report'
 import {loadSourceFiles} from '@infrastructure/source'
 import {setTelemetryContext} from '@infrastructure/telemetry'
@@ -191,12 +191,12 @@ export async function runSyncWithDependencies(
       join(boundary.root, plugins.cacheDir),
       plugins.prune.map((path) => path.slice(plugins.cacheDir.length + 1)),
     )
-    // Relative to the root's parent, so an emptied Droid-only root goes as well.
+    // Relative to the roots' parent, so an emptied Droid-only or Codex-only root goes as well.
     const marketplaces = dirname(DROID_ACTIVATION_ROOT)
     await removeEmptyCacheDirs(
       join(boundary.root, marketplaces),
       plugins.prune
-        .filter((path) => path.startsWith(DROID_ACTIVATION_ROOT + sep))
+        .filter((path) => [DROID_ACTIVATION_ROOT, CODEX_ROOT].some((root) => path.startsWith(root + sep)))
         .map((path) => relative(marketplaces, path)),
     )
     // Only after the commit: an abort, a rollback or a dry run never reaches a harness CLI (BR-12).

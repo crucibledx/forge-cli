@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
+import {join} from 'node:path'
 
-import type {PluginHarnessId, PluginLockEntry, PluginScope} from '@domain/plugins'
+import type {PluginFile, PluginHarnessId, PluginLockEntry, PluginScope} from '@domain/plugins'
 import {PLUGIN_HARNESSES, PLUGIN_SCOPES, USER_MARKETPLACE} from '@domain/plugins'
 
 /** Catalog file per harness, relative to the cache root (spec 0003 §5). Codex reads its catalog elsewhere (spec 0008 §5). */
@@ -34,6 +35,34 @@ export function droidRootCatalog(plugins: readonly PluginLockEntry[]): string {
 /** Where a plugin's tree sits under the Droid-only root, relative to it. */
 export const droidRootDir = (plugin: PluginLockEntry) =>
   `${plugin.name}/${plugin.emitted?.[PLUGIN_HARNESSES.DROID] ?? plugin.version}`
+
+/** The Codex-only marketplace root (spec 0008 §5), relative to home: Codex reads no catalog at the cache root. */
+export const CODEX_ROOT = join('.crucible', 'forge', 'marketplaces', 'codex')
+/** The catalog Codex reads first in a marketplace root, relative to it. */
+export const CODEX_CATALOG = '.agents/plugins/marketplace.json'
+
+/** Where a plugin's tree sits under the Codex-only root, relative to it. */
+export const codexRootDir = (plugin: PluginLockEntry) =>
+  `${plugin.name}/${plugin.emitted?.[PLUGIN_HARNESSES.CODEX] ?? plugin.version}`
+
+/**
+ * The files of the Codex-only root (spec 0008 §5), relative to it: the catalog, and per plugin a byte copy of its Codex
+ * tree at `<name>/<version>/`. With no plugin the catalog lists none, which keeps a registered root readable.
+ */
+export function codexRoot(plugins: ReadonlyArray<{entry: PluginLockEntry; tree: readonly PluginFile[]}>): PluginFile[] {
+  const document = {
+    name: USER_MARKETPLACE,
+    interface: {displayName: 'Crucible Forge'},
+    plugins: plugins.map(({entry}) => ({
+      name: entry.name,
+      source: {source: 'local', path: `./${codexRootDir(entry)}`},
+    })),
+  }
+  return [
+    {path: CODEX_CATALOG, content: new TextEncoder().encode(JSON.stringify(document, null, 2) + '\n')},
+    ...plugins.flatMap(({entry, tree}) => tree.map((file) => ({...file, path: `${codexRootDir(entry)}/${file.path}`}))),
+  ]
+}
 
 function catalog(name: string, harness: string, plugins: readonly PluginLockEntry[], source: (dir: string) => string) {
   const document = {

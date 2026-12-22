@@ -6,7 +6,7 @@
  */
 
 import {existsSync} from 'node:fs'
-import {mkdir, readFile} from 'node:fs/promises'
+import {appendFile, mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {snapshot} from '@test-helpers/snapshot'
@@ -14,7 +14,7 @@ import {describe, expect, it} from 'bun:test'
 
 import {hashDelivered} from '@domain/plugins'
 import {buildConfigYaml, writeConfig} from '@e2e/fixtures'
-import {CODEX_TARGET_DIR, fixtureFiles} from '@e2e/fixtures/plugin-packages'
+import {CODEX_TARGET_DIR, fixtureFiles, NATIVE_CODEX_DIR} from '@e2e/fixtures/plugin-packages'
 import {runCommand, useTmpDir} from '@e2e/framework'
 
 const getDir = useTmpDir('forge-sync-codex')
@@ -44,13 +44,16 @@ async function setup(harnesses: string[], extra = '') {
     home,
     proj,
     project: (command: string, ...args: string[]) => runCommand(proj, command, args, {HOME: home}),
-    user: (command: string, ...args: string[]) => runCommand(home, '--global', [command, ...args], {HOME: home}),
+    user: (command: string, ...args: string[]) =>
+      runCommand(home, '--global', [command, ...args], {HOME: home, CODEX_HOME: join(home, '.codex')}),
+    userEnv: (env: Record<string, string>, command: string, ...args: string[]) =>
+      runCommand(home, '--global', [command, ...args], {HOME: home, CODEX_HOME: join(home, '.codex'), ...env}),
   }
 }
 
 describe('0008-AC-2 scope gate', () => {
   it('a project plugin listing codex gets the per-plugin line, no Codex tree and no Codex lock output', async () => {
-    const {proj, project} = await setup(['droid', 'codex'], '    harnesses: [droid, codex]\n')
+    const {home, proj, project} = await setup(['droid', 'codex'], '    harnesses: [droid, codex]\n')
     for (const args of [['--dry-run'], []]) {
       const result = await project('sync', ...args)
       expect(result.exitCode).toBe(0)
@@ -62,6 +65,7 @@ describe('0008-AC-2 scope gate', () => {
     expect(Object.keys(JSON.parse(lockText).plugins[0].outputs)).toEqual(['droid'])
     expect(lockText).not.toContain('user-scope-only')
     expect(existsSync(join(proj, '.crucible/plugins/codex-target/1.0.0/codex'))).toBe(false)
+    expect(existsSync(join(home, '.crucible/forge/marketplaces/codex'))).toBe(false)
   })
 
   it('a defaulted project plugin prints the default-target line once in the plan and status, never in the report', async () => {
@@ -117,5 +121,80 @@ describe('0008-AC-8, AC-28 user-scope delivery to Codex', () => {
     expect(Object.keys((await readJson(join(home, '.crucible/forge/forge.lock'))).plugins[0].outputs)).toEqual([
       'droid',
     ])
+  })
+})
+
+describe('0008-AC-7 the Codex-only root in a sync', () => {
+  const ROOT = '.crucible/forge/marketplaces/codex'
+
+  it('copies each Codex tree, survives a forced rollback, and forge status checks it', async () => {
+    const {home, user, userEnv} = await setup(['droid', 'codex'])
+    expect((await user('sync')).exitCode).toBe(0)
+    const root = join(home, ROOT)
+    expect(fixtureFiles(join(root, 'codex-target/1.0.0'))).toEqual(
+      fixtureFiles(join(home, '.crucible/forge/plugins/codex-target/1.0.0/codex')),
+    )
+    expect(existsSync(join(home, '.crucible/forge/plugins/.agents'))).toBe(false)
+    const before = await snapshot(root)
+
+    const second = `  - name: native-codex\n    source: {type: local, path: ${JSON.stringify(NATIVE_CODEX_DIR)}}\n`
+    await writeConfig(home, buildConfigYaml({assistants: ['droid', 'codex']}) + plugin() + second)
+    const failed = await userEnv({FORGE_TEST_FAIL_COMMIT: '.crucible/sync-state.json'}, 'sync')
+    expect(failed.exitCode).toBe(1)
+    expect(failed.output).toContain(`${ROOT}/native-codex/1.2.0/.codex-plugin/plugin.json`)
+    expect(failed.output).toContain('Rollback complete')
+    expect(await snapshot(root)).toEqual(before)
+
+    expect((await user('sync')).exitCode).toBe(0)
+    expect((await readJson(join(root, '.agents/plugins/marketplace.json'))).plugins).toEqual([
+      {name: 'codex-target', source: {source: 'local', path: './codex-target/1.0.0'}},
+      {name: 'native-codex', source: {source: 'local', path: './native-codex/1.2.0'}},
+    ])
+    const clean = await user('status')
+    expect(clean.exitCode).toBe(0)
+    expect(clean.output).not.toContain(ROOT)
+
+    const catalogPath = join(root, '.agents/plugins/marketplace.json')
+    const catalog = await readFile(catalogPath, 'utf8')
+    const catalogDrift = `~/${ROOT}/.agents/plugins/marketplace.json does not match the lock`
+    const parsed = JSON.parse(catalog)
+    const extra = {name: 'unlocked', source: {source: 'local', path: './unlocked/1.0.0'}}
+    for (const edited of [
+      {...parsed, name: 'renamed'},
+      {...parsed, plugins: [...parsed.plugins, extra]},
+      {...parsed, plugins: [...parsed.plugins, parsed.plugins[0]]},
+      {...parsed, plugins: [...parsed.plugins, 'malformed']},
+    ]) {
+      await writeFile(catalogPath, JSON.stringify(edited, null, 2) + '\n')
+      expect(count((await user('status')).output, catalogDrift)).toBe(1)
+    }
+    // Neither entry order nor key order carries meaning.
+    const [first, ...rest] = parsed.plugins
+    for (const plugins of [parsed.plugins.toReversed(), [{source: first.source, name: first.name}, ...rest]]) {
+      await writeFile(catalogPath, JSON.stringify({...parsed, plugins}, null, 2) + '\n')
+      expect((await user('status')).output).not.toContain(catalogDrift)
+    }
+    await writeFile(catalogPath, catalog)
+
+    await appendFile(join(root, 'codex-target/1.0.0/skills/review/SKILL.md'), 'edited\n')
+    const drifted = await user('status')
+    expect(drifted.output).toContain(`~/${ROOT}/codex-target/1.0.0 does not match the lock`)
+    expect(drifted.output).not.toContain(catalogDrift)
+  })
+})
+
+describe('docs/plugins.md Known differences for Codex (spec 0008 §4, §7)', () => {
+  it('has a row for each hook line text', async () => {
+    const doc = await readFile(join(import.meta.dir, '../../../docs/plugins.md'), 'utf8')
+    const section = doc.slice(doc.indexOf('### Known differences for Codex'))
+    expect(doc).toContain('## Deliver to Codex')
+    for (const text of [
+      'commandRegex not carried; the hook runs for every command',
+      'Codex does not run <event> hooks',
+      'Codex does not run hook handlers of type "<type>"',
+      `mcp_tool calls server "<server>"; check that Codex names the plugin's server that way`,
+      '<name> is not a known Codex tool name; check that it matches',
+    ])
+      expect(section).toContain(text)
   })
 })
