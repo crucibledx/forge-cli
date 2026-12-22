@@ -6,6 +6,7 @@ import type {DriftStatus} from '@domain/sync/drift'
 import {DRIFT_STATUSES} from '@domain/sync/drift'
 import type {SyncFileStatus} from '@domain/sync/types'
 import {SYNC_FILE_STATUSES} from '@domain/sync/types'
+import type {KeyChange} from '@infrastructure/config/keyed-merge'
 
 import {terminalText} from './terminal-text'
 
@@ -68,6 +69,8 @@ const syncStatusRenderers: Record<string, (path: string, dryRun: boolean, detail
     ),
   [SYNC_FILE_STATUSES.RELEASED]: (path) =>
     log(`  ${pc.dim('=')}  ${pc.white(path)}  ${pc.dim('(removed from source; kept, it existed before forge)')}`),
+  [SYNC_FILE_STATUSES.KEPT]: (path) =>
+    log(`  ${pc.dim('=')}  ${pc.white(path)}  ${pc.dim('(removed from source; kept, keep_local is true)')}`),
   [SYNC_FILE_STATUSES.ERROR]: (path) => log(`  ${pc.red('✗')}  ${pc.red(path)}  ${pc.red('(error)')}`),
 }
 
@@ -79,6 +82,19 @@ export function renderSyncFile(
 ): void {
   const render = syncStatusRenderers[status]
   if (render) render(terminalText(path), dryRun, detail)
+}
+
+const keyChangeRenderers: Record<KeyChange, (item: string, dryRun: boolean) => void> = {
+  add: (item, dryRun) =>
+    log(`  ${dryRun ? pc.green('+') : pc.green('✓')}  ${pc.white(item)}  ${pc.dim('(key added)')}`),
+  update: (item, dryRun) =>
+    log(`  ${dryRun ? pc.yellow('~') : pc.green('✓')}  ${pc.white(item)}  ${pc.dim('(key updated)')}`),
+  remove: (item, dryRun) => log(`  ${dryRun ? pc.red('-') : pc.red('✓')}  ${pc.red(item)}  ${pc.dim('(key removed)')}`),
+}
+
+/** One forge-owned settings key a sync adds, replaces or removes, named as `<file> <key path>`. */
+export function renderKeyChange(item: string, change: KeyChange, dryRun: boolean): void {
+  keyChangeRenderers[change](terminalText(item), dryRun)
 }
 
 const driftStatusRenderers: Record<string, (path: string) => void> = {

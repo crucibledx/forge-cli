@@ -32,6 +32,8 @@ export const SYNC_FILE_STATUSES = {
   DELETED: 'deleted',
   /** Dropped by its source but kept on disk, untracked, because it existed before forge tracked it. */
   RELEASED: 'released',
+  /** Dropped by its source but kept on disk, and still tracked, because `keep_local` is true. */
+  KEPT: 'kept',
   ERROR: 'error',
 } as const
 

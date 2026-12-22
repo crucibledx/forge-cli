@@ -118,6 +118,8 @@ describe('0008-AC-3 codex emitter on codex-target (spec 0008 §2)', () => {
       'approximated hook PreToolUse/mcp__fs__write: mcp_tool calls server "fs"; check that Codex names the plugin\'s server that way',
       'dropped hook Notification: Codex does not run Notification hooks',
       'dropped lsp lsp: Codex plugins do not load LSP servers',
+      'warning mcp keyed: Codex does not set CLAUDE_PLUGIN_DATA for MCP servers',
+      'dropped mcp legacy: Codex does not support SSE servers',
       'dropped output-style terse: Codex plugins do not load output styles',
       'dropped rule style: Codex plugins do not load rules',
       'dropped setting setting: Codex plugins do not load settings',
@@ -129,6 +131,35 @@ describe('0008-AC-3 codex emitter on codex-target (spec 0008 §2)', () => {
     const skips = codexCommandSkips(pkg.components.codex)
     expect(skips.map(({name, reason}) => [name, reason])).toEqual(SKIPS)
     for (const kept of ['large', 'plain']) expect(skips.map((skip) => skip.name)).not.toContain(kept)
+  })
+
+  it('0008-AC-5 delivers .mcp.json in Codex form: root paths from each cwd, env and header variables named, no SSE', async () => {
+    const node = {type: 'stdio', command: 'node'}
+    expect(text(emitCodex(await load(CODEX_TARGET_DIR)).plugin, '.mcp.json')).toBe(
+      JSON.stringify(
+        {
+          mcpServers: {
+            notes: {...node, args: ['./servers/notes.js'], cwd: '.'},
+            'notes-in-dir': {...node, args: ['../servers/notes.js'], cwd: 'servers'},
+            keyed: {
+              ...node,
+              args: ['./servers/notes.js'],
+              env: {NOTES_DB: '${CLAUDE_PLUGIN_DATA}/notes.db'},
+              env_vars: ['NOTES_KEY'],
+              cwd: '.',
+            },
+            remote: {
+              type: 'http',
+              url: 'https://mcp.example.com/mcp',
+              http_headers: {'X-Client': 'forge'},
+              env_http_headers: {'X-Api-Key': 'NOTES_API_KEY'},
+            },
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    )
   })
 
   it('0008-AC-6 delivers hooks.json wrapped, without Notification, prompt handlers or the emptied group', async () => {
