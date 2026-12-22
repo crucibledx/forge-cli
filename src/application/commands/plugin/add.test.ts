@@ -10,11 +10,13 @@ import {pluginEntry, withPlugin} from './add'
 const root = join('/', 'work', 'project')
 
 describe('pluginEntry', () => {
-  it('writes a local path relative to the sync root, and keeps absolute, ~ and outside paths absolute', () => {
+  it('writes a local path inside the sync root relative to it, and keeps ~ and outside paths as given', () => {
     const local = (path: string, cwd = root) => pluginEntry('hello', {source: `local:${path}`}, root, cwd).source
     expect(local('./plugins/hello')).toEqual({type: 'local', path: 'plugins/hello'})
     expect(local('hello', join(root, 'plugins'))).toEqual({type: 'local', path: 'plugins/hello'})
     expect(local('.')).toEqual({type: 'local', path: '.'})
+    expect(local(join(root, 'plugins', 'hello'))).toEqual({type: 'local', path: 'plugins/hello'})
+    expect(local(root, join(root, 'plugins'))).toEqual({type: 'local', path: '.'})
     expect(local('~/plugins/hello')).toEqual({type: 'local', path: '~/plugins/hello'})
     expect(local(join('/', 'elsewhere', 'hello'))).toEqual({type: 'local', path: join('/', 'elsewhere', 'hello')})
     expect(local('../shared/hello')).toEqual({type: 'local', path: join('/', 'work', 'shared', 'hello')})

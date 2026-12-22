@@ -1,9 +1,11 @@
-import {parse} from 'yaml'
+import type {Node} from 'yaml'
+import {isAlias, isCollection, isMap, LineCounter, parseDocument, visit} from 'yaml'
 
 /**
  * The Agent Skills reference validator (`skills-ref`, agentskills/agentskills `skills-ref/src/skills_ref/validator.py`
- * and `parser.py` at 547831f), ported rule for rule with its messages. Frontmatter parses with the failsafe schema,
- * so every scalar is a string, as `strictyaml` reads it there.
+ * and `parser.py` at 547831f), ported rule for rule with its messages. Frontmatter parses as `strictyaml.load`
+ * (1.7.3) reads it: every scalar is a string, and flow style, anchors, aliases, tags, duplicate keys and sibling
+ * mappings at different indents are rejected with strictyaml's messages.
  */
 export const SKILL_NAME_MAX = 64
 export const SKILL_DESCRIPTION_MAX = 1024
@@ -17,15 +19,56 @@ export function parseSkillFrontmatter(content: string): {metadata: Record<string
   if (!content.startsWith('---')) return {error: 'SKILL.md must start with YAML frontmatter (---)'}
   const parts = content.split('---')
   if (parts.length < 3) return {error: 'SKILL.md frontmatter not properly closed with ---'}
-  let metadata: unknown
-  try {
-    metadata = parse(parts[1], {schema: 'failsafe'})
-  } catch (error) {
-    return {error: `Invalid YAML in frontmatter: ${error instanceof Error ? error.message : String(error)}`}
-  }
+  const lines = new LineCounter()
+  const document = parseDocument(parts[1], {schema: 'failsafe', uniqueKeys: false, lineCounter: lines})
+  const problem = document.errors[0]?.message ?? strictProblem(document.contents, lines)
+  if (problem) return {error: `Invalid YAML in frontmatter: ${problem}`}
+  const metadata: unknown = document.toJS()
   if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata))
     return {error: 'SKILL.md frontmatter must be a YAML mapping'}
   return {metadata: metadata as Record<string, unknown>}
+}
+
+const STRICT = {
+  flow: "Found ugly disallowed JSONesque flow mapping (surround with ' and ' to make text appear literally)",
+  anchor: "Found confusing disallowed anchor token (surround with ' and ' to make text appear literally)",
+  tag: 'Found disallowed tag tokens (do not specify types in markup)',
+  alias: (name: string) => `found undefined alias '${name}'`,
+  duplicate: (key: unknown) => `Duplicate key '${String(key)}' found`,
+  indent: 'Found mapping with indentation inconsistent with previous mapping',
+}
+
+/**
+ * strictyaml's scanner rejects flow, anchor and tag tokens in source order while the document is read; its
+ * constructor then rejects duplicate keys and, within one mapping, nested mappings that start at different columns.
+ */
+function strictProblem(root: Node | null, lines: LineCounter): string | null {
+  let problem: string | null = null
+  const mappings: Node[] = []
+  visit(root, {
+    Node(_, node) {
+      // Every anchor is refused, so any alias that is reached names one that was never set.
+      if (isAlias(node)) problem = STRICT.alias(node.source)
+      else if (node.tag) problem = STRICT.tag
+      else if (node.anchor) problem = STRICT.anchor
+      else if (isCollection(node) && node.flow) problem = STRICT.flow
+      else if (isMap(node)) mappings.push(node)
+      return problem ? visit.BREAK : undefined
+    },
+  })
+  if (problem) return problem
+  for (const mapping of mappings) {
+    if (!isMap(mapping)) continue
+    const keys = new Set<unknown>()
+    for (const {key} of mapping.items) {
+      const value = (key as {value?: unknown} | null)?.value ?? key
+      if (keys.has(value)) return STRICT.duplicate(value)
+      keys.add(value)
+    }
+    const columns = mapping.items.flatMap(({value}) => (isMap(value) ? [lines.linePos(value.range![0]).col] : []))
+    if (columns.some((column) => column !== columns[0])) return STRICT.indent
+  }
+  return null
 }
 
 function validateName(value: unknown, directory: string | undefined): string[] {
