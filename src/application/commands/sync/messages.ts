@@ -192,7 +192,8 @@ function codexActivationMessages(uninstall: boolean) {
       `${skipped}: found codex ${found ?? 'with an unreadable version'}, needs ${minimum} or later. Update Codex${again}.`,
     homeMissing: (path: string) =>
       `${skipped}: CODEX_HOME is ${path}, which does not exist (Codex fails too: failed to resolve CODEX_HOME). Create it or unset CODEX_HOME${again}.`,
-    configUnreadable: (path: string) => `${skipped}: ${path} cannot be parsed. Fix it${again}.`,
+    stateUnreadable: (path: string, error?: string) =>
+      `${skipped}: ${path} cannot be ${error ? `read (${error})` : 'parsed'}. Fix it${again}.`,
     homeMoved: (recorded: string, current: string, commands: readonly string[]) =>
       [
         `${skipped}: forge installed plugins under CODEX_HOME ${recorded}, but CODEX_HOME is now ${current}. Remove them from ${recorded} first:`,

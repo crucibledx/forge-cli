@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs'
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -9,7 +9,7 @@ import type {HarnessResolution, HarnessRun} from '@infrastructure/plugins'
 import {CODEX_ACTIVATION_RECORD_PATH} from '@infrastructure/plugins'
 
 import type {CodexActivationStep} from './codex-activation'
-import {previewCodexActivation, runCodexActivation} from './codex-activation'
+import {movedHomeCommands, previewCodexActivation, runCodexActivation} from './codex-activation'
 
 const getDir = useTmpDir('codex-activation')
 const A = {name: 'alpha', hash: 'sha256:a1'}
@@ -228,9 +228,9 @@ describe('0008 AC-12 Codex activation step', () => {
     expect(run.warnings).toEqual([
       [
         `Codex activation skipped: forge installed plugins under CODEX_HOME ${old}, but CODEX_HOME is now ${codexHome}. Remove them from ${old} first:`,
-        `  CODEX_HOME="${old}" codex plugin remove alpha@crucible-forge-user`,
-        `  CODEX_HOME="${old}" codex plugin remove beta@crucible-forge-user`,
-        `  CODEX_HOME="${old}" codex plugin marketplace remove crucible-forge-user`,
+        `  CODEX_HOME='${old}' codex plugin remove alpha@crucible-forge-user`,
+        `  CODEX_HOME='${old}' codex plugin remove beta@crucible-forge-user`,
+        `  CODEX_HOME='${old}' codex plugin marketplace remove crucible-forge-user`,
       ].join('\n'),
     ])
     expect(await record()).toEqual(content)
@@ -298,6 +298,108 @@ describe('0008 AC-12 Codex activation step', () => {
     await putRecord(JSON.stringify({version: 1, codex: CODEX, codexHome, plugins: {alpha: A.hash}}))
     await runCodexActivation(step({delivered: [A]}), home, deps(fake))
     expect(fake.log).toEqual(['--version', 'plugin add alpha@crucible-forge-user'])
+  })
+
+  it('renders recovery commands that keep $ and backticks in a recorded home literal', async () => {
+    const {home, codexHome, step, putRecord} = await setup()
+    const old = join(getDir(), "codex-$USER-`id`-it's")
+    await mkdir(old, {recursive: true})
+    await writeFile(join(old, 'config.toml'), '[plugins."alpha@crucible-forge-user"]\nenabled = true\n')
+    await putRecord(JSON.stringify({version: 1, codex: CODEX, codexHome: old, plugins: {alpha: A.hash}}))
+    const run = step()
+    await runCodexActivation(run, home, deps(fakeCodex(codexHome)))
+    const quoted = `'${old.replaceAll("'", `'\\''`)}'`
+    expect(run.warnings?.[0].split('\n').slice(1)).toEqual([
+      `  CODEX_HOME=${quoted} codex plugin remove alpha@crucible-forge-user`,
+      `  CODEX_HOME=${quoted} codex plugin marketplace remove crucible-forge-user`,
+    ])
+    expect(quoted).toContain("'\\''s'")
+  })
+
+  it('renders PowerShell recovery commands on Windows that put CODEX_HOME back', () => {
+    expect(movedHomeCommands("C:\\Users\\o'neil\\.codex", {alpha: A.hash}, 'win32')).toEqual([
+      "& { $h = $env:CODEX_HOME; $env:CODEX_HOME = 'C:\\Users\\o''neil\\.codex'; codex plugin remove alpha@crucible-forge-user; $env:CODEX_HOME = $h }",
+      "& { $h = $env:CODEX_HOME; $env:CODEX_HOME = 'C:\\Users\\o''neil\\.codex'; codex plugin marketplace remove crucible-forge-user; $env:CODEX_HOME = $h }",
+    ])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps the record and skips when the recorded home cannot be read',
+    async () => {
+      const {home, codexHome, step, record, putRecord} = await setup()
+      const locked = join(getDir(), 'locked')
+      const old = join(locked, 'codex')
+      await mkdir(old, {recursive: true})
+      const content = {version: 1, codex: CODEX, codexHome: old, plugins: {alpha: A.hash}}
+      await putRecord(JSON.stringify(content))
+      const codex = fakeCodex(codexHome)
+      const run = step()
+      await chmod(locked, 0o000)
+      try {
+        await runCodexActivation(run, home, deps(codex))
+      } finally {
+        await chmod(locked, 0o755)
+      }
+      expect(codex.log).toEqual([])
+      expect(run.warnings?.[0]).toStartWith(`Codex activation skipped: forge installed plugins under CODEX_HOME ${old}`)
+      expect(await record()).toEqual(content)
+    },
+  )
+
+  it('an uninstall that skips deletes the record and leaves the recorded teardown to run by hand', async () => {
+    const {home, codexHome, step, record, putRecord} = await setup()
+    const content = {version: 1, codex: CODEX, codexHome, plugins: {alpha: A.hash, beta: B.hash}}
+    const teardown = [
+      'codex plugin remove alpha@crucible-forge-user',
+      'codex plugin remove beta@crucible-forge-user',
+      'codex plugin marketplace remove crucible-forge-user',
+    ]
+    await writeFile(join(codexHome, 'config.toml'), '[plugins\n')
+    await putRecord(JSON.stringify(content))
+    const broken = step({run: 'uninstall', delivered: []})
+    await runCodexActivation(broken, home, deps(fakeCodex(codexHome)))
+    expect(broken.warnings).toEqual([
+      `Codex activation skipped: ${join(codexHome, 'config.toml')} cannot be parsed. Fix it.`,
+    ])
+    expect([broken.unfinished, await record()]).toEqual([teardown, null])
+
+    const missing = join(getDir(), 'nowhere')
+    await putRecord(JSON.stringify({...content, codexHome: missing}))
+    const gone = step({run: 'uninstall', delivered: [], codexHome: missing})
+    await runCodexActivation(gone, home, deps(fakeCodex(codexHome)))
+    expect(gone.warnings?.[0]).toStartWith(`Codex activation skipped: CODEX_HOME is ${missing}, which does not exist`)
+    expect([gone.unfinished, await record()]).toEqual([teardown, null])
+
+    const old = join(getDir(), 'old')
+    await mkdir(old, {recursive: true})
+    await writeFile(join(old, 'config.toml'), '[plugins."alpha@crucible-forge-user"]\nenabled = true\n')
+    await rm(join(codexHome, 'config.toml'))
+    await putRecord(JSON.stringify({...content, codexHome: old}))
+    const moved = step({run: 'uninstall', delivered: []})
+    await runCodexActivation(moved, home, deps(fakeCodex(codexHome)))
+    expect([moved.unfinished, await record()]).toEqual([movedHomeCommands(old, content.plugins), null])
+  })
+
+  it('keeps disabled-plugin diagnostics when codex cannot run the other commands', async () => {
+    const {home, codexHome, root, step, putRecord} = await setup()
+    const codex = fakeCodex(codexHome)
+    await codex.seed({marketplace: root, plugins: {alpha: false}})
+    await putRecord(JSON.stringify({version: 1, codex: CODEX, codexHome, plugins: {alpha: 'sha256:a0'}}))
+    const missing = step()
+    await runCodexActivation(missing, home, {...deps(codex), resolve: () => ({missing: true})})
+    expect(missing.warnings?.[1]).toBe(
+      'alpha is disabled in Codex and out of date; enable it in Codex and run forge sync --global',
+    )
+    await putRecord(JSON.stringify({version: 1, codex: CODEX, codexHome, plugins: {alpha: A.hash}}))
+    const old = step()
+    const tooOld = fakeCodex(codexHome, (args) =>
+      args === '--version' ? {outcome: 'succeeded', exitCode: 0, stdout: 'codex-cli 0.178.0\n'} : undefined,
+    )
+    await runCodexActivation(old, home, deps(tooOld))
+    expect(old.warnings).toEqual([
+      'Codex activation skipped: found codex 0.178.0, needs 0.179.0 or later. Update Codex, then run `forge sync --global` again.',
+    ])
+    expect(old.notes).toEqual(['alpha is disabled in Codex; forge does not update it'])
   })
 })
 
