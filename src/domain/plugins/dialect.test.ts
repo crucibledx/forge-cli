@@ -129,6 +129,7 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
     'warning hook PreToolUse/Execute: Execute is not a known Codex tool name; check that it matches',
     'warning hook PreToolUse/Bash: commandRegex not carried; the hook runs for every command',
     'approximated hook SubagentStop/worker: Droid ignores this matcher; Codex tests it against codex_agent_type, so this hook may run less often',
+    'warning mcp notes: Codex does not set CLAUDE_PLUGIN_DATA for MCP servers',
     'dropped output-style terse: Codex plugins do not load output styles',
   ]
 
@@ -207,6 +208,7 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
       'dropped hook PreToolUse/Read: Codex does not run hook handlers of type "prompt"',
       'approximated hook SubagentStop/reviewer: Codex tests this matcher against codex_agent_type, Claude Code against agent_type',
       'dropped lsp lsp: Codex plugins do not load LSP servers',
+      "warning mcp notes: env NOTES_KEY: Codex does not expand ${…}; set it in Codex's environment",
       'dropped output-style terse: Codex plugins do not load output styles',
     ]
     expect(report(NATIVE_CLAUDE_DIR, 'claude-code')).toEqual({'claude-code': [], codex, droid: lines})

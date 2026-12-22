@@ -66,14 +66,14 @@ function urlError(raw: string): string | undefined {
 type Report = (field: string, message: string | undefined) => void
 const CREDENTIALS = 'carries credentials; headers are visible package data'
 
-/** Header names: valid, unique ignoring case; a credential header goes to `credential`. */
-function checkHeaders(headers: Record<string, unknown>, report: Report, credential: Report) {
+/** Header names: valid, unique ignoring case; a credential header goes to `credential`. Fields read `<key>/<header>`. */
+function checkHeaders(headers: Record<string, unknown>, report: Report, credential: Report, key = 'headers') {
   const seen = new Set<string>()
   for (const header of Object.keys(headers)) {
     const lower = header.toLowerCase()
-    if (!HEADER_NAME.test(header)) report(`headers/${header}`, 'is not a valid HTTP header name')
-    else if (seen.has(lower)) report(`headers/${header}`, 'duplicates another header name (names are case-insensitive)')
-    else if (CREDENTIAL_HEADERS.has(lower)) credential(`headers/${header}`, CREDENTIALS)
+    if (!HEADER_NAME.test(header)) report(`${key}/${header}`, 'is not a valid HTTP header name')
+    else if (seen.has(lower)) report(`${key}/${header}`, 'duplicates another header name (names are case-insensitive)')
+    else if (CREDENTIAL_HEADERS.has(lower)) credential(`${key}/${header}`, CREDENTIALS)
     seen.add(lower)
   }
 }
@@ -134,12 +134,26 @@ const commandEscapes = (command: string) => {
   return /[/\\]/.test(command) && !staysInside(command.replace(/^\.[/\\]/, ''))
 }
 
+/** A path relative to the working directory: `.`, `..`, or starting with either and a separator. */
+const DOT_RELATIVE = /^\.\.?(?:[/\\]|$)/
+
+/** `pluginRelative`: a relative `cwd` is joined to the plugin root, and `./` and `../` paths resolve from it (Codex). */
+export interface NativeMcpOptions {
+  pluginRelative?: boolean
+}
+
 /**
  * Spec 0006 §4: a Droid or Claude Code MCP file. The shape, then the URL, header and root-escape rules of
  * `checkMcpServers`; native formats pass `args` separately and infer the transport, so neither the single-token nor
  * the `type` rule applies, and a credential header warns unless it only references `${VAR}` names (spec 0007 §4).
+ * Codex's `http_headers` are checked like `headers`, and `pluginRelative` checks the paths of a `.mcp.json` written for
+ * Codex (spec 0008 §3).
  */
-export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; warnings: string[]} {
+export function checkNativeMcp(
+  path: string,
+  raw: unknown,
+  {pluginRelative = false}: NativeMcpOptions = {},
+): {errors: string[]; warnings: string[]} {
   const [errors, warnings] = [[] as string[], [] as string[]]
   if (!isObject(raw) || !isObject(raw.mcpServers))
     return {errors: [`${path}: must be a JSON object whose "mcpServers" is an object of servers`], warnings}
@@ -153,19 +167,34 @@ export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; w
       at(errors)('', 'must be an object with a string "command" or a string "url"')
       continue
     }
-    if (typeof server.command === 'string' && commandEscapes(server.command))
-      at(errors)('command', 'resolves outside the plugin root')
-    if (Array.isArray(server.args) && server.args.some(escapesRoot))
+    const cwd =
+      pluginRelative && typeof server.cwd === 'string' && !/^[/\\$]|^[A-Za-z]:/.test(server.cwd)
+        ? server.cwd
+        : undefined
+    const cwdEscapes = cwd !== undefined && !staysInside(cwd)
+    /** A `./` or `../` path that leaves the plugin root once resolved from a plugin-relative `cwd`. */
+    const leavesFromCwd = (value: unknown) =>
+      cwd !== undefined && typeof value === 'string' && DOT_RELATIVE.test(value) && !staysInside(`${cwd}/${value}`)
+    if (typeof server.command === 'string') {
+      const relative = cwd !== undefined && DOT_RELATIVE.test(server.command)
+      if (relative ? !cwdEscapes && leavesFromCwd(server.command) : commandEscapes(server.command))
+        at(errors)('command', 'resolves outside the plugin root')
+    }
+    if (
+      Array.isArray(server.args) &&
+      server.args.some((arg) => escapesRoot(arg) || (!cwdEscapes && leavesFromCwd(arg)))
+    )
       at(errors)('args', 'resolves outside the plugin root')
-    if (escapesRoot(server.cwd)) at(errors)('cwd', 'resolves outside the plugin root')
+    if (escapesRoot(server.cwd) || cwdEscapes) at(errors)('cwd', 'resolves outside the plugin root')
     if (typeof server.url === 'string') at(errors)('url', urlError(server.url))
-    if (isObject(server.headers)) {
-      const headers = server.headers
+    for (const key of ['headers', 'http_headers']) {
+      const headers = server[key]
+      if (!isObject(headers)) continue
       const credential: Report = (field, message) => {
-        const value = headers[field.slice('headers/'.length)]
+        const value = headers[field.slice(key.length + 1)]
         if (!(typeof value === 'string' && VARIABLE_ONLY.test(value))) at(warnings)(field, message)
       }
-      checkHeaders(headers, at(errors), credential)
+      checkHeaders(headers, at(errors), credential, key)
     }
   }
   return {errors, warnings}

@@ -70,6 +70,11 @@ inside the plugin, written with `/`; an absolute, drive or UNC path, a `\` and a
 on every OS. Each harness's converted servers then pass the native rules above, and a converted `args` or `cwd` that
 resolves outside the plugin root fails as well. A credential header that only references `${VAR}` names does not warn.
 
+The `.mcp.json` forge writes for Codex (spec 0008 §3, `0008-AC-5`) passes the same native rules, with Codex's
+`http_headers` checked like `headers`. Codex joins a relative `cwd` to the plugin and forge's converted paths are
+relative to that `cwd`, so a `cwd`, or a `./` or `../` command or argument resolved from it, that leaves the plugin
+fails validation.
+
 ### Compatibility corrections
 
 - Source load/read/resolve errors now fail the whole sync with exit 1 before protected mutation. Diagnostics still
