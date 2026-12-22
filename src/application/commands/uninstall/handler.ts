@@ -12,6 +12,8 @@ import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
 import {
   ACTIVATION_RECORD_PATH,
+  CODEX_ACTIVATION_RECORD_PATH,
+  CODEX_ROOT,
   COMPILE_MANIFEST_DIRS,
   DROID_ACTIVATION_ROOT,
   PLUGIN_CACHE_DIRS,
@@ -22,12 +24,12 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {commitOwnedKeyRemoval, planOwnedKeyRemoval} from '../shared/keyed.cleanup'
 import {deleteSourceFiles} from '../shared/source.cleanup'
 import {CommandError} from '../types'
-import {planUninstallActivation, runUninstallActivation} from './activation'
+import {planUninstallActivation, planUninstallCodex, runUninstallActivation, runUninstallCodex} from './activation'
 import {UNINSTALL_MESSAGES as M} from './messages'
 
 /**
  * What forge keeps under `.crucible` for one install: config, state, plugin lock, cache and compile manifests, for
- * either scope, and at user scope the Droid CLI activation record and Droid-only root. Logs, reports and telemetry
+ * either scope, and at user scope the Droid and Codex activation records and roots. Logs, reports and telemetry
  * under `~/.crucible/forge/` are machine-wide and stay.
  */
 const FORGE_PATHS = [
@@ -38,6 +40,8 @@ const FORGE_PATHS = [
   ...Object.values(COMPILE_MANIFEST_DIRS),
   ACTIVATION_RECORD_PATH,
   DROID_ACTIVATION_ROOT,
+  CODEX_ACTIVATION_RECORD_PATH,
+  CODEX_ROOT,
 ]
 
 export async function runUninstall(options: {yes?: boolean} = {}): Promise<void> {
@@ -84,6 +88,8 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   const {rootKept} = activation
     ? await runUninstallActivation(activation, projectRoot, keyRemoval.state ?? syncState)
     : {rootKept: false}
+  const codex = isGlobalMode() ? await planUninstallCodex(projectRoot, config) : undefined
+  if (codex) await runUninstallCodex(codex, projectRoot)
 
   // 3. Remove synced files. Backups hold local edits forge replaced, so they stay and are named.
   await removeSyncedFiles(projectRoot, syncState)

@@ -1,3 +1,5 @@
+import {join, sep} from 'node:path'
+
 import {afterEach, describe, expect, it} from 'bun:test'
 
 import {setGlobalMode} from '@domain/scope'
@@ -6,7 +8,7 @@ import {HEALTH_MESSAGES} from '../health/messages'
 import {STATUS_MESSAGES} from '../status/messages'
 import {SYNC_MESSAGES} from '../sync/messages'
 import {UNINSTALL_MESSAGES} from '../uninstall/messages'
-import {configDisplayPath, forgeCommand} from './scope'
+import {configDisplayPath, forgeCommand, homeDisplayPath} from './scope'
 
 afterEach(() => setGlobalMode(false))
 
@@ -42,5 +44,14 @@ describe('global-mode messages (#164)', () => {
     expect(SYNC_MESSAGES.plugins.duplicateBlockedHint).toContain('run `forge sync --force`')
     expect(STATUS_MESSAGES.output.hint).toBe('Run `forge sync` to apply remote changes.')
     expect(UNINSTALL_MESSAGES.confirm).not.toContain('~/.crucible')
+  })
+})
+describe('homeDisplayPath', () => {
+  it('writes paths under the home directory with ~ and leaves others as given', () => {
+    const home = join(sep, 'home', 'me')
+    expect(homeDisplayPath(home, home)).toBe('~')
+    expect(homeDisplayPath(join(home, '.codex'), home)).toBe('~/.codex')
+    expect(homeDisplayPath(join(home, '..foo'), home)).toBe('~/..foo')
+    expect(homeDisplayPath(join(sep, 'home', 'other', '.codex'), home)).toBe(join(sep, 'home', 'other', '.codex'))
   })
 })

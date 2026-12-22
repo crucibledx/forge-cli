@@ -17,10 +17,15 @@ export const PLUGIN_STATUS_MESSAGES = {
   cacheDiffers: (tree: string) => `${tree} does not match the lock`,
   catalogMissing: (catalog: string) => `${catalog} does not list it at its locked version`,
   rootCopyMissing: (tree: string) => `${tree} is missing from the Codex marketplace root`,
+  codexCacheMissing: (id: string, path: string) => `Codex configures ${id} but has no installed copy in ${path}`,
+  codexStateUnreadable: (path: string, reason: string) =>
+    `${path} could not be read for Codex plugin state (${reason})`,
+  codexDisabled: (name: string) => `${name} is disabled in Codex; forge does not update it`,
   keyMissing: (file: string, key: string) => `${file}: ${key} is missing`,
   keyStale: (file: string, key: string) => `${file}: ${key} does not match the lock`,
   keyChanged: (file: string, key: string) => `${file}: ${key} was changed outside forge`,
   keyExtra: (file: string, key: string) => `${file}: ${key} is not in the lock`,
   settingsUnreadable: (file: string, reason: string) => `${file} could not be read for plugin keys (${reason})`,
   projectNotDelivered: (harness: string) => `${harness}: project plugins are not delivered (user scope only)`,
+  codexInstallNote: (codexHome: string) => `forge installs it with the codex CLI after sync (CODEX_HOME: ${codexHome})`,
 } as const

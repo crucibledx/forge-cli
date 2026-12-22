@@ -45,6 +45,7 @@ import {setTelemetryContext} from '@infrastructure/telemetry'
 import {SHARED_MESSAGES} from '../shared'
 import {CommandError} from '../types'
 import {activateAfterCommit, plannedDroidSettings, pluginActivation, previewActivation, stepRuns} from './activation'
+import {activateCodexAfterCommit, previewCodexActivation} from './codex-activation'
 import {SafetyError} from './errors'
 import {SYNC_MESSAGES as M} from './messages'
 import {persistOutcome} from './outcome'
@@ -173,6 +174,7 @@ export async function runSyncWithDependencies(
     const prepared = await prepareSync(boundary.root, mutations, next, context, syncFs)
     if (options.dryRun) {
       if (stepRuns(activation)) await previewActivation(activation, homedir())
+      if (plugins.report?.codexActivation) await previewCodexActivation(plugins.report.codexActivation, homedir())
       if (plugins.report) renderPluginReport(plugins.report, true)
       return
     }
@@ -205,6 +207,7 @@ export async function runSyncWithDependencies(
     )
     // Only after the commit: an abort, a rollback or a dry run never reaches a harness CLI (BR-12).
     if (plugins.report) await activateAfterCommit(plugins.report, homedir())
+    if (plugins.report?.codexActivation) await activateCodexAfterCommit(plugins.report.codexActivation, homedir())
     if (plugins.report) renderPluginReport(plugins.report, false)
     await persist(true, summaries)
   } catch (error) {

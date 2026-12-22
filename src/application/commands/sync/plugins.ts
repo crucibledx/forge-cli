@@ -27,6 +27,7 @@ import type {
 import {
   activationLayout,
   buildPluginLock,
+  CODEX_RUNS,
   FACTORY_PRINT_RULES_FILE,
   LOCK_ACTIONS,
   PLUGIN_ACTIVATIONS,
@@ -46,6 +47,7 @@ import type {LockedPlugin} from '@infrastructure/plugins'
 import {
   ACTIVATION_RECORD_PATH,
   CACHE_GITIGNORE,
+  CODEX_ACTIVATION_RECORD_PATH,
   CODEX_CATALOG,
   CODEX_MARKETPLACE_ENTRY,
   CODEX_ROOT,
@@ -77,8 +79,10 @@ import {
   SKIP_REASONS,
 } from '@infrastructure/plugins'
 
+import {homeDisplayPath} from '../shared/scope'
 import {CommandError} from '../types'
 import type {ActivationState} from './activation'
+import type {CodexActivationStep} from './codex-activation'
 import {harnessSummaries} from './compile-summary'
 import {SYNC_MESSAGES} from './messages'
 
@@ -130,6 +134,8 @@ export interface PluginReport {
   marketplaceDuplicates?: Array<{name: string; path: string}>
   /** User scope with Droid enabled: what the Droid CLI activation step decides from (spec 0003 §5). */
   activation?: ActivationState
+  /** User scope with Codex enabled: the Codex CLI activation step (spec 0008 §6). */
+  codexActivation?: CodexActivationStep
 }
 
 export interface DuplicateNote {
@@ -159,17 +165,29 @@ export interface PluginPlan {
 
 /**
  * True when an earlier sync left a plugin install behind in this scope (lock entries or cache files, or at user scope
- * the Droid-only root or the activation record), so a config without sources or plugins is still a valid sync: it
- * removes what the install left, and retries a pending Droid teardown.
+ * the Droid-only root, the Codex root or an activation record), so a config without sources or plugins is still a
+ * valid sync: it removes what the install left, and retries a pending Droid or Codex teardown.
  */
 export async function pluginInstallExists(root: string, scope: PluginScope): Promise<boolean> {
   const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope]))
   if (lock.plugins.length > 0 || (await listCacheFiles(join(root, PLUGIN_CACHE_DIRS[scope]))).length > 0) return true
-  return scope === PLUGIN_SCOPES.USER && ((await activationLeftovers(root)) || (await codexRootExists(root)))
+  return (
+    scope === PLUGIN_SCOPES.USER &&
+    ((await activationLeftovers(root)) ||
+      (await codexLeftovers(root, resolveCodexHome(process.env, root, process.cwd()))))
+  )
 }
 
-const codexRootExists = async (home: string) =>
-  (await listCacheFiles(join(home, CODEX_ROOT), [CODEX_CATALOG])).length > 0
+/**
+ * Spec 0008 §6 "Leftovers": the Codex root, the Codex activation record, or Codex's marketplace entry at the root (also
+ * when the root was deleted by hand) leaves a teardown for a later user sync.
+ */
+async function codexLeftovers(home: string, codexHome: string): Promise<boolean> {
+  const root = join(home, CODEX_ROOT)
+  if (existsSync(join(home, CODEX_ACTIVATION_RECORD_PATH))) return true
+  if ((await listCacheFiles(root, [CODEX_CATALOG])).length > 0) return true
+  return (await readCodexMarketplaceEntry(codexHome, root)) === CODEX_MARKETPLACE_ENTRY.AT_ROOT
+}
 
 /**
  * What an earlier `plugin_activation: cli` can leave for a later user sync to tear down: the activation record, the
@@ -225,6 +243,7 @@ export async function planPlugins(input: {
 }): Promise<PluginPlan> {
   const {root, scope} = input
   const codexEnabled = scope === PLUGIN_SCOPES.USER && input.enabled.has(PLUGIN_HARNESSES.CODEX)
+  const codexHome = input.codexHome ?? resolveCodexHome(process.env, input.home, process.cwd())
   const cacheDir = PLUGIN_CACHE_DIRS[scope]
   const cacheRoot = join(root, cacheDir)
   const lockPath = PLUGIN_LOCK_PATHS[scope]
@@ -241,7 +260,7 @@ export async function planPlugins(input: {
       (scope === PLUGIN_SCOPES.USER &&
         input.enabled.has(PLUGIN_HARNESSES.DROID) &&
         (await activationLeftovers(root))) ||
-      (codexEnabled && (await codexRootExists(root)))
+      (codexEnabled && (await codexLeftovers(root, codexHome)))
     if (!teardown) return empty
   }
 
@@ -445,14 +464,8 @@ export async function planPlugins(input: {
     scope === PLUGIN_SCOPES.USER && droidRegistry
       ? await activationRoot({root, cacheRoot, mode: input.activation, registry: droidRegistry, result, files})
       : undefined
-  const codexPrune = codexEnabled
-    ? await codexRootFiles({
-        root,
-        codexHome: input.codexHome ?? resolveCodexHome(process.env, input.home, process.cwd()),
-        result,
-        files,
-      })
-    : []
+  const codexPrune = codexEnabled ? await codexRootFiles({root, codexHome, result, files}) : []
+  const codexActivation = codexEnabled ? codexStep(root, codexHome, result) : undefined
   const staleManifests = existsSync(manifestDir)
     ? (await listCompileManifests(manifestDir)).filter((name) => !manifestFiles.has(name))
     : []
@@ -544,6 +557,7 @@ export async function planPlugins(input: {
       compiled: compileConfig.enabled,
       marketplaceDuplicates: droidRegistry?.duplicates ?? [],
       ...(activation ? {activation: activation.state} : {}),
+      ...(codexActivation ? {codexActivation} : {}),
     },
   }
 }
@@ -620,6 +634,31 @@ async function codexRootFiles(input: {
   const existing = await listCacheFiles(rootDir, [CODEX_CATALOG])
   return existing.filter((path) => !wanted.has(path)).map((path) => join(CODEX_ROOT, path))
 }
+
+/** The step follows every committed user sync with Codex enabled; with no plugin delivered it tears down. */
+function codexStep(
+  root: string,
+  codexHome: string,
+  result: Awaited<ReturnType<typeof lockPlugins>>,
+): CodexActivationStep {
+  const delivered = result.plugins.flatMap((plugin) => {
+    const hash = plugin.entry.outputs[PLUGIN_HARNESSES.CODEX]
+    return hash === undefined ? [] : [{name: plugin.entry.name, hash}]
+  })
+  const hooks = result.plugins
+    .filter((plugin) => plugin.outputs[PLUGIN_HARNESSES.CODEX]?.plugin.some((file) => file.path === CODEX_HOOKS_FILE))
+    .map((plugin) => plugin.entry.name)
+  return {
+    run: CODEX_RUNS.SYNC,
+    delivered,
+    hooks,
+    root: join(root, CODEX_ROOT),
+    codexHome,
+    codexHomeSet: Boolean(process.env.CODEX_HOME),
+  }
+}
+
+const CODEX_HOOKS_FILE = 'hooks/hooks.json'
 
 /**
  * Reads a harness settings file named the way `PluginRegistration.enabledIn` names it: a `~/` path through a reader
@@ -721,6 +760,19 @@ function renderActivation(state: ActivationState | undefined, dryRun: boolean): 
   state.warnings?.forEach(renderer.renderWarning)
 }
 
+function renderCodexActivation(step: CodexActivationStep | undefined, dryRun: boolean): void {
+  if (!step?.lines) return
+  const A = SYNC_MESSAGES.codexActivation
+  // A dry run that delivers to Codex always says what it would run; otherwise the step is silent with nothing to say.
+  const listEmpty = dryRun && step.delivered.length > 0
+  if (step.lines.length || step.notes?.length || listEmpty)
+    renderer.render(`  ${A.header(homeDisplayPath(step.codexHome), dryRun)}`)
+  if (!step.lines.length && listEmpty) renderer.renderDim(`    ${A.nothing}`)
+  step.lines.forEach((line) => renderer.renderDim(`    ${line}`))
+  step.notes?.forEach((line) => renderer.renderDim(`    ${line}`))
+  step.warnings?.forEach(renderer.renderWarning)
+}
+
 /** Names of the harnesses a project plan skips as user-scope-only for at least one plugin that only defaults to them. */
 export function defaultedOutOfScope(report: PluginReport): string[] {
   const harnesses = report.plugins.flatMap((plugin) =>
@@ -757,7 +809,12 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
       const definition = getHarness(harness)
       renderer.render(`    ${definition.name}: ${M.installed(`${name}@${report.marketplace}`)}`)
       const activates = cli && definition.plugin?.activate === 'droid-cli'
-      const note = activates ? M.cliInstallNote : definition.plugin?.installNote
+      const codexHome = definition.plugin?.activate === 'codex-cli' ? report.codexActivation?.codexHome : undefined
+      const note = activates
+        ? M.cliInstallNote
+        : codexHome !== undefined
+          ? M.codexInstallNote(homeDisplayPath(codexHome))
+          : definition.plugin?.installNote
       if (note) renderer.renderDim(`      ${definition.name} ${note}`)
       const installed = report.harnessInstalled[harness as PluginHarnessId]
       if (installed?.includes(name)) renderer.renderDim(`      ${M.harnessInstalled(definition.name)}`)
@@ -787,9 +844,8 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
   }
   report.removed.forEach((name) => renderer.render(`  ${name}: ${M.removed}`))
   if (dryRun) defaultedOutOfScope(report).forEach((harness) => renderer.render(`  ${M.projectNotDelivered(harness)}`))
-  if (report.plugins.some((plugin) => plugin.outputs[PLUGIN_HARNESSES.CODEX] !== undefined))
-    renderer.render(`  ${M.codexActivationLater}`)
   renderActivation(report.activation, dryRun)
+  renderCodexActivation(report.codexActivation, dryRun)
   for (const note of report.compile) {
     if (note.unsupported) renderer.render(`  ${M.compileNotSupported(note.harness)}`)
     else if (note.upgrade)

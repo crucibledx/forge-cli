@@ -5,6 +5,7 @@ import type {DriftSummary} from '@domain/sync/drift'
 import {DRIFT_STATUSES} from '@domain/sync/drift'
 import * as renderer from '@infrastructure/cli/renderer'
 
+import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
 import type {PluginStatusReport} from '../shared/plugin-status'
 import {allDrift} from '../shared/plugin-status'
 import {STATUS_MESSAGES as M} from './messages'
@@ -81,10 +82,12 @@ export function displayPlugins(report: PluginStatusReport, global: boolean): voi
   renderer.render(M.plugins.header(report.scope, report.marketplace))
   for (const plugin of report.plugins) {
     renderer.render(M.plugins.plugin(plugin.name, plugin.version, plugin.source))
-    for (const {harness, id, version, installed} of plugin.harnesses) {
+    for (const {harness, id, version, installed, disabled} of plugin.harnesses) {
       const name = getHarness(harness).name
-      renderer.render(M.plugins.harness(name, id, version, installed))
-      if (installed === false) renderer.renderWarning(M.plugins.notInstalled(name))
+      renderer.render(M.plugins.harness(name, id, version, installed, disabled))
+      if (disabled) renderer.renderDim(`      ${PS.codexDisabled(plugin.name)}`)
+      else if (installed === false)
+        renderer.renderWarning(harness === 'codex' ? M.plugins.codexNotInstalled : M.plugins.notInstalled(name))
     }
     plugin.drift.forEach((line) => renderer.renderWarning(line))
   }

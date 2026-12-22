@@ -2,7 +2,7 @@
  * E2E tests for Codex as a plugin delivery target in `forge sync` and `forge status` (spec 0008, part A1).
  *
  * Covers the CLI halves of AC-2 (scope gate), AC-8 (outputs.codex and the cache hit), AC-9 (no Codex, no change) and
- * AC-28 (interim activation line).
+ * AC-24 (the interim activation line is gone).
  */
 
 import {existsSync} from 'node:fs'
@@ -85,12 +85,12 @@ describe('0008-AC-2 scope gate', () => {
   })
 })
 
-describe('0008-AC-8, AC-28 user-scope delivery to Codex', () => {
-  it('locks outputs.codex as the hash of the cached Codex tree, reproduces it on a cache hit, and prints the interim line once', async () => {
+describe('0008-AC-8, AC-24 user-scope delivery to Codex', () => {
+  it('locks outputs.codex as the hash of the cached Codex tree, reproduces it on a cache hit, and has no interim line', async () => {
     const {home, user} = await setup(['droid', 'codex'])
     const first = await user('sync')
     expect(first.exitCode).toBe(0)
-    expect(count(first.output, INTERIM)).toBe(1)
+    expect(first.output).not.toContain(INTERIM)
     expect(first.output).toContain('compile is not supported for codex yet')
     const lockPath = join(home, '.crucible/forge/forge.lock')
     const lockText = await readFile(lockPath, 'utf8')
@@ -105,7 +105,7 @@ describe('0008-AC-8, AC-28 user-scope delivery to Codex', () => {
     const second = await user('sync')
     expect(second.exitCode).toBe(0)
     expect(second.output).not.toContain('resolved and locked')
-    expect(count(second.output, INTERIM)).toBe(1)
+    expect(second.output).not.toContain(INTERIM)
     expect(await readFile(lockPath, 'utf8')).toBe(lockText)
     expect(await snapshot(join(home, '.crucible/forge/plugins'))).toEqual(cached)
   })
@@ -196,5 +196,55 @@ describe('docs/plugins.md Known differences for Codex (spec 0008 §4, §7)', () 
       '<name> is not a known Codex tool name; check that it matches',
     ])
       expect(section).toContain(text)
+  })
+
+  it('has a row for each MCP line text', async () => {
+    const doc = await readFile(join(import.meta.dir, '../../../docs/plugins.md'), 'utf8')
+    const section = doc.slice(doc.indexOf('### Known differences for Codex'), doc.indexOf('### What forge runs'))
+    for (const text of [
+      'Codex does not support SSE servers',
+      "env <key> holds a path relative to the server's working directory",
+      "env <key>: Codex does not expand ${…}; set it in Codex's environment",
+      'url: Codex does not expand ${…}',
+      'header <header>: Codex does not expand ${…}',
+      'OAuth <key> not carried; Codex registers its own client',
+      'Codex does not set CLAUDE_PLUGIN_DATA for MCP servers',
+      '<key> not carried',
+    ])
+      expect(section).toContain(text)
+  })
+})
+
+describe('0008-AC-23 docs for Codex delivery', () => {
+  const read = async (path: string) =>
+    (await readFile(join(import.meta.dir, '../../../', path), 'utf8')).replace(/\s+/g, ' ')
+
+  it('docs/plugins.md has the five Deliver to Codex subsections, the skill-listing row and the downgrade text', async () => {
+    const doc = await read('docs/plugins.md')
+    const section = doc.slice(doc.indexOf('## Deliver to Codex'))
+    const headings = [
+      '### Enable Codex',
+      '### What Codex receives',
+      '### Known differences for Codex',
+      '### What forge runs',
+      '### Leave Codex',
+    ]
+    const at = headings.map((heading) => section.indexOf(heading))
+    expect(at.every((index) => index > 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(section).toContain('codex.exe')
+    expect(section).toMatch(/\| Skill listing over Codex's budget \| May list plugin skills after project skills/)
+    for (const text of ['CODEX_HOME', 'IDE extension', 'desktop app', 'again after a hook script changes', 'retries'])
+      expect(section).toContain(text)
+    expect(section).toContain(
+      "Before downgrading below v0.10.0, remove `codex` from the plugins' harnesses and run `forge sync --global` until it runs no Codex command.",
+    )
+  })
+
+  it("README's harness table has the Codex row and specs 0003 and 0005 carry the user-scope note", async () => {
+    expect(await read('README.md')).toMatch(/\| \*\*Codex\*\* \| plugins, user scope \|/)
+    const note = 'Amended by 0008: Codex plugins are delivered at user scope under $CODEX_HOME.'
+    for (const spec of ['specs/0003-plugin-packages-and-delivery.md', 'specs/0005-compile-and-guardian.md'])
+      expect(await read(spec)).toContain(note)
   })
 })

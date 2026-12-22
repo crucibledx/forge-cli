@@ -14,6 +14,7 @@ import {createFileReader} from '@infrastructure/fs/reader'
 import {
   CODEX_CATALOG,
   CODEX_ROOT,
+  CODEX_STATE_READS,
   codexRoot,
   codexRootDir,
   MARKETPLACE_CATALOGS,
@@ -24,7 +25,9 @@ import {
   PLUGIN_REGISTRARS,
   readCachedOutput,
   readCodexRootCopy,
+  readCodexState,
   readPluginLock,
+  resolveCodexHome,
 } from '@infrastructure/plugins'
 
 import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
@@ -40,6 +43,8 @@ export interface PluginHarnessStatus {
   version: string
   /** Whether the harness has installed the plugin; absent where forge has no read-only install check (#129). */
   installed?: boolean
+  /** Codex: the user disabled the plugin in Codex, which forge then leaves alone (spec 0008 §6). */
+  disabled?: boolean
 }
 
 export interface PluginStatus {
@@ -113,6 +118,13 @@ export async function readPluginStatus(input: {
     const check = PLUGIN_INSTALL_CHECKS[harness]
     if (check) installed.set(harness, await check(home))
   }
+  // Codex's own state, read the way the activation step reads it. A read that fails shows no row state and is drift.
+  const codexHome = resolveCodexHome(process.env, home, process.cwd())
+  const codexRead =
+    scope === PLUGIN_SCOPES.USER && harnesses.includes(PLUGIN_HARNESSES.CODEX)
+      ? await readCodexState(codexHome, join(root, CODEX_ROOT))
+      : undefined
+  const codexState = codexRead?.status === CODEX_STATE_READS.OK ? codexRead.state : undefined
 
   const plugins: PluginStatus[] = []
   for (const entry of lock.plugins) {
@@ -122,7 +134,13 @@ export async function readPluginStatus(input: {
       const version = entry.emitted?.[harness] ?? entry.version
       const id = `${entry.name}@${marketplace}`
       const records = installed.get(harness)
-      statuses.push({harness, id, version, ...(records ? {installed: records.has(id)} : {})})
+      if (harness === PLUGIN_HARNESSES.CODEX && codexState) {
+        const codex = codexState.plugins.find((plugin) => plugin.name === entry.name)
+        statuses.push({harness, id, version, installed: codex?.installed ?? false, disabled: codex?.disabled ?? false})
+        // Codex then lists the plugin without files to load; a disabled one is the user's to enable first.
+        if (codex?.configured && !codex.installed && !codex.disabled)
+          drift.push(M.codexCacheMissing(id, join(codexHome, 'plugins', 'cache', marketplace, entry.name)))
+      } else statuses.push({harness, id, version, ...(records ? {installed: records.has(id)} : {})})
       const tree = shown(join(cacheDir, entry.name, version, harness).replaceAll('\\', '/'))
       const cached = await readCachedOutput(cacheRoot, entry, harness)
       if (!cached) drift.push(M.cacheMissing(tree))
@@ -131,6 +149,8 @@ export async function readPluginStatus(input: {
     plugins.push({name: entry.name, version: entry.version, source: describeSource(entry), harnesses: statuses, drift})
   }
   const report: PluginStatusReport = {scope, marketplace, plugins, drift: []}
+  if (codexRead?.status === CODEX_STATE_READS.UNREADABLE)
+    report.drift.push(M.codexStateUnreadable(codexRead.path, codexRead.error ?? 'invalid TOML'))
   // Read through the root, which exists, rather than the cache root, which a fresh checkout does not have yet.
   const read = await createFileReader(root)
   await catalogDrift(

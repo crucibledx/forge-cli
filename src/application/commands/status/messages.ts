@@ -41,9 +41,10 @@ export const STATUS_MESSAGES = {
   plugins: {
     header: (scope: string, marketplace: string) => `Plugins (${scope} scope, marketplace ${marketplace}):`,
     plugin: (name: string, version: string, source: string) => `  ${name} ${version} from ${source}`,
-    harness: (harness: string, id: string, version: string, installed?: boolean) =>
-      `    ${harness}: ${id} ${version}${installed === undefined ? '' : installed ? ', installed' : ''}`,
+    harness: (harness: string, id: string, version: string, installed?: boolean, disabled?: boolean) =>
+      `    ${harness}: ${id} ${version}${installed ? ', installed' : ''}${disabled ? ', disabled' : ''}`,
     notInstalled: (harness: string) => `${harness} has not installed it yet; start ${harness} and check again`,
+    codexNotInstalled: 'Codex has not installed it yet; run `forge sync --global` to install it',
     inSync: 'Plugins match the lock ✓',
     drift: (count: number, global: boolean) =>
       `${count} plugin drift item(s). Run \`forge sync${global ? ' --global' : ''}\` to restore them; keys changed outside forge need --force.`,

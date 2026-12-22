@@ -4,22 +4,37 @@ import {join} from 'node:path'
 
 import type {ProjectConfig} from '@domain/config/types'
 import type {ActivationLayout} from '@domain/plugins'
-import {ACTIVATION_RUNS, activationLayout, isStale, PLUGIN_ACTIVATIONS, USER_MARKETPLACE} from '@domain/plugins'
+import {
+  ACTIVATION_RUNS,
+  activationLayout,
+  CODEX_ENTRIES,
+  CODEX_RUNS,
+  isStale,
+  PLUGIN_ACTIVATIONS,
+  PLUGIN_HARNESSES,
+  USER_MARKETPLACE,
+} from '@domain/plugins'
 import type {SyncState} from '@domain/sync/state'
 import * as renderer from '@infrastructure/cli/renderer'
 import type {KeyedValue} from '@infrastructure/config/keyed-merge'
 import {
   ACTIVATION_RECORD_PATH,
+  CODEX_ACTIVATION_RECORD_PATH,
+  CODEX_ROOT,
   DROID_ACTIVATION_ROOT,
   DROID_SETTINGS,
   PLUGIN_CACHE_DIRS,
+  readCodexMarketplaceEntry,
   readDroidActivationRegistry,
   registerDroidSettings,
+  resolveCodexHome,
   resolvedPath,
 } from '@infrastructure/plugins'
 
 import type {ActivationState} from '../sync/activation'
 import {pluginActivation, runActivation} from '../sync/activation'
+import type {CodexActivationStep} from '../sync/codex-activation'
+import {runCodexActivation} from '../sync/codex-activation'
 import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
 import {UNINSTALL_MESSAGES as M} from './messages'
 
@@ -88,4 +103,47 @@ export async function runUninstallActivation(
   const rootKept = after.marketplacePath === step.resolvedRoot
   if (rootKept) renderer.renderWarning(M.droidRootKept(step.root))
   return {rootKept}
+}
+
+/**
+ * Spec 0008 §6 rows U1, U2: the Codex teardown of `forge uninstall --global` runs while Codex is enabled or something of
+ * an earlier Codex delivery is left: the record, the Codex root, or Codex's marketplace entry at that root.
+ */
+export async function planUninstallCodex(
+  home: string,
+  config: ProjectConfig,
+): Promise<CodexActivationStep | undefined> {
+  const codexHome = resolveCodexHome(process.env, home, process.cwd())
+  const root = join(home, CODEX_ROOT)
+  const enabled = config.harnesses.some((harness) => harness.id === PLUGIN_HARNESSES.CODEX && harness.enabled !== false)
+  const left =
+    enabled ||
+    existsSync(join(home, CODEX_ACTIVATION_RECORD_PATH)) ||
+    existsSync(root) ||
+    (await readCodexMarketplaceEntry(codexHome, root)) === CODEX_ENTRIES.AT_ROOT
+  if (!left) return undefined
+  return {run: CODEX_RUNS.UNINSTALL, delivered: [], root, codexHome, codexHomeSet: Boolean(process.env.CODEX_HOME)}
+}
+
+/**
+ * Runs the teardown before forge removes the Codex root and record, then prints what is left: no later sync retries a
+ * command that failed or was skipped here.
+ */
+export async function runUninstallCodex(step: CodexActivationStep, home: string): Promise<void> {
+  try {
+    await runCodexActivation(step, home)
+  } catch (error) {
+    step.warnings = [
+      ...(step.warnings ?? []),
+      M.codexStepFailed(error instanceof Error ? error.message : String(error)),
+    ]
+  }
+  if (step.lines?.length) {
+    renderer.render(M.codexHeader)
+    step.lines.forEach((line) => renderer.renderDim(`  ${line}`))
+  }
+  step.warnings?.forEach(renderer.renderWarning)
+  const left = step.unfinished ?? []
+  if (left.length) renderer.renderWarning(M.codexByHand)
+  left.forEach((command) => renderer.renderDim(`  ${command}`))
 }

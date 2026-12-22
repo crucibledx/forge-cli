@@ -184,4 +184,23 @@ export const safetyLedger: SafetyRule[] = [
       'src/infrastructure/plugins/codex-state.test.ts',
     ],
   },
+  {
+    id: 'BR-13',
+    layer: SAFETY_LAYERS.APPLICATION,
+    example: 'Run the codex CLI only after a committed user sync that delivers to Codex or tears down a delivery',
+    counterexample: 'Run codex in a dry run, after an abort or rollback, or while Codex is disabled',
+    ac_ids: ['0008-AC-14', '0008-AC-16', '0008-AC-17', '0008-AC-20'],
+    tests: [
+      'e2e/commands/sync/plugins-codex-activation.test.ts',
+      'src/application/commands/sync/codex-activation.test.ts',
+    ],
+  },
+  {
+    id: 'BR-14',
+    layer: SAFETY_LAYERS.APPLICATION,
+    example: 'Change $CODEX_HOME only through the codex CLI; forge reads config.toml and the plugin cache',
+    counterexample: 'Write, merge or delete a file under $CODEX_HOME from forge',
+    ac_ids: ['0008-AC-15'],
+    tests: ['e2e/commands/sync/plugins-codex-activation.test.ts', 'e2e/fixtures/codex-activation.ts'],
+  },
 ]

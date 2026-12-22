@@ -377,10 +377,54 @@ From Codex:
 With `codex` enabled in `~/.crucible/forge.config.yaml`, `forge sync --global` writes a Codex plugin tree per plugin
 (`<cache>/<name>/<version>/codex/`) and copies it into the Codex-only marketplace root,
 `~/.crucible/forge/marketplaces/codex/`, with the catalog Codex reads (`.agents/plugins/marketplace.json`). Codex
-installs only at user scope, so project plugins are never delivered to Codex. Installing the plugins in Codex arrives
-in a later release; until then the report says `Codex activation arrives in a later release`.
+installs only at user scope, so project plugins are never delivered to Codex. After the sync commits, forge installs
+the plugins in Codex with the codex CLI, and the report lists each codex command it ran.
+
+### Enable Codex
+
+Enable `codex` in the user config. Codex installs plugins only for the user, so it receives `scope: user` plugins:
+
+```yaml
+# ~/.crucible/forge.config.yaml
+harnesses:
+  - id: codex
+    enabled: true
+```
+
+Enabling Codex is the opt-in to running the codex CLI, the only way to install a Codex plugin, so there is no
+separate key. `forge init --global` preselects Codex when `~/.codex/` exists or `CODEX_HOME` is set and shows what
+enabling it does. A project `forge init` does not preselect Codex, and a `.codex/` folder in the project prints a hint
+that points to the user config. A `scope: project` plugin that lists `codex` in `harnesses` gets a plan line telling
+you to move it to `~/.crucible/forge.config.yaml`.
+
+Forge needs Codex 0.179.0 or later. It uses the `codex` on `PATH`, or the one it used last time when `PATH` has none
+(a scheduled sync, for example). On Windows, activation needs `codex.exe` on `PATH`: npm's `codex.cmd` needs a shell,
+which forge never uses, so it counts as missing and the sync warns. Activation through `codex.cmd` is unsupported.
+
+### What Codex receives
+
+Each plugin's Codex tree uses Codex's compatibility layout: `.codex-plugin/plugin.json` with `skills/`, `commands/`,
+`hooks/hooks.json` and `.mcp.json`. Codex 0.179.0 also loads the Agent Plugins layout, which OpenAI's docs prefer, but
+only the `.codex-plugin/` layout keeps a plugin's commands: Codex turns each command into a skill when it installs the
+plugin.
+
+A Codex-layout source reaches Codex byte for byte, except that forge sets `version` to the locked version and fills
+in a missing `name`. Other layouts are converted: the manifest keeps `name`, the locked `version`, `description`,
+`author`, `homepage`, `repository`, `license` and `keywords`, plus `interface` and `apps` from
+`extensions["com.openai"]`; skills, commands and other hook files are copied as they are; hooks and MCP servers follow
+the tables below. Agents, rules, output styles, LSP servers and settings are not Codex plugin components and are
+reported as dropped. A top-level `com.openai/` folder is the Codex layer and reaches Codex only.
+
+Codex silently skips some commands when it installs a plugin, so forge reports each one as `Codex skips command
+<name>: <reason>`: a `README.md`, no `description`, a name over 64 characters, a body that uses arguments, templates,
+shell or file includes, a duplicate name, or a migrated skill over 4,000 bytes. `forge compile` does not support Codex
+yet, so Codex receives the uncompiled tree.
 
 ### Known differences for Codex
+
+| Feature                           | Codex                                                     | What forge does                      |
+| --------------------------------- | --------------------------------------------------------- | ------------------------------------ |
+| Skill listing over Codex's budget | May list plugin skills after project skills (not documented) | Nothing; Codex decides the order |
 
 Hooks reach Codex as `hooks/hooks.json` in Claude Code's shape, with targeted edits only:
 
@@ -416,3 +460,50 @@ relative `cwd` to the installed plugin, and ignores `headers`. Each line reads `
 
 `forge validate` checks the converted file too: a `cwd`, command or argument that leaves the plugin once resolved from
 the server's `cwd` is an error. A Codex package's own `.mcp.json` reaches Codex byte for byte.
+
+### What forge runs
+
+After each committed `forge sync --global` with Codex enabled, forge reads `$CODEX_HOME/config.toml` (`~/.codex` when
+`CODEX_HOME` is unset) and Codex's plugin cache, and runs only the commands that bring Codex to the delivered plugins:
+
+| When                                                                      | Command                                                                                     |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Codex has no `crucible-forge-user` marketplace                            | `codex plugin marketplace add ~/.crucible/forge/marketplaces/codex`                         |
+| Codex's `crucible-forge-user` marketplace points elsewhere                | `codex plugin marketplace remove crucible-forge-user`, then the `add` above                 |
+| A plugin is new, missing from Codex's cache, or changed since forge installed it | `codex plugin add <name>@crucible-forge-user`                                        |
+| Codex has a plugin from `crucible-forge-user` that forge no longer delivers | `codex plugin remove <name>@crucible-forge-user`                                          |
+| No plugin is delivered to Codex                                           | `codex plugin marketplace remove crucible-forge-user`, after every `plugin remove` succeeded |
+
+Each command runs without a shell, with stdin closed and a 120-second timeout. `forge sync --global --dry-run` lists
+the commands without running any, not even `codex --version`, and the report lists each command's outcome. Forge
+never writes under `$CODEX_HOME`; the codex CLI does. Forge keeps the plugins it installed, with a hash of each Codex
+tree, in `~/.crucible/forge/marketplaces/codex-activation.json`, so a plugin whose content changed is installed again
+even without a version bump.
+
+- **One `CODEX_HOME`.** The Codex CLI, the IDE extension and the desktop app share `CODEX_HOME`, so the plugins forge
+  installs appear in all three. Run forge with the `CODEX_HOME` Codex uses. When it changes while plugins are still
+  installed in the old home, forge skips the Codex step and prints the commands that remove them from there.
+- **Hook review.** Codex asks you to review a plugin's hooks before they run (`/hooks`, or Settings > Hooks in the
+  app), and again after a hook script changes. The report says so for each plugin with hooks that forge installs.
+  Forge never sets hook trust.
+- **Disabled in Codex.** Forge leaves a plugin you disabled in Codex alone, since `codex plugin add` would enable it
+  again, and `forge status --global` notes it. When it is out of date, the sync warns: enable it in Codex and run
+  `forge sync --global`.
+- **Retry.** A missing or older `codex`, a failed command or a timeout is a warning: the sync stays committed, exits
+  0, and the next `forge sync --global` retries. A timeout skips the remaining commands.
+- **Status.** `forge status --global` shows for each Codex plugin whether Codex installed it and whether it is
+  disabled. A plugin Codex records without a cache copy is drift, and `forge sync --global` installs it again. Codex
+  state forge cannot read, such as an invalid `config.toml`, is drift as well.
+
+### Leave Codex
+
+To stop delivering a plugin to Codex, remove `codex` from its `harnesses` (or remove the plugin) and run
+`forge sync --global`: forge runs `codex plugin remove` for it, and for the last one also removes the marketplace; a
+later sync removes the root. Disabling Codex in the config runs nothing and keeps the record and the root; the
+teardown runs when Codex is enabled again.
+
+`forge uninstall --global` runs the same teardown before it removes forge's files, then removes the root and the
+record. No later sync can retry, so it prints each command that failed or was skipped to run by hand.
+
+**Downgrading forge.** Before downgrading below v0.10.0, remove `codex` from the plugins' harnesses and run
+`forge sync --global` until it runs no Codex command.

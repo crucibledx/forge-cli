@@ -125,7 +125,7 @@ export const SYNC_MESSAGES = {
     userScopeOnly: (plugin: string) =>
       `plugins are delivered at user scope only; move ${plugin} to ~/.crucible/forge.config.yaml`,
     projectNotDelivered: PLUGIN_STATUS_MESSAGES.projectNotDelivered,
-    codexActivationLater: 'Codex activation arrives in a later release',
+    codexInstallNote: PLUGIN_STATUS_MESSAGES.codexInstallNote,
     duplicateEnabled: (d: DuplicateMessage) =>
       `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
       `with forge's "${d.forgeKey}" as well, ${d.harness} loads two copies. ${duplicateFix(d)}`,
@@ -177,6 +177,11 @@ function codexActivationMessages(uninstall: boolean) {
   const again = uninstall ? '' : ', then run `forge sync --global` again'
   const skipped = 'Codex activation skipped'
   return {
+    header: (codexHome: string, dryRun: boolean) =>
+      `Codex ${uninstall ? 'teardown' : 'activation'} (CODEX_HOME: ${codexHome})${dryRun ? ', would run:' : ':'}`,
+    nothing: 'no codex command to run',
+    hookReview: (name: string) =>
+      `Codex will ask you to review ${name}'s hooks (/hooks, or Settings > Hooks in the app)`,
     ran: (command: string) => `ran ${command}`,
     failed: (command: string, exitCode: number | null, stderr: string) =>
       `\`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}.${retry}`,

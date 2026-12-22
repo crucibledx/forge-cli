@@ -40,4 +40,7 @@ export const UNINSTALL_MESSAGES = {
   droidRootKept: (root: string) =>
     `Kept ${root} and extraKnownMarketplaces["crucible-forge-user"] in ~/.factory/settings.json: Droid still records crucible-forge-user there. Run \`droid plugin marketplace remove crucible-forge-user\` (Droid deletes the key when it succeeds), then delete ${root}.`,
   droidStepFailed: (error: string) => `The Droid CLI teardown stopped: ${error}.`,
+  codexHeader: 'Codex teardown:',
+  codexByHand: 'No later sync retries these codex commands; run them by hand if you still want them:',
+  codexStepFailed: (error: string) => `The Codex teardown stopped: ${error}.`,
 } as const
