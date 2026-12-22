@@ -357,6 +357,30 @@ describe('runStatus', () => {
       expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
     })
 
+    it('still compares an ordinary source named "plugins" when the lock cannot be read', async () => {
+      await writeLock('{not json')
+      const ruleFile = '.claude/rules/team--style.md'
+      tracked({
+        '.claude/skills/a.md': {text: 'same', sourceName: 'plugins'},
+        [ruleFile]: {text: 'Be brief.\n', sourceName: 'plugins'},
+      })
+      mockSources = [{name: 'plugins', type: 'local', path: '/plugins'}]
+      mockSourceFiles = [
+        {relativePath: 'skills/a.md', content: 'same'},
+        {relativePath: 'rules/team--style.md', content: 'Be brief.\n'},
+      ]
+      expect(await drift()).toEqual([
+        ['.claude/skills/a.md', DRIFT_STATUSES.IN_SYNC],
+        [ruleFile, DRIFT_STATUSES.IN_SYNC],
+      ])
+      rendererCalls = []
+      mockSourceFiles = []
+      expect(await drift()).toEqual([
+        ['.claude/skills/a.md', DRIFT_STATUSES.REMOVED_FROM_SOURCE],
+        [ruleFile, DRIFT_STATUSES.IN_SYNC],
+      ])
+    })
+
     it('reports a retained rule of a plugin no longer in the lock as removed from source', async () => {
       tracked({[rule]: {text: 'Be brief.\n', sourceName: 'plugins'}})
       mockSources = [{name: 'team', type: 'local', path: '/team'}]

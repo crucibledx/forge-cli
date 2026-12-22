@@ -4,7 +4,8 @@ import {join} from 'node:path'
 import type {ProjectConfig} from '@domain/config/types'
 import {SYNC_CONFIG_DEFAULTS} from '@domain/config/types'
 import {formatShortDateTime} from '@domain/format'
-import {getHarness} from '@domain/harnesses'
+import type {HarnessDefinition} from '@domain/harnesses'
+import {getAllHarnesses, getHarness} from '@domain/harnesses'
 import type {PluginScope} from '@domain/plugins'
 import {hashDelivered, PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
@@ -129,8 +130,8 @@ const ruleDecoder = new TextDecoder('utf-8', {ignoreBOM: true})
 
 /**
  * The plugin rule files the current lock delivers, read from the plugin cache as sync installs them. `unread` holds the
- * rule-file name prefix (`<dir><plugin>--`) of each locked delivery whose cached tree does not match the lock, or `''`
- * for every plugin rule when the lock cannot be read: those rules get a local-only check, never a false removal.
+ * rule-file name prefix (`<dir><plugin>--`) of each locked delivery whose cached tree does not match the lock, or every
+ * harness rules directory when the lock cannot be read: rules there get a local-only check, never a false removal.
  */
 async function lockedPluginRules(
   root: string,
@@ -138,13 +139,16 @@ async function lockedPluginRules(
 ): Promise<{contents: Record<string, string>; unread: string[]}> {
   const contents: Record<string, string> = {}
   const unread: string[] = []
+  const rulesDir = (harness: HarnessDefinition) => {
+    const rule = harness.components.rule
+    return scope === PLUGIN_SCOPES.USER ? rule?.global?.replace(/^~\//, '') : rule?.project
+  }
   const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope])).catch(() => null)
-  if (!lock) return {contents, unread: ['']}
+  if (!lock) return {contents, unread: getAllHarnesses().flatMap((harness) => rulesDir(harness) ?? [])}
   const cacheRoot = join(root, PLUGIN_CACHE_DIRS[scope])
   for (const entry of lock.plugins)
     for (const harness of Object.keys(entry.outputs)) {
-      const rule = getHarness(harness).components.rule
-      const dir = scope === PLUGIN_SCOPES.USER ? rule?.global?.replace(/^~\//, '') : rule?.project
+      const dir = rulesDir(getHarness(harness))
       if (!dir) continue
       const cached = await readCachedOutput(cacheRoot, entry, harness)
       // A missing rules directory or rule file reads as fewer rules; only the locked hash makes the list complete.
@@ -160,7 +164,8 @@ async function lockedPluginRules(
 
 /**
  * Source files and the plugin rules the lock delivers are compared with what they would install; a tracked file
- * neither delivers is removed from source. A locked rule whose cached tree cannot be read gets a local-only check.
+ * neither delivers is removed from source. A plugin rule whose delivery cannot be read, and that no source delivers,
+ * gets a local-only check.
  */
 function sourceDrift(
   state: SyncState,
@@ -169,7 +174,9 @@ function sourceDrift(
   rules: {contents: Record<string, string>; unread: string[]},
 ): DriftSummary {
   const unread = (path: string, entry: SyncStateEntry) =>
-    entry.sourceName === PLUGIN_SOURCE_NAME && rules.unread.some((prefix) => path.startsWith(prefix))
+    entry.sourceName === PLUGIN_SOURCE_NAME &&
+    !Object.hasOwn(remote, path) &&
+    rules.unread.some((prefix) => path.startsWith(prefix))
   const subset = (keep: boolean) => ({
     ...state,
     files: Object.fromEntries(Object.entries(state.files).filter(([path, entry]) => unread(path, entry) === keep)),
