@@ -277,7 +277,7 @@ export async function fetchAndResolve(
       renderer.renderError(message)
       errors.push(message)
     } else {
-      renderer.renderDim(`Acquired "${name}": ${outcome.value.targets.length} resolved targets (not yet installed).`)
+      renderer.renderDim(M.progress.acquired(name, outcome.value.targets.length))
       resolved.push(...outcome.value.targets)
       sourcePaths.push(...outcome.value.paths)
       if (outcome.value.unmatched.length) unmatched.push({source: name, paths: outcome.value.unmatched})
@@ -581,7 +581,12 @@ export function displayPlan(
   dryRun: boolean,
   keyChanges: KeyChangeSummary[] = [],
 ): void {
-  if (dryRun) renderer.renderInfo(M.output.wouldSync(sources.map((source) => source.name).join(', ')))
+  if (dryRun)
+    renderer.renderInfo(
+      sources.length
+        ? M.output.wouldSync(sources.map((source) => source.name).join(', '))
+        : M.output.wouldSyncNoSources,
+    )
   renderer.renderDim(M.output.strategyBanner(config.source_conflict_strategy, config.local_conflict_strategy))
   for (const [id, files] of Object.entries(Object.groupBy(summaries, (item) => item.harnessId))) {
     renderer.render(`${id === 'unknown' ? 'Other' : getHarness(id).name}:`)

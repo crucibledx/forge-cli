@@ -109,6 +109,19 @@ describe('forge sync — local source', () => {
     expect(output).toContain('0 file(s) synced')
   })
 
+  it('does not call targets already in sync "not yet installed" (#197)', async () => {
+    const dir = getDir()
+    await setupLocalSync(dir, ['claude-code'], {skills: {'deploy.md': SKILL_DEPLOY}})
+
+    await runSync(dir)
+    for (const args of [['--dry-run'], []]) {
+      const {output} = await runSync(dir, args)
+      expect(output).toContain('(no change)')
+      expect(output).toContain(': 1 target(s) resolved.')
+      expect(output).not.toContain('not yet installed')
+    }
+  })
+
   it('detects update when source content changes', async () => {
     const dir = getDir()
     const sourceDir = join(dir, 'source')

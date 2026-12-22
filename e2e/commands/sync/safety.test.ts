@@ -84,7 +84,7 @@ describe('BR-01–08 CLI safety snapshots (AC-2–15,23)', () => {
       expect(result.exitCode).toBe(1)
       expect(result.stdout).toContain('failed')
       expect(result.stdout).toContain('valid-neighbor')
-      expect(result.stdout).toContain('not yet installed')
+      expect(result.stdout).toContain('Acquired "valid-neighbor": 1 target(s) resolved.')
       expect(await snapshot(dir())).toEqual(before)
       expect((await latest()).success).toBe(false)
       expect((await latest()).files.synced).toBe(0)
