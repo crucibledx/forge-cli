@@ -492,7 +492,8 @@ even without a version bump.
 - **Retry.** A missing or older `codex`, a failed command or a timeout is a warning: the sync stays committed, exits
   0, and the next `forge sync --global` retries. A timeout skips the remaining commands.
 - **Status.** `forge status --global` shows for each Codex plugin whether Codex installed it and whether it is
-  disabled. A plugin Codex records without a cache copy is drift, and `forge sync --global` installs it again.
+  disabled. A plugin Codex records without a cache copy is drift, and `forge sync --global` installs it again. Codex
+  state forge cannot read, such as an invalid `config.toml`, is drift as well.
 
 ### Leave Codex
 

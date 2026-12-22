@@ -178,6 +178,20 @@ describe.skipIf(process.platform === 'win32')('forge sync --global — Codex CLI
     expect(await commands()).toEqual([add('hooked')])
   })
 
+  it('0008-AC-19: status and health report Codex state they cannot read as drift', async () => {
+    const {forge, codexHome} = await setup()
+    const configPath = join(codexHome, 'config.toml')
+    await writeFile(configPath, '[plugins\n')
+    // Output shows the sandbox home as <project>.
+    const line = '/codex-home/config.toml could not be read for Codex plugin state (invalid TOML)'
+    const status = await forge(['status'])
+    expect(status.exitCode).toBe(0)
+    expect(flat(status.output)).toContain(line)
+    expect(status.output).not.toContain('Plugins match the lock')
+    const health = await forge(['health'])
+    expect(flat(health.output)).toContain(line)
+  })
+
   it('0008-AC-20: disabling codex runs nothing and keeps the record and root; re-enabling with no plugin tears down', async () => {
     const {sync, use, has, calls, commands} = await setup()
     for (const codex of [false, null]) {

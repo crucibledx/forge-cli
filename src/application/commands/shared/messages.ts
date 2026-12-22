@@ -18,6 +18,8 @@ export const PLUGIN_STATUS_MESSAGES = {
   catalogMissing: (catalog: string) => `${catalog} does not list it at its locked version`,
   rootCopyMissing: (tree: string) => `${tree} is missing from the Codex marketplace root`,
   codexCacheMissing: (id: string, path: string) => `Codex configures ${id} but has no installed copy in ${path}`,
+  codexStateUnreadable: (path: string, reason: string) =>
+    `${path} could not be read for Codex plugin state (${reason})`,
   codexDisabled: (name: string) => `${name} is disabled in Codex; forge does not update it`,
   keyMissing: (file: string, key: string) => `${file}: ${key} is missing`,
   keyStale: (file: string, key: string) => `${file}: ${key} does not match the lock`,
