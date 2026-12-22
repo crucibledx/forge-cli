@@ -343,7 +343,8 @@ that spec revision. Both default to the `store` strategy, because neither hide f
 
 - **Codex:** Codex's plugin system at project scope, because Codex drops user-scope skills first (rule 9); 0002 §3's
   `.agents/skills/` for loose skills. Listing 8,000 characters, entry `- name: description (kind: path)`; cap 1,024 plus
-  `metadata.short-description`. Guardian: MCP server (Codex defers all MCP behind `tool_search`).
+  `metadata.short-description`. Guardian: MCP server (Codex defers all MCP behind `tool_search`). Amended by 0008:
+  Codex plugins are delivered at user scope under $CODEX_HOME.
 - **Copilot CLI:** Copilot's plugin system; 0002 §3's `.github/skills/` for loose skills. Listing 28,000 characters in
   arrival order (whether forge controls order across plugins is a spike); cap 1,024, hard, because a longer description
   silently drops the skill (rule 2); names over 64 characters are `invalid`. Guardian: `userPromptSubmitted` hook with
