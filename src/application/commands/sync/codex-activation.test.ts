@@ -128,6 +128,17 @@ describe('0008 AC-12 Codex activation step', () => {
     expect(fake.log).toEqual([])
   })
 
+  it('0008-AC-14: notes the hook review for each successful add of a plugin with hooks, and only then', async () => {
+    const {home, codexHome, step} = await setup()
+    const fake = fakeCodex(codexHome, (args) => (args === 'plugin add beta@crucible-forge-user' ? {} : undefined))
+    const run = step({hooks: ['alpha', 'beta']})
+    await runCodexActivation(run, home, deps(fake))
+    expect(run.notes).toEqual(["Codex will ask you to review alpha's hooks (/hooks, or Settings > Hooks in the app)"])
+    const again = step({hooks: ['alpha', 'beta']})
+    await runCodexActivation(again, home, deps(fakeCodex(codexHome)))
+    expect(again.notes).toEqual(["Codex will ask you to review beta's hooks (/hooks, or Settings > Hooks in the app)"])
+  })
+
   it('a timeout skips every later command with one warning and leaves them unfinished', async () => {
     const {home, codexHome, root, step, record} = await setup()
     const fake = fakeCodex(codexHome, (args) =>

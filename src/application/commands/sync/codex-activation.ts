@@ -54,6 +54,8 @@ export interface CodexActivationStep {
   codexHome: string
   /** Whether `CODEX_HOME` was set: a set home that does not exist skips the step. */
   codexHomeSet: boolean
+  /** Delivered plugins whose Codex tree has `hooks/hooks.json`: Codex asks the user to review them after an `add`. */
+  hooks?: readonly string[]
   /** Dry run: the commands the step would run. Committed run: the commands that succeeded. */
   lines?: string[]
   /** Delivered plugins disabled in Codex, which forge leaves alone. */
@@ -216,8 +218,11 @@ export async function runCodexActivation(
               if (mayRunCodex(command, done)) {
                 const result = await run(path, command.args, timeout)
                 outcome = result.outcome
-                if (outcome === COMMAND_OUTCOMES.SUCCEEDED) lines.push(M.ran(codexCommandLine(command)))
-                else if (outcome === COMMAND_OUTCOMES.FAILED)
+                if (outcome === COMMAND_OUTCOMES.SUCCEEDED) {
+                  lines.push(M.ran(codexCommandLine(command)))
+                  if (command.step === CODEX_STEPS.ADD && command.plugin && step.hooks?.includes(command.plugin))
+                    notes.push(M.hookReview(command.plugin))
+                } else if (outcome === COMMAND_OUTCOMES.FAILED)
                   warnings.push(M.failed(codexCommandLine(command), result.exitCode, firstLine(result.stderr)))
                 else warnings.push(M.timedOut(codexCommandLine(command), timeout / 1000))
               }
@@ -262,4 +267,16 @@ export async function runCodexActivation(
   if (!keepCodexRecord(step.run, plugins, after.marketplace)) {
     if (prepared.recordState !== RECORD_STATES.MISSING || saved !== null) await deleteCodexActivationRecord(home)
   } else if (JSON.stringify(plugins) !== saved) await save()
+}
+
+/** Runs the step after a committed sync; a step that throws is one warning, the sync stands. */
+export async function activateCodexAfterCommit(step: CodexActivationStep, home: string): Promise<void> {
+  try {
+    await runCodexActivation(step, home)
+  } catch (error) {
+    step.warnings = [
+      ...(step.warnings ?? []),
+      messagesFor(step.run).stepFailed(error instanceof Error ? error.message : String(error)),
+    ]
+  }
 }

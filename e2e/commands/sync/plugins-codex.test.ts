@@ -2,7 +2,7 @@
  * E2E tests for Codex as a plugin delivery target in `forge sync` and `forge status` (spec 0008, part A1).
  *
  * Covers the CLI halves of AC-2 (scope gate), AC-8 (outputs.codex and the cache hit), AC-9 (no Codex, no change) and
- * AC-28 (interim activation line).
+ * AC-24 (the interim activation line is gone).
  */
 
 import {existsSync} from 'node:fs'
@@ -85,12 +85,12 @@ describe('0008-AC-2 scope gate', () => {
   })
 })
 
-describe('0008-AC-8, AC-28 user-scope delivery to Codex', () => {
-  it('locks outputs.codex as the hash of the cached Codex tree, reproduces it on a cache hit, and prints the interim line once', async () => {
+describe('0008-AC-8, AC-24 user-scope delivery to Codex', () => {
+  it('locks outputs.codex as the hash of the cached Codex tree, reproduces it on a cache hit, and has no interim line', async () => {
     const {home, user} = await setup(['droid', 'codex'])
     const first = await user('sync')
     expect(first.exitCode).toBe(0)
-    expect(count(first.output, INTERIM)).toBe(1)
+    expect(first.output).not.toContain(INTERIM)
     expect(first.output).toContain('compile is not supported for codex yet')
     const lockPath = join(home, '.crucible/forge/forge.lock')
     const lockText = await readFile(lockPath, 'utf8')
@@ -105,7 +105,7 @@ describe('0008-AC-8, AC-28 user-scope delivery to Codex', () => {
     const second = await user('sync')
     expect(second.exitCode).toBe(0)
     expect(second.output).not.toContain('resolved and locked')
-    expect(count(second.output, INTERIM)).toBe(1)
+    expect(second.output).not.toContain(INTERIM)
     expect(await readFile(lockPath, 'utf8')).toBe(lockText)
     expect(await snapshot(join(home, '.crucible/forge/plugins'))).toEqual(cached)
   })

@@ -377,8 +377,8 @@ From Codex:
 With `codex` enabled in `~/.crucible/forge.config.yaml`, `forge sync --global` writes a Codex plugin tree per plugin
 (`<cache>/<name>/<version>/codex/`) and copies it into the Codex-only marketplace root,
 `~/.crucible/forge/marketplaces/codex/`, with the catalog Codex reads (`.agents/plugins/marketplace.json`). Codex
-installs only at user scope, so project plugins are never delivered to Codex. Installing the plugins in Codex arrives
-in a later release; until then the report says `Codex activation arrives in a later release`.
+installs only at user scope, so project plugins are never delivered to Codex. After the sync commits, forge installs
+the plugins in Codex with the codex CLI, and the report lists each codex command it ran.
 
 ### Known differences for Codex
 
