@@ -146,6 +146,40 @@ describe('forge init without prompts', () => {
   )
 })
 
+describe('0008-AC-31 forge init and Codex without prompts', () => {
+  it(
+    '--yes --global enables a detected Codex and prints its install note',
+    async () => {
+      const home = getDir()
+      await mkdir(join(home, '.codex'), {recursive: true})
+      await Bun.write(join(home, '.codex', 'config.toml'), '')
+      const {exitCode, output} = await runCommand(home, '--global', ['init', '--yes'], {HOME: home, CODEX_HOME: ''})
+      expect(exitCode).toBe(0)
+      expect(output).toContain('Codex: forge installs it with the codex CLI after sync (CODEX_HOME: ~/.codex)')
+      expect((await readConfig(home)).harnesses).toContainEqual({id: 'codex', enabled: true})
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'in a project, --yes leaves a detected Codex out and a .codex/ folder prints the user-config hint',
+    async () => {
+      const dir = getDir()
+      const home = join(dir, 'home')
+      const proj = join(dir, 'proj')
+      await mkdir(join(home, '.codex'), {recursive: true})
+      await Bun.write(join(home, '.codex', 'config.toml'), '')
+      await mkdir(join(proj, '.codex'), {recursive: true})
+      await Bun.write(join(proj, 'CLAUDE.md'), '# Claude')
+      const {exitCode, output} = await runCommand(proj, 'init', ['--yes'], {HOME: home, CODEX_HOME: ''})
+      expect(exitCode).toBe(0)
+      expect(output).toContain(M.codexProjectHint)
+      expect(output).not.toContain('Codex: forge installs it')
+      expect((await readConfig(proj)).harnesses).toEqual([{id: 'claude-code', enabled: true}])
+    },
+    TIMEOUT_MS,
+  )
+})
 describe('forge uninstall --yes', () => {
   it(
     'removes forge without asking',

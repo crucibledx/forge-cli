@@ -40,6 +40,7 @@ import {
   runInitSession,
   SOURCE_PROMPT_MESSAGES as SM,
   SPACE,
+  spawnInteractive,
   SYNC_PROMPT_MESSAGES as SyncM,
   TIMEOUT_MS,
   useTmpDir,
@@ -680,4 +681,40 @@ describe('forge init — e2e', () => {
       TIMEOUT_MS,
     )
   })
+})
+
+describe('0008-AC-31 forge init --global and Codex', () => {
+  it(
+    'the picker shows the codex install note on Codex when ~/.codex exists, and enables it',
+    async () => {
+      const home = getDir()
+      await mkdir(join(home, '.codex'), {recursive: true})
+      await Bun.write(join(home, '.codex', 'config.toml'), '')
+      // The picker wraps the rest of the note (CODEX_HOME) to the terminal width.
+      const note = 'forge installs it with the codex CLI after sync'
+      await runInitSession(
+        home,
+        (cli) =>
+          cli
+            .waitForText(M.harnesses.select)
+            .pressKey(ARROW_DOWN) // move to cline
+            .pressKey(ARROW_DOWN) // move to codex, preselected as detected
+            .waitForText(note)
+            .pressEnter()
+            .waitForText(M.source.addSource)
+            .pressKey(N)
+            .waitForText(SchM.enableSchedule)
+            .pressKey(N)
+            .waitForText(SyncM.gate)
+            .pressKey(N)
+            .waitForText(M.telemetry.enable)
+            .pressKey(N),
+        [],
+        (cwd, command, args = []) =>
+          spawnInteractive(cwd, '--global', [command, ...args], {HOME: home, CODEX_HOME: ''}),
+      )
+      expect(map((await readConfig(home)).harnesses, 'id')).toContain(codex.id)
+    },
+    TIMEOUT_MS,
+  )
 })

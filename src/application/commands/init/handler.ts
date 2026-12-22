@@ -1,4 +1,6 @@
-import {basename, relative} from 'node:path'
+import {existsSync} from 'node:fs'
+import {homedir} from 'node:os'
+import {basename, join, relative} from 'node:path'
 
 import type {ProjectConfig, Source} from '@domain/config/types'
 import type {HarnessConfig} from '@domain/harnesses'
@@ -8,18 +10,22 @@ import * as renderer from '@infrastructure/cli/renderer'
 import {projectConfigExists, writeProjectConfig} from '@infrastructure/config'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
+import {resolveCodexHome} from '@infrastructure/plugins'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 
 import {resolveForgeCommand} from '../shared'
 import {promptHarnessSelection, runHarnessScan} from '../shared/harness.prompt'
+import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
 import {promptSchedule, SCHEDULER_PROMPT_MESSAGES as SP} from '../shared/scheduler.prompt'
-import {configDisplayPath} from '../shared/scope'
+import {configDisplayPath, homeDisplayPath} from '../shared/scope'
 import {promptNewSource} from '../shared/source.prompt'
 import {promptSyncSettings, SYNC_PROMPT_MESSAGES as SyncP} from '../shared/sync.prompt'
 import {CommandError} from '../types'
 import {parseHarnessFlag, parseSourceFlag} from './flags'
 import {INIT_MESSAGES as M} from './messages'
 import type {InitCommandAction} from './types'
+
+const CODEX = 'codex'
 
 export const runInit: InitCommandAction = async (options) => {
   let configVersion = 0
@@ -50,14 +56,26 @@ export const runInit: InitCommandAction = async (options) => {
   const deliversHere = (id: string) =>
     scan.allHarnesses.find((h) => h.id === id)?.plugin?.scopes?.includes(runScope) ?? true
   const detectedIds = scan.detectionResults.filter((r) => r.detected && deliversHere(r.id)).map((r) => r.id)
+  // Enabling Codex is the opt-in to running the codex CLI after each user sync (spec 0008 §6), so init says so.
+  const codexNote = PS.codexInstallNote(homeDisplayPath(resolveCodexHome(process.env, homedir(), process.cwd())))
+  const codexDetected = scan.detectionResults.some((r) => r.id === CODEX && r.detected)
+  if (runScope === 'project' && existsSync(join(projectRoot, '.codex'))) renderer.renderDim(M.codexProjectHint)
   let harnesses: HarnessConfig[]
   if (options.harness !== undefined) harnesses = parseHarnessFlag(options.harness, scan.allHarnesses)
   else if (options.yes) {
     if (!detectedIds.length)
       throw new CommandError(M.flags.noHarness, M.flags.harnessHint(scan.allHarnesses.map((h) => h.id).join(', ')))
     harnesses = detectedIds.map((id) => ({id, enabled: true}))
-  } else harnesses = await promptHarnessSelection(scan, detectedIds)
-  if (options.harness !== undefined || options.yes) renderer.renderInfo(M.flags.harnesses(harnesses.map((h) => h.id)))
+  } else
+    harnesses = await promptHarnessSelection(
+      scan,
+      detectedIds,
+      runScope === 'user' && codexDetected ? {[CODEX]: codexNote} : {},
+    )
+  if (options.harness !== undefined || options.yes) {
+    renderer.renderInfo(M.flags.harnesses(harnesses.map((h) => h.id)))
+    if (runScope === 'user' && harnesses.some((h) => h.id === CODEX)) renderer.renderInfo(M.flags.codex(codexNote))
+  }
 
   // 4. Ask for sources — loop until user declines. --source answers it; --yes adds none.
   const sources: Source[] = []

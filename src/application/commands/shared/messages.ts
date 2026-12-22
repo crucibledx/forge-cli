@@ -25,4 +25,5 @@ export const PLUGIN_STATUS_MESSAGES = {
   keyExtra: (file: string, key: string) => `${file}: ${key} is not in the lock`,
   settingsUnreadable: (file: string, reason: string) => `${file} could not be read for plugin keys (${reason})`,
   projectNotDelivered: (harness: string) => `${harness}: project plugins are not delivered (user scope only)`,
+  codexInstallNote: (codexHome: string) => `forge installs it with the codex CLI after sync (CODEX_HOME: ${codexHome})`,
 } as const

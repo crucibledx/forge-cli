@@ -109,6 +109,7 @@ Forge auto-detects the layout and maps each file to every harness's native forma
 | **Windsurf**           | `.windsurf/rules/`, `.windsurf/workflows/`                                  | frontmatter injection        |
 | **GitHub Copilot**     | `.github/skills/`, `.github/instructions/`                                  | `.md` → `.instructions.md`   |
 | **Cline**              | `.cline/skills/`, `.clinerules/`                                            | —                            |
+| **Codex**              | plugins, user scope                                                         | —                            |
 | **Droid**              | `.factory/skills/`, `.factory/commands/`, `.factory/droids/` (no rules)     | —                            |
 
 Only active tools are synced. If your project doesn't use Windsurf, Forge won't touch `.windsurf/`. Adding a new harness is [one file](docs/how-to-add-harness.md).

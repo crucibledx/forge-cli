@@ -20,6 +20,8 @@ an example, a counterexample, acceptance IDs and existing test paths. `bun run c
 | BR-10 | Disposable homes, isolated Git and fake schedulers              | Use operator credentials, live sources or invented readiness                             | Harness; isolation, lane and checker tests                    |
 | BR-11 | Own settings keys and array entries by identity, never the file | Rewrite a shared settings file, match array entries by index, delete a user sibling key  | Infrastructure; keyed-merge, sync planning and state tests    |
 | BR-12 | Run a harness CLI only after a committed user-scope opt-in run  | Run `droid` in a dry run, after an abort or rollback, or on a key the user changed       | Application; activation runner and fake-`droid` sync tests    |
+| BR-13 | Run `codex` only after a committed user-scope run that delivers to Codex or tears down an earlier delivery | Run `codex` in a dry run, after an abort or rollback, or with Codex disabled | Application; Codex activation step and fake-`codex` sync tests |
+| BR-14 | Change `$CODEX_HOME` only through the `codex` CLI | Write, merge or delete a file under `$CODEX_HOME` from forge | Application; `CODEX_HOME` snapshot in every fake-`codex` run |
 
 ### Keyed merges and state v3 (spec 0003 §6)
 
@@ -60,6 +62,18 @@ the settings object it touches; state hashes compare canonical values, so that i
 the recorded executable, and on Windows a `.cmd` or `.bat` counts as missing, since it needs a shell (`0008-AC-13`).
 What forge plans for `codex` comes from a read-only look at `$CODEX_HOME/config.toml` and Codex's plugin cache, with
 Windows paths compared without the `\\?\` prefix and case-insensitively (`0008-AC-10`).
+
+### Codex CLI activation (spec 0008 §6)
+
+BR-13 and BR-14 cover the `codex` CLI, which installs Codex plugins in `$CODEX_HOME` outside forge's transaction.
+Forge runs `codex` only after a committed `forge sync --global` with Codex enabled that delivers plugins to Codex or
+tears down an earlier delivery (the activation record or a Codex marketplace entry at forge's root), and after
+`forge uninstall --global`; never in a dry run, after an abort or a rollback, in a project sync or while Codex is
+disabled. The dry run reads Codex's state and lists the commands without starting a `codex` process, not even
+`codex --version` (`0008-AC-14`, `0008-AC-16`, `0008-AC-17`, `0008-AC-20`). The commands cannot be rolled back: a
+failure or timeout is a warning, the sync exits 0 and the next sync retries; uninstall prints each command left to
+run by hand. Forge itself never writes under `$CODEX_HOME`: it only reads `config.toml` and the plugin cache, and
+every fake-`codex` e2e run compares a snapshot of `$CODEX_HOME` with the fake CLI's write log (`0008-AC-15`).
 
 ### Native plugin MCP (spec 0006 §4)
 

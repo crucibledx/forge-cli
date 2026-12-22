@@ -34,9 +34,11 @@ export function runHarnessScan(projectRoot: string): HarnessScanResult {
 
 // ─── Selection ───────────────────────────────────────────────────────────────
 
+/** `notes`: a hint per harness that replaces the detection hint, such as what enabling it does. */
 export async function promptHarnessSelection(
   scan: HarnessScanResult,
   initialIds: HarnessId[],
+  notes: Partial<Record<string, string>> = {},
 ): Promise<HarnessConfig[]> {
   const M = HARNESS_PROMPT_MESSAGES
   const {allHarnesses, detectionResults} = scan
@@ -50,7 +52,7 @@ export async function promptHarnessSelection(
       if (result?.detected) {
         hint = result.scope === 'global' ? (result.evidence?.split(', ')[0] ?? M.detectedGlobalHint) : M.detectedHint
       }
-      return {value: a.id, label: a.name, hint}
+      return {value: a.id, label: a.name, hint: notes[a.id] ?? hint}
     }),
     initialValues: initialIds,
   })

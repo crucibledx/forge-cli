@@ -198,3 +198,37 @@ describe('docs/plugins.md Known differences for Codex (spec 0008 §4, §7)', () 
       expect(section).toContain(text)
   })
 })
+
+describe('0008-AC-23 docs for Codex delivery', () => {
+  const read = async (path: string) =>
+    (await readFile(join(import.meta.dir, '../../../', path), 'utf8')).replace(/\s+/g, ' ')
+
+  it('docs/plugins.md has the five Deliver to Codex subsections, the skill-listing row and the downgrade text', async () => {
+    const doc = await read('docs/plugins.md')
+    const section = doc.slice(doc.indexOf('## Deliver to Codex'))
+    const headings = [
+      '### Enable Codex',
+      '### What Codex receives',
+      '### Known differences for Codex',
+      '### What forge runs',
+      '### Leave Codex',
+    ]
+    const at = headings.map((heading) => section.indexOf(heading))
+    expect(at.every((index) => index > 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(section).toContain('codex.exe')
+    expect(section).toMatch(/\| Skill listing over Codex's budget \| May list plugin skills after project skills/)
+    for (const text of ['CODEX_HOME', 'IDE extension', 'desktop app', 'again after a hook script changes', 'retries'])
+      expect(section).toContain(text)
+    expect(section).toContain(
+      "Before downgrading below v0.10.0, remove `codex` from the plugins' harnesses and run `forge sync --global` until it runs no Codex command.",
+    )
+  })
+
+  it("README's harness table has the Codex row and specs 0003 and 0005 carry the user-scope note", async () => {
+    expect(await read('README.md')).toMatch(/\| \*\*Codex\*\* \| plugins, user scope \|/)
+    const note = 'Amended by 0008: Codex plugins are delivered at user scope under $CODEX_HOME.'
+    for (const spec of ['specs/0003-plugin-packages-and-delivery.md', 'specs/0005-compile-and-guardian.md'])
+      expect(await read(spec)).toContain(note)
+  })
+})

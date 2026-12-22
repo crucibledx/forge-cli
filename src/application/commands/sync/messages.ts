@@ -120,8 +120,7 @@ export const SYNC_MESSAGES = {
     userScopeOnly: (plugin: string) =>
       `plugins are delivered at user scope only; move ${plugin} to ~/.crucible/forge.config.yaml`,
     projectNotDelivered: PLUGIN_STATUS_MESSAGES.projectNotDelivered,
-    codexInstallNote: (codexHome: string) =>
-      `forge installs it with the codex CLI after sync (CODEX_HOME: ${codexHome})`,
+    codexInstallNote: PLUGIN_STATUS_MESSAGES.codexInstallNote,
     duplicateEnabled: (d: DuplicateMessage) =>
       `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
       `with forge's "${d.forgeKey}" as well, ${d.harness} loads two copies. ${duplicateFix(d)}`,

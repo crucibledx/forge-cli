@@ -27,6 +27,7 @@ export const INIT_MESSAGES = {
     return `Existing ${configDisplayPath()} found. Edit it manually or run \`${forgeCommand('config')}\`.`
   },
   configWrittenTo: (path: string) => `Config written to ${path}`,
+  codexProjectHint: 'Codex plugins are delivered from ~/.crucible/forge.config.yaml',
 
   harnesses: {
     select: AP.select,
@@ -55,6 +56,7 @@ export const INIT_MESSAGES = {
 
   flags: {
     harnesses: (ids: readonly string[]) => `Harnesses: ${ids.length ? ids.join(', ') : 'none'}`,
+    codex: (note: string) => `Codex: ${note}`,
     noHarness: 'No coding harness was detected in this project, so --yes has none to enable.',
     unknownHarness: (id: string) => `--harness "${id}" names no known harness.`,
     harnessHint: (available: string) => `Pass --harness with comma-separated ids from: ${available}.`,

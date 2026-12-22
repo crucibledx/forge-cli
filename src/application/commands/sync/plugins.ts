@@ -79,6 +79,7 @@ import {
   SKIP_REASONS,
 } from '@infrastructure/plugins'
 
+import {homeDisplayPath} from '../shared/scope'
 import {CommandError} from '../types'
 import type {ActivationState} from './activation'
 import type {CodexActivationStep} from './codex-activation'
@@ -764,7 +765,8 @@ function renderCodexActivation(step: CodexActivationStep | undefined, dryRun: bo
   const A = SYNC_MESSAGES.codexActivation
   // A dry run that delivers to Codex always says what it would run; otherwise the step is silent with nothing to say.
   const listEmpty = dryRun && step.delivered.length > 0
-  if (step.lines.length || step.notes?.length || listEmpty) renderer.render(`  ${A.header(step.codexHome, dryRun)}`)
+  if (step.lines.length || step.notes?.length || listEmpty)
+    renderer.render(`  ${A.header(homeDisplayPath(step.codexHome), dryRun)}`)
   if (!step.lines.length && listEmpty) renderer.renderDim(`    ${A.nothing}`)
   step.lines.forEach((line) => renderer.renderDim(`    ${line}`))
   step.notes?.forEach((line) => renderer.renderDim(`    ${line}`))
@@ -811,7 +813,7 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
       const note = activates
         ? M.cliInstallNote
         : codexHome !== undefined
-          ? M.codexInstallNote(codexHome)
+          ? M.codexInstallNote(homeDisplayPath(codexHome))
           : definition.plugin?.installNote
       if (note) renderer.renderDim(`      ${definition.name} ${note}`)
       const installed = report.harnessInstalled[harness as PluginHarnessId]

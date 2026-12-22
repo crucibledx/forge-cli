@@ -66,8 +66,26 @@ export const validationLanes: readonly ValidationLane[] = [
       'AC-18',
       'AC-19',
       'AC-23',
+      '0008-AC-14',
+      '0008-AC-15',
+      '0008-AC-16',
+      '0008-AC-17',
+      '0008-AC-20',
     ],
-    br_ids: ['BR-01', 'BR-02', 'BR-03', 'BR-04', 'BR-05', 'BR-06', 'BR-07', 'BR-08', 'BR-09', 'BR-10'],
+    br_ids: [
+      'BR-01',
+      'BR-02',
+      'BR-03',
+      'BR-04',
+      'BR-05',
+      'BR-06',
+      'BR-07',
+      'BR-08',
+      'BR-09',
+      'BR-10',
+      'BR-13',
+      'BR-14',
+    ],
     checks: [run('test:e2e')],
   },
   {
@@ -255,5 +273,11 @@ export const acceptanceIds = [
   // Spec 0008's Codex state read and finding `codex` (Windows paths included), for the codex runs BR-12 covers.
   '0008-AC-10',
   '0008-AC-13',
+  // Spec 0008's Codex CLI runs (BR-13) and the never-write rule for $CODEX_HOME (BR-14).
+  '0008-AC-14',
+  '0008-AC-15',
+  '0008-AC-16',
+  '0008-AC-17',
+  '0008-AC-20',
 ]
-export const businessRuleIds = Array.from({length: 12}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)
+export const businessRuleIds = Array.from({length: 14}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)
