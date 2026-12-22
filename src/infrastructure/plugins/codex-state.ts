@@ -69,12 +69,26 @@ export async function readCodexMarketplaceEntry(codexHome: string, root: string)
 /** Codex's `validate_plugin_version_segment`: the cache directory names it accepts as an installed version. */
 export const isVersionSegment = (name: string) => name !== '.' && name !== '..' && /^[A-Za-z0-9._+-]+$/.test(name)
 
+const isAbsent = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? String(error)
+
+/** A directory forge could not list for a reason other than its absence, such as `EACCES`. */
+class UnreadableDirectory extends Error {
+  constructor(
+    readonly path: string,
+    readonly code: string,
+  ) {
+    super(`${path}: ${code}`)
+  }
+}
+
 const directories = async (path: string): Promise<string[]> => {
   let entries: Dirent[]
   try {
     entries = await readdir(path, {withFileTypes: true})
-  } catch {
-    return []
+  } catch (error) {
+    if (isAbsent(error)) return []
+    throw new UnreadableDirectory(path, errorCode(error))
   }
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
 }
@@ -94,7 +108,8 @@ export const CODEX_STATE_READS = {OK: 'ok', MISSING_HOME: 'missing-home', UNREAD
 export type CodexStateRead =
   | {status: typeof CODEX_STATE_READS.OK; state: CodexState}
   | {status: typeof CODEX_STATE_READS.MISSING_HOME}
-  | {status: typeof CODEX_STATE_READS.UNREADABLE; path: string}
+  /** `error` is set when a filesystem call failed; without it `config.toml` could not be parsed. */
+  | {status: typeof CODEX_STATE_READS.UNREADABLE; path: string; error?: string}
 
 const EMPTY_STATE: CodexState = {marketplace: CODEX_ENTRIES.NONE, plugins: []}
 
@@ -103,16 +118,20 @@ const EMPTY_STATE: CodexState = {marketplace: CODEX_ENTRIES.NONE, plugins: []}
  * plugins configured as `plugins."<name>@crucible-forge-user"` (disabled when `enabled = false`) and the ones its cache
  * holds. A missing `config.toml` is an empty state; one that cannot be parsed is `unreadable`. With `homeRequired` (a set
  * `CODEX_HOME`) a home that does not exist is `missing-home`, since Codex fails then too; otherwise it reads as empty.
+ * Only absence reads as empty: a home or cache directory that cannot be read, such as for `EACCES`, is `unreadable`.
  */
 export async function readCodexState(
   codexHome: string,
   root: string,
   options: {homeRequired?: boolean} = {},
 ): Promise<CodexStateRead> {
-  const exists = await stat(codexHome).then(
-    (info) => info.isDirectory(),
-    () => false,
-  )
+  let exists: boolean
+  try {
+    exists = (await stat(codexHome)).isDirectory()
+  } catch (error) {
+    if (!isAbsent(error)) return {status: CODEX_STATE_READS.UNREADABLE, path: codexHome, error: errorCode(error)}
+    exists = false
+  }
   if (!exists)
     return options.homeRequired
       ? {status: CODEX_STATE_READS.MISSING_HOME}
@@ -126,7 +145,13 @@ export async function readCodexState(
     for (const [id, value] of Object.entries(table))
       if (id.endsWith(suffix) && id.length > suffix.length)
         configured.set(id.slice(0, -suffix.length), isRecord(value) && value.enabled === false)
-  const installed = await installedPlugins(codexHome)
+  let installed: Set<string>
+  try {
+    installed = await installedPlugins(codexHome)
+  } catch (error) {
+    if (!(error instanceof UnreadableDirectory)) throw error
+    return {status: CODEX_STATE_READS.UNREADABLE, path: error.path, error: error.code}
+  }
   const names = [...new Set([...configured.keys(), ...installed])].sort()
   const plugins: CodexPluginState[] = names.map((name) => ({
     name,
