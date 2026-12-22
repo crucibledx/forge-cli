@@ -101,6 +101,13 @@ export async function confirm(options: {message: string; initialValue?: boolean}
   return result as boolean
 }
 
+/** Like `confirm`, but a cancelled prompt answers no instead of exiting, so the caller decides the exit code. */
+export async function confirmOrCancel(options: {message: string; initialValue?: boolean}): Promise<boolean> {
+  requireTerminal(options.message)
+  const result = await clack.confirm({message: options.message, initialValue: options.initialValue ?? false})
+  return !clack.isCancel(result) && result === true
+}
+
 export function intro(message: string): void {
   clack.intro(pc.bold(message))
 }

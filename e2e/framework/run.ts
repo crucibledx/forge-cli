@@ -138,6 +138,17 @@ export async function runScheduler(cwd: string, subcommand: string, args: string
   return runCommand(cwd, 'scheduler', [subcommand, ...args])
 }
 
+/**
+ * Runs `forge plugin <subcommand>` interactively (PTY).
+ */
+export async function runPluginSession(
+  cwd: string,
+  args: string[],
+  drive: (cli: CLISession) => Promise<void>,
+): Promise<CLIResult> {
+  return driveSession(spawnInteractive(cwd, 'plugin', args), drive)
+}
+
 export async function runUninstallSession(cwd: string, drive: (cli: CLISession) => Promise<void>): Promise<CLIResult> {
   const cli = spawnInteractive(cwd, 'uninstall')
   return driveSession(cli, drive)

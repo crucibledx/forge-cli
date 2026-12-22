@@ -1,7 +1,31 @@
 export const PLUGIN_MESSAGES = {
-  description: 'Validate harness plugin packages',
+  description: 'Add and validate harness plugin packages',
   missingSubcommand: 'Specify a plugin subcommand',
-  missingSubcommandHint: 'Run `forge plugin validate [path]` to check a plugin package',
+  missingSubcommandHint:
+    'Run `forge plugin add <name> --source …` to install a plugin, or `forge plugin validate [path]` to check one',
+  jsonOption: 'Print the result as JSON',
+  dryRunOption: 'Show the plan without writing anything',
+  yesOption: 'Apply without asking for confirmation',
+  forceOption: 'Overwrite forge-owned files and settings keys that were changed outside forge',
+  needsYes: (command: string) => `forge ${command} asks before it writes, and cannot ask here`,
+  needsYesHint: 'Pass --yes to apply without asking, or --dry-run to only show the plan',
+  cancelled: 'Cancelled; nothing was written',
+  add: {
+    description: 'Record a plugin in the config, then resolve, lock and install it',
+    sourceOption: 'Where the plugin comes from: local:<path> or git:<url>',
+    pathOption: 'Plugin directory inside the git repository',
+    refOption: 'Git branch, tag or full commit SHA to resolve',
+    scopeOption: 'project or user; must match the config (user needs --global)',
+    confirm: (name: string, config: string) => `Add ${name} to ${config} and apply this plan?`,
+    done: (name: string, config: string) => `Added ${name} to ${config}`,
+    exists: (name: string, config: string) => `Plugin "${name}" is already in ${config} (PluginExists)`,
+    existsHint: (name: string) => `Edit the "${name}" entry in the config, then run forge sync`,
+    badSource: (source: string | undefined) =>
+      source ? `Unknown plugin source "${source}"` : 'forge plugin add needs --source',
+    sourceHint: 'Pass --source local:<path> or --source git:<url>; --path and --ref apply to git sources only',
+    gitOnly: '--path and --ref apply to git sources only',
+    invalid: (name: string, issues: string[]) => `Plugin "${name}" is not a valid config entry: ${issues.join('; ')}`,
+  },
   validate: {
     description: 'Validate an Agent Plugins, Droid or Claude Code plugin and report its portability per harness',
     jsonOption: 'Print the result as JSON',

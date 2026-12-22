@@ -1,7 +1,14 @@
 import {commandsRegistry} from '../registry'
 import type {CommandDefinition} from '../types'
+import {runPluginAdd} from './add'
 import {runPlugin, runPluginValidate} from './handler'
 import {PLUGIN_MESSAGES as M} from './messages'
+
+const changeOptions = [
+  {flags: '--dry-run', description: M.dryRunOption, defaultValue: false},
+  {flags: '-y, --yes', description: M.yesOption, defaultValue: false},
+  {flags: '--json', description: M.jsonOption, defaultValue: false},
+]
 
 export const pluginCommand: CommandDefinition = {
   name: 'plugin',
@@ -9,6 +16,19 @@ export const pluginCommand: CommandDefinition = {
   options: [],
   action: runPlugin,
   subcommands: [
+    {
+      name: 'add <name>',
+      description: M.add.description,
+      options: [
+        {flags: '--source <source>', description: M.add.sourceOption},
+        {flags: '--path <path>', description: M.add.pathOption},
+        {flags: '--ref <ref>', description: M.add.refOption},
+        {flags: '--scope <scope>', description: M.add.scopeOption},
+        {flags: '--force', description: M.forceOption, defaultValue: false},
+        ...changeOptions,
+      ],
+      action: runPluginAdd,
+    },
     {
       name: 'validate [path]',
       description: M.validate.description,
