@@ -436,9 +436,12 @@ export async function buildPlan(
       warnings.push(`Retaining tracked path with disabled, unknown or ambiguous ownership: ${path}`)
       continue
     }
-    if (config.keep_local) continue
     if (entry.preexisting) {
       summaries.push({targetPath: path, sourcePath: '', harnessId: owner.id, status: S.RELEASED})
+      continue
+    }
+    if (config.keep_local) {
+      summaries.push({targetPath: path, sourcePath: '', harnessId: owner.id, status: S.KEPT})
       continue
     }
     try {

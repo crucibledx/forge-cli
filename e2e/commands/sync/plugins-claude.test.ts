@@ -18,6 +18,7 @@ import {
   bareRepoCommit,
   createBareRepo,
   runCommand,
+  runStatus,
   runSync,
   runUninstallSession,
   setBareRepoRef,
@@ -450,6 +451,8 @@ describe('removing a Claude Code plugin (AC-13)', () => {
       expect(await readJson(join(dir, '.claude/settings.local.json'))).toEqual(SIBLINGS)
       expect(existsSync(join(dir, '.claude/rules/hello--style.md'))).toBe(keepLocal)
       expect(existsSync(join(dir, '.crucible/plugins/hello'))).toBe(false)
+      // A kept rule of a plugin the lock no longer names is not "in sync" (#198).
+      if (keepLocal) expect((await runStatus(dir)).output).toContain('1 file(s) removed from source')
     })
 
   it(
