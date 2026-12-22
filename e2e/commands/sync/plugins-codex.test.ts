@@ -168,9 +168,12 @@ describe('0008-AC-7 the Codex-only root in a sync', () => {
       await writeFile(catalogPath, JSON.stringify(edited, null, 2) + '\n')
       expect(count((await user('status')).output, catalogDrift)).toBe(1)
     }
-    // Entry order carries no meaning.
-    await writeFile(catalogPath, JSON.stringify({...parsed, plugins: parsed.plugins.toReversed()}, null, 2) + '\n')
-    expect((await user('status')).output).not.toContain(catalogDrift)
+    // Neither entry order nor key order carries meaning.
+    const [first, ...rest] = parsed.plugins
+    for (const plugins of [parsed.plugins.toReversed(), [{source: first.source, name: first.name}, ...rest]]) {
+      await writeFile(catalogPath, JSON.stringify({...parsed, plugins}, null, 2) + '\n')
+      expect((await user('status')).output).not.toContain(catalogDrift)
+    }
     await writeFile(catalogPath, catalog)
 
     await appendFile(join(root, 'codex-target/1.0.0/skills/review/SKILL.md'), 'edited\n')

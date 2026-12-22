@@ -1,6 +1,7 @@
 import {join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 
+import {canonicalJson} from '@domain/compile'
 import type {ProjectConfig} from '@domain/config/types'
 import {getAllHarnesses, getHarness} from '@domain/harnesses'
 import type {PluginHarnessId, PluginLock, PluginLockEntry, PluginScope} from '@domain/plugins'
@@ -175,8 +176,10 @@ async function codexRootDrift(report: PluginStatusReport, lock: PluginLock, home
   const unordered = (document: unknown) => {
     if (typeof document !== 'object' || document === null || !Array.isArray((document as {plugins?: unknown}).plugins))
       return document
-    const order = (item: unknown) => JSON.stringify(item) ?? ''
-    return {...document, plugins: pluginsOf(document).toSorted((a, b) => order(a).localeCompare(order(b)))}
+    return {
+      ...document,
+      plugins: pluginsOf(document).toSorted((a, b) => canonicalJson(a).localeCompare(canonicalJson(b))),
+    }
   }
   if (!missing && !isDeepStrictEqual(unordered(catalog), unordered(expected)))
     report.drift.push(M.cacheDiffers(shown(CODEX_CATALOG)))
