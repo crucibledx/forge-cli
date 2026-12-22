@@ -52,19 +52,26 @@ export async function readActivationRecord(home: string): Promise<ActivationReco
   return {state: RECORD_STATES.OK, record: {droid: parsed.data.droid, plugins: parsed.data.plugins}}
 }
 
-/** Replaces the record by rename, so a crash leaves the old record or the new one, never a partial file. */
-export async function writeActivationRecord(home: string, record: {droid: string; plugins: Record<string, string>}) {
-  const path = join(home, ACTIVATION_RECORD_PATH)
+/** Writes `text` to `path` by rename, so a crash leaves the old file or the new one, never a partial file. */
+export async function replaceFile(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), {recursive: true})
   const temp = `${path}.${process.pid}.tmp`
-  const plugins = Object.fromEntries(Object.entries(record.plugins).sort(([a], [b]) => a.localeCompare(b)))
-  await writeFile(temp, JSON.stringify({version: 1, droid: record.droid, plugins}, null, 2) + '\n')
+  await writeFile(temp, text)
   try {
     await rename(temp, path)
   } catch (error) {
     await rm(temp, {force: true})
     throw error
   }
+}
+
+/** Replaces the record by rename, so a crash leaves the old record or the new one, never a partial file. */
+export async function writeActivationRecord(home: string, record: {droid: string; plugins: Record<string, string>}) {
+  const plugins = Object.fromEntries(Object.entries(record.plugins).sort(([a], [b]) => a.localeCompare(b)))
+  await replaceFile(
+    join(home, ACTIVATION_RECORD_PATH),
+    JSON.stringify({version: 1, droid: record.droid, plugins}, null, 2) + '\n',
+  )
 }
 
 export async function deleteActivationRecord(home: string): Promise<void> {

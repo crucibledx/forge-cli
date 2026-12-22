@@ -174,13 +174,14 @@ export const safetyLedger: SafetyRule[] = [
     layer: SAFETY_LAYERS.APPLICATION,
     example: 'Run the droid CLI only after a committed user sync that opted in, on keys forge owns with its values',
     counterexample: 'Run droid in a dry run, after an abort or rollback, or on a settings key the user changed',
-    ac_ids: ['0003-AC-27', '0003-AC-28', '0003-AC-34', '0008-AC-13'],
+    ac_ids: ['0003-AC-27', '0003-AC-28', '0003-AC-34', '0008-AC-10', '0008-AC-13'],
     tests: [
       'e2e/commands/sync/plugin-activation.test.ts',
       'e2e/commands/sync/plugin-teardown.test.ts',
       'e2e/commands/uninstall-droid-activation.test.ts',
       'src/infrastructure/plugins/droid-cli.test.ts',
       'src/infrastructure/plugins/harness-cli.test.ts',
+      'src/infrastructure/plugins/codex-state.test.ts',
     ],
   },
 ]
