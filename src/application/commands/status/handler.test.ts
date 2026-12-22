@@ -268,41 +268,83 @@ describe('runStatus', () => {
     expect(warnings).toHaveLength(0)
   })
 
-  it('reports a tracked file as removed from source when no source is configured, but not a plugin rule (#198)', async () => {
-    mockSyncState = {
-      lastSync: new Date().toISOString(),
-      files: {
-        '.claude/skills/a.md': {hash: hashContent('same'), sourceName: 'team', baseline: 'installed'},
-        '.claude/rules/hello.md': {hash: hashContent('rule'), sourceName: 'plugins', baseline: 'installed'},
-      },
+  describe('tracked files against sources and the plugin lock (#198)', () => {
+    const rule = '.claude/rules/hello--style.md'
+    const ruleLock = serializePluginLock({
+      ...emptyPluginLock(),
+      plugins: [
+        {
+          name: 'hello',
+          version: '1.0.0',
+          source: {type: 'local', path: '/plugins/hello'},
+          contentHash: '0'.repeat(64),
+          outputs: {'claude-code': '0'.repeat(64)},
+        },
+      ],
+    })
+    const cacheRule = async (text: string) => {
+      const base = join(mockRoot, '.crucible/plugins/hello/1.0.0')
+      await mkdir(join(base, 'claude-code'), {recursive: true})
+      await mkdir(join(base, 'claude-code.rules'), {recursive: true})
+      await writeFile(join(base, 'claude-code.rules/hello--style.md'), text)
     }
-    mockDiskContents = {'.claude/skills/a.md': 'same', '.claude/rules/hello.md': 'rule'}
-
-    await runStatus({} as never)
-
-    const driftCalls = rendererCalls.filter((c) => c.method === 'renderDriftFile').map((c) => c.args)
-    expect(driftCalls).toEqual([
-      ['.claude/skills/a.md', DRIFT_STATUSES.REMOVED_FROM_SOURCE],
-      ['.claude/rules/hello.md', DRIFT_STATUSES.IN_SYNC],
-    ])
-  })
-
-  it('compares a plugin rule only with its own install while sources are configured', async () => {
-    mockSyncState = {
-      lastSync: new Date().toISOString(),
-      files: {
-        '.claude/rules/hello.md': {hash: hashContent('rule'), sourceName: 'plugins', baseline: 'installed'},
-      },
+    const tracked = (files: Record<string, {text: string; sourceName: string}>) => {
+      mockSyncState = {
+        lastSync: new Date().toISOString(),
+        files: Object.fromEntries(
+          Object.entries(files).map(([path, {text, sourceName}]) => [
+            path,
+            {hash: hashContent(text), sourceName, baseline: 'installed' as const},
+          ]),
+        ),
+      }
+      mockDiskContents = Object.fromEntries(Object.entries(files).map(([path, {text}]) => [path, text]))
     }
-    mockDiskContents = {'.claude/rules/hello.md': 'rule'}
-    mockSources = [{name: 'team', type: 'local', path: '/team'}]
+    const drift = async () => {
+      await runStatus({} as never)
+      return rendererCalls.filter((c) => c.method === 'renderDriftFile').map((c) => c.args)
+    }
 
-    await runStatus({} as never)
+    it('reports a tracked file as removed from source when no source is configured', async () => {
+      tracked({'.claude/skills/a.md': {text: 'same', sourceName: 'team'}})
+      expect(await drift()).toEqual([['.claude/skills/a.md', DRIFT_STATUSES.REMOVED_FROM_SOURCE]])
+    })
 
-    const driftCalls = rendererCalls.filter((c) => c.method === 'renderDriftFile').map((c) => c.args)
-    expect(driftCalls).toEqual([['.claude/rules/hello.md', DRIFT_STATUSES.IN_SYNC]])
+    it('compares an ordinary source named "plugins" like any other source', async () => {
+      tracked({'.claude/skills/a.md': {text: 'same', sourceName: 'plugins'}})
+      mockSources = [{name: 'plugins', type: 'local', path: '/plugins'}]
+      mockSourceFiles = [{relativePath: 'skills/a.md', content: 'same'}]
+      expect(await drift()).toEqual([['.claude/skills/a.md', DRIFT_STATUSES.IN_SYNC]])
+      rendererCalls = []
+      mockSourceFiles = []
+      expect(await drift()).toEqual([['.claude/skills/a.md', DRIFT_STATUSES.REMOVED_FROM_SOURCE]])
+    })
+
+    it('compares a rule the lock still delivers with its cached install, with or without a source', async () => {
+      await writeLock(ruleLock)
+      await cacheRule('Be brief.\n')
+      tracked({[rule]: {text: 'Be brief.\n', sourceName: 'plugins'}})
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
+      rendererCalls = []
+      mockSources = [{name: 'team', type: 'local', path: '/team'}]
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
+      rendererCalls = []
+      await cacheRule('Be briefer.\n')
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.REMOTE_UPDATED]])
+    })
+
+    it('reports a retained rule of a plugin no longer in the lock as removed from source', async () => {
+      tracked({[rule]: {text: 'Be brief.\n', sourceName: 'plugins'}})
+      mockSources = [{name: 'team', type: 'local', path: '/team'}]
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.REMOVED_FROM_SOURCE]])
+    })
+
+    it('checks a locked rule only for local drift while its cached tree is missing', async () => {
+      await writeLock(ruleLock)
+      tracked({[rule]: {text: 'Be brief.\n', sourceName: 'plugins'}})
+      expect(await drift()).toEqual([[rule, DRIFT_STATUSES.IN_SYNC]])
+    })
   })
-
   it('shows plugins and their drift from the real lock and cache, also before the first sync (0003 AC-20)', async () => {
     await writeLock(helloLock)
 

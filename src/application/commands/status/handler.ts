@@ -1,9 +1,11 @@
 import {homedir} from 'node:os'
+import {join} from 'node:path'
 
 import type {ProjectConfig} from '@domain/config/types'
 import {SYNC_CONFIG_DEFAULTS} from '@domain/config/types'
 import {formatShortDateTime} from '@domain/format'
 import {getHarness} from '@domain/harnesses'
+import type {PluginScope} from '@domain/plugins'
 import {PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
 import {describeCron, nextCronRun} from '@domain/scheduler'
@@ -18,6 +20,7 @@ import {loadSyncState} from '@infrastructure/config'
 import {readDiskContents} from '@infrastructure/fs'
 import io from '@infrastructure/io'
 import {createFileLogger} from '@infrastructure/logger'
+import {PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS, readCachedOutput, readPluginLock} from '@infrastructure/plugins'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {loadSourceFiles} from '@infrastructure/source'
 
@@ -52,8 +55,9 @@ export const runStatus: StatusCommandAction = async () => {
   // Try to fetch remote state for richer drift info
   const remoteContents = await fetchRemoteContents(config)
 
+  const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
   const summary = remoteContents
-    ? sourceDrift(syncState, diskContents, remoteContents)
+    ? sourceDrift(syncState, diskContents, remoteContents, await lockedPluginRules(projectRoot, scope))
     : detectDrift(syncState, diskContents)
 
   logger.debug('status checked', {driftCount: summary.files.length, hasRemote: !!remoteContents})
@@ -121,25 +125,52 @@ async function showConfigContext(config: ProjectConfig, projectRoot: string): Pr
   }
 }
 
-/** Plugin rule files come from the plugin lock, not a source, so only their local drift counts. */
+const ruleDecoder = new TextDecoder('utf-8', {ignoreBOM: true})
+
+/**
+ * The plugin rule files the current lock delivers, read from the plugin cache as sync installs them. `unread` holds the
+ * rule-file name prefix (`<dir><plugin>--`) of each locked delivery whose cached tree is missing or unreadable.
+ */
+async function lockedPluginRules(
+  root: string,
+  scope: PluginScope,
+): Promise<{contents: Record<string, string>; unread: string[]}> {
+  const contents: Record<string, string> = {}
+  const unread: string[] = []
+  const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope])).catch(() => null)
+  const cacheRoot = join(root, PLUGIN_CACHE_DIRS[scope])
+  for (const entry of lock?.plugins ?? [])
+    for (const harness of Object.keys(entry.outputs)) {
+      const rule = getHarness(harness).components.rule
+      const dir = scope === PLUGIN_SCOPES.USER ? rule?.global?.replace(/^~\//, '') : rule?.project
+      if (!dir) continue
+      const cached = await readCachedOutput(cacheRoot, entry, harness)
+      // Rule files are named `<plugin>--<rule>.md` (claudeRuleFileName).
+      if (!cached) unread.push(`${dir}${entry.name}--`)
+      for (const file of cached?.claudeRules ?? []) contents[`${dir}${file.path}`] = ruleDecoder.decode(file.content)
+    }
+  return {contents, unread}
+}
+
+/**
+ * Source files and the plugin rules the lock delivers are compared with what they would install; a tracked file
+ * neither delivers is removed from source. A locked rule whose cached tree cannot be read gets a local-only check.
+ */
 function sourceDrift(
   state: SyncState,
   disk: Record<string, string | Uint8Array | null>,
   remote: Record<string, string>,
+  rules: {contents: Record<string, string>; unread: string[]},
 ): DriftSummary {
-  const fromPlugins = (entry: SyncStateEntry) => entry.sourceName === PLUGIN_SOURCE_NAME
-  const subset = (keep: (entry: SyncStateEntry) => boolean) => ({
+  const unread = (path: string, entry: SyncStateEntry) =>
+    entry.sourceName === PLUGIN_SOURCE_NAME && rules.unread.some((prefix) => path.startsWith(prefix))
+  const subset = (keep: boolean) => ({
     ...state,
-    files: Object.fromEntries(Object.entries(state.files).filter(([, entry]) => keep(entry))),
+    files: Object.fromEntries(Object.entries(state.files).filter(([path, entry]) => unread(path, entry) === keep)),
   })
-  const sourced = detectFullDrift(
-    subset((entry) => !fromPlugins(entry)),
-    disk,
-    remote,
-  )
-  return {...sourced, files: [...sourced.files, ...detectDrift(subset(fromPlugins), disk).files]}
+  const full = detectFullDrift(subset(false), disk, {...remote, ...rules.contents})
+  return {...full, files: [...full.files, ...detectDrift(subset(true), disk).files]}
 }
-
 /** Null when a source cannot be read; with no sources configured, every tracked file is out of source. */
 async function fetchRemoteContents(config: ProjectConfig): Promise<Record<string, string> | null> {
   if (config.sources.length === 0) return {}
