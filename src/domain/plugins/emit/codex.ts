@@ -1,5 +1,4 @@
-import type {FormattingOptions, Node} from 'jsonc-parser'
-import {applyEdits, modify, parseTree} from 'jsonc-parser'
+import {parseTree} from 'jsonc-parser'
 
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
 import {codexHooks} from '../dialect'
@@ -32,6 +31,31 @@ function codexManifest({name, version, description, metadata = {}, openai = {}}:
 }
 
 /**
+ * Sets a top-level string property, touching no other byte: an existing value is replaced where it is, and a new
+ * property at `index` copies the spacing of the object's first property, so compact and tab-indented manifests keep
+ * their style. jsonc-parser's formatter would reflow the surrounding text instead.
+ */
+function setManifestString(text: string, key: string, value: string, index: number): string {
+  const root = parseTree(text)
+  const properties = root?.children ?? []
+  const existing = properties.findLast((property) => property.children?.[0].value === key)?.children?.[1]
+  if (existing)
+    return text.slice(0, existing.offset) + JSON.stringify(value) + text.slice(existing.offset + existing.length)
+  if (!root) return text
+  const [first] = properties
+  if (!first)
+    return `${text.slice(0, root.offset + 1)}${JSON.stringify(key)}: ${JSON.stringify(value)}${text.slice(root.offset + 1)}`
+  const [firstKey, firstValue] = first.children!
+  const entry =
+    JSON.stringify(key) + text.slice(firstKey.offset + firstKey.length, firstValue.offset) + JSON.stringify(value)
+  const lead = text.slice(root.offset + 1, first.offset)
+  if (index === 0) return text.slice(0, first.offset) + entry + ',' + lead + text.slice(first.offset)
+  const previous = properties[index - 1]
+  const end = previous.offset + previous.length
+  return text.slice(0, end) + ',' + lead + entry + text.slice(end)
+}
+
+/**
  * Spec 0008 §2: a Codex package's own manifest with only the targeted edits that keep the installed plugin named and
  * versioned as forge locked it: Codex would otherwise take the directory name or the raw version string.
  */
@@ -44,20 +68,12 @@ function editedCodexManifest(file: PluginFile, {name, version}: PluginManifest):
     return file
   }
   if (!isObject(raw)) return file
-  const formattingOptions: FormattingOptions = {
-    insertSpaces: true,
-    tabSize: 2,
-    eol: text.includes('\r\n') ? '\r\n' : '\n',
-  }
-  const keys = (json: string) =>
-    (parseTree(json)?.children ?? []).map((property: Node) => property.children?.[0].value as string)
   let out = text
   if (raw.name === undefined || (typeof raw.name === 'string' && raw.name.trim() === ''))
-    out = applyEdits(out, modify(out, ['name'], name, {formattingOptions, getInsertionIndex: () => 0}))
+    out = setManifestString(out, 'name', name, 0)
   if (raw.version !== version) {
-    // A new key goes right after `name`; an existing one is replaced where it is.
-    const after = keys(out).indexOf('name') + 1
-    out = applyEdits(out, modify(out, ['version'], version, {formattingOptions, getInsertionIndex: () => after}))
+    const keys = (parseTree(out)?.children ?? []).map((property) => property.children?.[0].value)
+    out = setManifestString(out, 'version', version, keys.indexOf('name') + 1)
   }
   return out === text ? file : {...file, content: encoder.encode(out)}
 }

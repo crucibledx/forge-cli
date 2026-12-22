@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs'
 import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {join, sep} from 'node:path'
 
@@ -212,7 +213,7 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
   })
 
   it('AC-18 (spec 0006), 0007 AC-10: recompiles a lock entry from the previous compiler and says so', async () => {
-    expect(COMPILER_VERSION).toBe(9)
+    expect(COMPILER_VERSION).toBe(10)
     await writeHello()
     await commit(await plan())
     const lock = await readLock()
@@ -227,6 +228,37 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
     await commit(recompiled)
     expect((await readLock()).compile.droid.compiler).toBe(COMPILER_VERSION)
     expect((await plan()).report?.compile).toEqual([])
+  })
+
+  it('0008-AC-26: a compiler 9 tree that still carries com.openai/ is recompiled without it', async () => {
+    await writeHello()
+    await writeSourceTree(dir(), {'plugins/hello/com.openai/skills/only/SKILL.md': 'Codex only\n'})
+    await commit(await plan())
+    // Compiler 9 delivered the folder to Claude Code and Droid as an ordinary asset.
+    const lock = await readLock()
+    const trees = ['claude-code', 'droid'].map((harness) =>
+      join(dir(), '.crucible', 'plugins', 'hello', '1.0.0', harness),
+    )
+    for (const tree of trees) await writeSourceTree(tree, {'com.openai/skills/only/SKILL.md': 'Codex only\n'})
+    for (const harness of ['claude-code', 'droid']) lock.compile[harness].compiler = 9
+    await writeFile(lockPath(), JSON.stringify(lock, null, 2) + '\n')
+
+    const recompiled = await plan()
+    const reason = `the compiler version changed (9 -> ${COMPILER_VERSION})`
+    expect(recompiled.report?.compile).toEqual([
+      {harness: 'claude-code', recompiled: reason},
+      {harness: 'droid', recompiled: reason},
+    ])
+    const delivered = files(recompiled).filter((file) => trees.some((tree) => join(dir(), file.path).startsWith(tree)))
+    expect(delivered.length).toBeGreaterThan(0)
+    expect(delivered.filter((file) => file.path.includes('com.openai'))).toEqual([])
+    expect(recompiled.prune).toEqual(
+      ['claude-code', 'droid'].map((harness) =>
+        join('.crucible', 'plugins', 'hello', '1.0.0', harness, 'com.openai', 'skills', 'only', 'SKILL.md'),
+      ),
+    )
+    await commit(recompiled)
+    for (const tree of trees) expect(existsSync(join(tree, 'com.openai/skills/only/SKILL.md'))).toBe(false)
   })
 
   it('reads a lock holding a forge 0.8.0 emitted version that is not SemVer and replaces it on the recompile', async () => {

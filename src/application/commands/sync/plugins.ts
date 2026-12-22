@@ -701,7 +701,7 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     for (const harness of Object.keys(plugin.outputs)) {
       const definition = getHarness(harness)
       renderer.render(`    ${definition.name}: ${M.installed(`${name}@${report.marketplace}`)}`)
-      const activates = cli && definition.plugin?.activate !== undefined
+      const activates = cli && definition.plugin?.activate === 'droid-cli'
       const note = activates ? M.cliInstallNote : definition.plugin?.installNote
       if (note) renderer.renderDim(`      ${definition.name} ${note}`)
       const installed = report.harnessInstalled[harness as PluginHarnessId]

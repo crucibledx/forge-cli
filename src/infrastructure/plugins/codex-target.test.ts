@@ -208,6 +208,32 @@ describe('0008-AC-4 Codex-layout sources reach Codex as they are (spec 0008 §2)
       manifest: fixed.replace('"name": "native-codex"', '"name": "configured"'),
     })
   })
+
+  it('compact and tab-indented manifests keep every other byte when name or version is inserted', () => {
+    const without = (key: string, json: string) => {
+      const fields = JSON.parse(json)
+      delete fields[key]
+      return fields
+    }
+    const fields = without('version', original)
+    const compact = JSON.stringify(fields)
+    const inserted = emitted(withManifest(compact))
+    expect(inserted.manifest).toBe(
+      compact.replace('"name":"native-codex",', `"name":"native-codex","version":"${inserted.version}",`),
+    )
+    const tabs = JSON.stringify(fields, null, '\t') + '\n'
+    const tabbed = emitted(withManifest(tabs))
+    expect(tabbed.manifest).toBe(
+      tabs.replace('"name": "native-codex",', `"name": "native-codex",\n\t"version": "${tabbed.version}",`),
+    )
+    const nameless = without('name', original.replace('" 1.2.0 "', '"1.2.0"'))
+    const tabsNameless = JSON.stringify(nameless, null, '\t') + '\n'
+    expect(emitted(withManifest(tabsNameless)).manifest).toBe(
+      tabsNameless.replace('{\n', '{\n\t"name": "configured",\n'),
+    )
+    const compactNameless = JSON.stringify(nameless)
+    expect(emitted(withManifest(compactNameless)).manifest).toBe(compactNameless.replace('{', '{"name":"configured",'))
+  })
 })
 
 describe('0008-AC-25 native Claude Code and Droid sources to Codex (spec 0008 §2)', () => {
