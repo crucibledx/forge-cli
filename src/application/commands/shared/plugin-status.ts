@@ -1,4 +1,5 @@
 import {join} from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
 
 import type {ProjectConfig} from '@domain/config/types'
 import {getAllHarnesses, getHarness} from '@domain/harnesses'
@@ -12,6 +13,7 @@ import {createFileReader} from '@infrastructure/fs/reader'
 import {
   CODEX_CATALOG,
   CODEX_ROOT,
+  codexRoot,
   codexRootDir,
   MARKETPLACE_CATALOGS,
   marketplaceName,
@@ -146,7 +148,9 @@ async function codexRootDrift(report: PluginStatusReport, lock: PluginLock, home
   const entries = lock.plugins.filter((entry) => entry.outputs[PLUGIN_HARNESSES.CODEX] !== undefined)
   if (!entries.length) return
   const shown = (path: string) => `~/${join(CODEX_ROOT, path).replaceAll('\\', '/')}`
-  const listed = parsedPlugins(await read(join(CODEX_ROOT, CODEX_CATALOG)))
+  const catalog = parsedJson(await read(join(CODEX_ROOT, CODEX_CATALOG)))
+  const listed = pluginsOf(catalog)
+  let missing = false
   for (const entry of entries) {
     const drift = report.plugins.find((plugin) => plugin.name === entry.name)!.drift
     const path = `./${codexRootDir(entry)}`
@@ -154,23 +158,43 @@ async function codexRootDrift(report: PluginStatusReport, lock: PluginLock, home
       const {name, source} = (item ?? {}) as {name?: unknown; source?: {source?: unknown; path?: unknown}}
       return name === entry.name && source?.source === 'local' && source.path === path
     })
-    if (!found) drift.push(M.catalogMissing(shown(CODEX_CATALOG)))
+    if (!found) {
+      missing = true
+      drift.push(M.catalogMissing(shown(CODEX_CATALOG)))
+    }
     const copy = await readCodexRootCopy(home, entry)
     if (!copy) drift.push(M.rootCopyMissing(shown(codexRootDir(entry))))
     else if (hashDelivered({plugin: copy}) !== entry.outputs[PLUGIN_HARNESSES.CODEX])
       drift.push(M.cacheDiffers(shown(codexRootDir(entry))))
   }
+  // Forge writes the catalog whole, so any other difference (its marketplace name, an extra, repeated or malformed
+  // entry) is drift as well. Entry order carries no meaning.
+  const expected = JSON.parse(
+    new TextDecoder().decode(codexRoot(entries.map((entry) => ({entry, tree: []})))[0].content),
+  )
+  const unordered = (document: unknown) => {
+    if (typeof document !== 'object' || document === null || !Array.isArray((document as {plugins?: unknown}).plugins))
+      return document
+    const order = (item: unknown) => JSON.stringify(item) ?? ''
+    return {...document, plugins: pluginsOf(document).toSorted((a, b) => order(a).localeCompare(order(b)))}
+  }
+  if (!missing && !isDeepStrictEqual(unordered(catalog), unordered(expected)))
+    report.drift.push(M.cacheDiffers(shown(CODEX_CATALOG)))
+}
+
+/** A JSON file's content; a missing or unreadable file reads as null. */
+function parsedJson(content: Buffer | null): unknown {
+  try {
+    return JSON.parse(content?.toString('utf8') ?? 'null')
+  } catch {
+    return null
+  }
 }
 
 /** A catalog's `plugins` list; an unreadable catalog lists nothing. */
-function parsedPlugins(content: Buffer | null): unknown[] {
-  try {
-    const parsed: unknown = JSON.parse(content?.toString('utf8') ?? 'null')
-    const plugins = (parsed as {plugins?: unknown} | null)?.plugins
-    return Array.isArray(plugins) ? plugins : []
-  } catch {
-    return []
-  }
+function pluginsOf(catalog: unknown): unknown[] {
+  const plugins = (catalog as {plugins?: unknown} | null)?.plugins
+  return Array.isArray(plugins) ? plugins : []
 }
 
 /** Each harness's marketplace catalog must list every plugin delivered to it at its version and tree. */
@@ -184,7 +208,7 @@ async function catalogDrift(
     const entries = lock.plugins.filter((entry) => entry.outputs[harness] !== undefined)
     const path = MARKETPLACE_CATALOGS[harness]
     if (!entries.length || path === undefined) continue
-    const listed = parsedPlugins(await read(path))
+    const listed = pluginsOf(parsedJson(await read(path)))
     for (const entry of entries) {
       const version = entry.emitted?.[harness] ?? entry.version
       const want = JSON.stringify({name: entry.name, version, source: `./${entry.name}/${version}/${harness}`})

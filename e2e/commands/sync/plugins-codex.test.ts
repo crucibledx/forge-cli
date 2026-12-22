@@ -6,7 +6,7 @@
  */
 
 import {existsSync} from 'node:fs'
-import {appendFile, mkdir, readFile} from 'node:fs/promises'
+import {appendFile, mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {snapshot} from '@test-helpers/snapshot'
@@ -154,9 +154,29 @@ describe('0008-AC-7 the Codex-only root in a sync', () => {
     expect(clean.exitCode).toBe(0)
     expect(clean.output).not.toContain(ROOT)
 
+    const catalogPath = join(root, '.agents/plugins/marketplace.json')
+    const catalog = await readFile(catalogPath, 'utf8')
+    const catalogDrift = `~/${ROOT}/.agents/plugins/marketplace.json does not match the lock`
+    const parsed = JSON.parse(catalog)
+    const extra = {name: 'unlocked', source: {source: 'local', path: './unlocked/1.0.0'}}
+    for (const edited of [
+      {...parsed, name: 'renamed'},
+      {...parsed, plugins: [...parsed.plugins, extra]},
+      {...parsed, plugins: [...parsed.plugins, parsed.plugins[0]]},
+      {...parsed, plugins: [...parsed.plugins, 'malformed']},
+    ]) {
+      await writeFile(catalogPath, JSON.stringify(edited, null, 2) + '\n')
+      expect(count((await user('status')).output, catalogDrift)).toBe(1)
+    }
+    // Entry order carries no meaning.
+    await writeFile(catalogPath, JSON.stringify({...parsed, plugins: parsed.plugins.toReversed()}, null, 2) + '\n')
+    expect((await user('status')).output).not.toContain(catalogDrift)
+    await writeFile(catalogPath, catalog)
+
     await appendFile(join(root, 'codex-target/1.0.0/skills/review/SKILL.md'), 'edited\n')
     const drifted = await user('status')
     expect(drifted.output).toContain(`~/${ROOT}/codex-target/1.0.0 does not match the lock`)
+    expect(drifted.output).not.toContain(catalogDrift)
   })
 })
 
