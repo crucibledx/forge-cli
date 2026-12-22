@@ -157,6 +157,25 @@ describe('renderSyncFile', () => {
   })
 })
 
+describe('renderKeyChange', () => {
+  it('names the file and key path with what happens to the key', () => {
+    const logs: string[] = []
+    const spy = spyOn(console, 'log').mockImplementation((...args) => logs.push(String(args[0])))
+
+    renderer.renderKeyChange('~/.factory/settings.json extraKnownMarketplaces.x', 'update', true)
+    renderer.renderKeyChange('a.json enabledPlugins["p@x"]', 'add', false)
+    renderer.renderKeyChange('a.json enabledPlugins["p@x"]', 'remove', true)
+    spy.mockRestore()
+
+    expect(logs[0]).toContain('~')
+    expect(logs[0]).toContain('~/.factory/settings.json extraKnownMarketplaces.x')
+    expect(logs[0]).toContain('(key updated)')
+    expect(logs[1]).toContain('✓')
+    expect(logs[1]).toContain('(key added)')
+    expect(logs[2]).toContain('(key removed)')
+  })
+})
+
 describe('renderOutputEntries', () => {
   it('dispatches each entry to the correct renderer', () => {
     const logs: string[] = []

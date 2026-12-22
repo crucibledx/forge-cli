@@ -7,6 +7,7 @@ import {
   formatOwnedKey,
   hashOwnedValue,
   isOwnedKey,
+  KEY_CHANGES,
   KEYED_MERGE_ERRORS,
   KeyedMergeError,
   mergeKeyed,
@@ -61,6 +62,7 @@ describe('BR-11 keyed merge preserves user content (0003-AC-11)', () => {
       content: null,
       owned: result.owned,
       drifted: [],
+      changed: [],
     })
   })
 
@@ -80,6 +82,21 @@ describe('BR-11 keyed merge preserves user content (0003-AC-11)', () => {
     expect(parse(removed.content!, [], {allowTrailingComma: true}).enabledPlugins).toEqual({'mine@team': false})
     expect(removed.content).toContain('// user comment kept verbatim')
     expect(removed.owned).toEqual(ownedOf([forgeValues[0]]))
+  })
+
+  it('names every key it adds, replaces or removes, and none when the text is unchanged', () => {
+    const installed = merge({text: userSettings, desired: forgeValues})
+    expect(installed.changed).toEqual([
+      {key: 'extraKnownMarketplaces.crucible-forge-user', change: KEY_CHANGES.ADD},
+      {key: 'enabledPlugins["foo@crucible-forge-user"]', change: KEY_CHANGES.ADD},
+    ])
+    const moved: KeyedValue = {key: marketplace, value: {source: {source: 'directory', path: '/new-home/cache'}}}
+    const relocated = merge({text: installed.content, owned: installed.owned, desired: [moved]})
+    expect(relocated.changed).toEqual([
+      {key: 'extraKnownMarketplaces.crucible-forge-user', change: KEY_CHANGES.UPDATE},
+      {key: 'enabledPlugins["foo@crucible-forge-user"]', change: KEY_CHANGES.REMOVE},
+    ])
+    expect(merge({text: installed.content, owned: installed.owned, desired: forgeValues}).changed).toEqual([])
   })
 
   it.each(['{ "a": ', '[]', 'null', ''])('blocks an unparseable settings file with a named error: %p', (text) => {
@@ -117,6 +134,7 @@ describe('BR-11 keyed merge preserves user content (0003-AC-11)', () => {
       content: null,
       owned: ownedOf([forgeValues[1]]),
       drifted: [],
+      changed: [],
     })
   })
 
@@ -240,7 +258,7 @@ describe('BR-11 arrays merge by identity, not index (0003-AC-12)', () => {
       'Write',
     ])
     const adopted = merge({text: '{"permissions": {"allow": ["Bash(forge:*)"]}}', desired: [allow('Bash(forge:*)')]})
-    expect(adopted).toEqual({content: null, owned: first.owned, drifted: []})
+    expect(adopted).toEqual({content: null, owned: first.owned, drifted: [], changed: []})
   })
 
   it('creates a missing owned array', () => {
