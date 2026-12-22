@@ -100,7 +100,7 @@ export const safetyLedger: SafetyRule[] = [
     layer: SAFETY_LAYERS.INFRASTRUCTURE,
     example: 'Canonicalize the chosen root and reject links below it',
     counterexample: 'Follow a metadata/backup symlink or a sibling-prefix path',
-    ac_ids: ['AC-9', 'AC-12', 'AC-13', '0006-AC-5', '0007-AC-5', '0007-AC-6'],
+    ac_ids: ['AC-9', 'AC-12', 'AC-13', '0006-AC-5', '0007-AC-5', '0007-AC-6', '0008-AC-5'],
     tests: [
       'src/infrastructure/fs/confinement.test.ts',
       'e2e/commands/sync/safety/confinement.test.ts',
@@ -108,6 +108,7 @@ export const safetyLedger: SafetyRule[] = [
       'e2e/commands/sync/safety.test.ts',
       'src/infrastructure/plugins/native.test.ts',
       'src/domain/plugins/codex.test.ts',
+      'src/domain/plugins/mcp-for-codex.test.ts',
       'src/infrastructure/plugins/codex-mcp.test.ts',
     ],
   },

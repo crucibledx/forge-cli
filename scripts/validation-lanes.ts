@@ -119,6 +119,7 @@ export const validationLanes: readonly ValidationLane[] = [
       '0006-AC-5',
       '0007-AC-5',
       '0007-AC-6',
+      '0008-AC-5',
     ],
     br_ids: ['BR-01', 'BR-02', 'BR-06', 'BR-07', 'BR-08', 'BR-10'],
     checks: [run('test:security'), run('check:security-audit')],
@@ -264,10 +265,11 @@ export const acceptanceIds = [
   '0003-AC-12',
   '0003-AC-14',
   '0003-AC-15',
-  // Specs 0006 and 0007's native MCP validation and Codex MCP conversion, owned by the confinement rule (BR-07).
+  // Specs 0006–0008's native MCP validation and Codex MCP conversion, owned by the confinement rule (BR-07).
   '0006-AC-5',
   '0007-AC-5',
   '0007-AC-6',
+  '0008-AC-5',
   // Spec 0003's Droid CLI activation rows owned by BR-12.
   '0003-AC-27',
   '0003-AC-28',

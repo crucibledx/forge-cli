@@ -197,6 +197,22 @@ describe('docs/plugins.md Known differences for Codex (spec 0008 §4, §7)', () 
     ])
       expect(section).toContain(text)
   })
+
+  it('has a row for each MCP line text', async () => {
+    const doc = await readFile(join(import.meta.dir, '../../../docs/plugins.md'), 'utf8')
+    const section = doc.slice(doc.indexOf('### Known differences for Codex'), doc.indexOf('### What forge runs'))
+    for (const text of [
+      'Codex does not support SSE servers',
+      "env <key> holds a path relative to the server's working directory",
+      "env <key>: Codex does not expand ${…}; set it in Codex's environment",
+      'url: Codex does not expand ${…}',
+      'header <header>: Codex does not expand ${…}',
+      'OAuth <key> not carried; Codex registers its own client',
+      'Codex does not set CLAUDE_PLUGIN_DATA for MCP servers',
+      '<key> not carried',
+    ])
+      expect(section).toContain(text)
+  })
 })
 
 describe('0008-AC-23 docs for Codex delivery', () => {

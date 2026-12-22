@@ -66,7 +66,9 @@ sync:
   # null = manual only
   schedule: "0 9 * * 1"        # Every Monday at 9am
 
-  # Keep local files not present in source
+  # Keep files forge wrote after their source drops them; they stay tracked, and
+  # forge status lists them as removed from source. false deletes them. A file
+  # that existed before forge is always kept and no longer tracked.
   keep_local: true
 
 # ── Plugins (spec 0003) ─────────────────────────────────────────

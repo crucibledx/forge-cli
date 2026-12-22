@@ -138,3 +138,51 @@ describe('0007-AC-6 Codex MCP validation (spec 0007 §4)', () => {
       expect(check({s: server}).warnings).toEqual([])
   })
 })
+
+describe('0008-AC-5 checkNativeMcp on the .mcp.json written for Codex (spec 0008 §3)', () => {
+  const codex = (server: Record<string, unknown>) =>
+    checkNativeMcp('.mcp.json', {mcpServers: {s: server}}, {pluginRelative: true})
+
+  it('rejects a cwd, command or args value that leaves the plugin from the plugin-relative cwd', () => {
+    expect(codex({command: 'node', cwd: '../x'}).errors).toEqual([at('s', 'cwd', 'resolves outside the plugin root')])
+    expect(codex({command: 'node', args: ['../../x.js'], cwd: 'mcp'}).errors).toEqual([
+      at('s', 'args', 'resolves outside the plugin root'),
+    ])
+    expect(codex({command: '../../bin/notes', cwd: 'a'}).errors).toEqual([
+      at('s', 'command', 'resolves outside the plugin root'),
+    ])
+  })
+
+  it('accepts the ./ and ../ paths mcpForCodex writes', () => {
+    expect(codex({command: './bin/notes', args: ['./config.json', '.'], cwd: '.'}).errors).toEqual([])
+    expect(codex({command: '../../bin/notes', args: ['../servers/notes.js', '..'], cwd: 'a/b'}).errors).toEqual([])
+    expect(codex({command: 'node', args: ['../x'], cwd: '/srv'}).errors).toEqual([])
+  })
+
+  it('checks http_headers like headers: a literal credential warns, an invalid name is rejected', () => {
+    const literal = codex({url: 'https://x.example/mcp', http_headers: {Authorization: 'Basic abc'}})
+    expect(literal).toEqual({
+      errors: [],
+      warnings: [at('s', 'http_headers/Authorization', 'carries credentials; headers are visible package data')],
+    })
+    expect(codex({url: 'https://x.example/mcp', http_headers: {Cookie: '${COOKIE}'}}).warnings).toEqual([])
+    expect(codex({url: 'https://x.example/mcp', http_headers: {'Bad Name': 'x'}}).errors).toEqual([
+      at('s', 'http_headers/Bad Name', 'is not a valid HTTP header name'),
+    ])
+  })
+
+  it('validate rejects a Claude Code package whose Codex .mcp.json leaves the plugin', () => {
+    const claude = (server: Record<string, unknown>) =>
+      checkPluginFiles([
+        file('.claude-plugin/plugin.json', {name: 'demo', version: '1.0.0'}),
+        file('.mcp.json', {mcpServers: {s: server}}),
+      ])
+    expect(claude({command: 'node', cwd: './../x'}).errors).toEqual([
+      at('s', 'cwd', 'resolves outside the plugin root'),
+    ])
+    expect(
+      claude({command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/servers/notes.js'], cwd: '${CLAUDE_PLUGIN_ROOT}/mcp'})
+        .errors,
+    ).toEqual([])
+  })
+})
