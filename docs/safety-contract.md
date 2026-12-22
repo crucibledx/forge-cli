@@ -58,6 +58,8 @@ cannot be rolled back: a failure or timeout is a warning, the sync exits 0 and t
 the settings object it touches; state hashes compare canonical values, so that is not drift (`0003-AC-27`,
 `0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`). The same runner finds `codex` for spec 0008: PATH first, then
 the recorded executable, and on Windows a `.cmd` or `.bat` counts as missing, since it needs a shell (`0008-AC-13`).
+What forge plans for `codex` comes from a read-only look at `$CODEX_HOME/config.toml` and Codex's plugin cache, with
+Windows paths compared without the `\\?\` prefix and case-insensitively (`0008-AC-10`).
 
 ### Native plugin MCP (spec 0006 §4)
 

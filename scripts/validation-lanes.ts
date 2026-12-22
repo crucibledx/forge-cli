@@ -129,6 +129,7 @@ export const validationLanes: readonly ValidationLane[] = [
       '0003-AC-11',
       '0003-AC-12',
       '0003-AC-14',
+      '0008-AC-10',
       '0008-AC-13',
     ],
     br_ids: ['BR-02', 'BR-06', 'BR-07', 'BR-09', 'BR-10', 'BR-11', 'BR-12'],
@@ -151,6 +152,7 @@ export const validationLanes: readonly ValidationLane[] = [
       '0003-AC-11',
       '0003-AC-12',
       '0003-AC-14',
+      '0008-AC-10',
       '0008-AC-13',
     ],
     br_ids: ['BR-02', 'BR-06', 'BR-07', 'BR-09', 'BR-10', 'BR-11', 'BR-12'],
@@ -250,7 +252,8 @@ export const acceptanceIds = [
   '0003-AC-27',
   '0003-AC-28',
   '0003-AC-34',
-  // Spec 0008's finding `codex` (Windows `.cmd` included), on the harness CLI runner BR-12 covers.
+  // Spec 0008's Codex state read and finding `codex` (Windows paths included), for the codex runs BR-12 covers.
+  '0008-AC-10',
   '0008-AC-13',
 ]
 export const businessRuleIds = Array.from({length: 12}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)

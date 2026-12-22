@@ -68,7 +68,7 @@ describe('readCodexMarketplaceEntry (spec 0008 §6)', () => {
   })
 })
 
-describe('0008 AC-10 readCodexState', () => {
+describe('0008-AC-10 readCodexState', () => {
   const dir = useTmpDir('codex-state-read')
   const layout = async () => {
     const codexHome = join(dir(), 'codex')
@@ -170,7 +170,7 @@ enabled = true
   })
 })
 
-describe('0008 AC-12 Codex activation record', () => {
+describe('0008-AC-12 Codex activation record', () => {
   const dir = useTmpDir('codex-record')
   const path = (home: string) => join(home, CODEX_ACTIVATION_RECORD_PATH)
   const put = async (home: string, text: string) => {
