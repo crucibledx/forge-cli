@@ -122,7 +122,7 @@ for (const kind of [
           expect(result.stdout).toMatch(/Failed to fetch source "beta": Local source path does not exist:/)
         if (mode === 'changed-neighbor') {
           expect(result.stdout).toContain('Acquired "good"')
-          expect(result.stdout).toContain('not yet installed')
+          expect(result.stdout).toMatch(/Acquired "good": \d+ target\(s\) resolved\./)
         }
         expect(await protectedBytes(root)).toEqual(before)
       } finally {

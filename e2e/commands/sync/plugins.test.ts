@@ -343,6 +343,18 @@ describe('forge sync — Droid plugin delivery', () => {
     expect(output).toContain('Plugins (user scope, marketplace crucible-forge-user)')
   })
 
+  it('says there is no source in the dry run of a plugin-only config (#197)', async () => {
+    const home = getDir()
+    const plugin = join(home, 'plugin')
+    await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
+    await writeConfig(home, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
+
+    const {exitCode, output} = await runCommand(home, '--global', ['sync', '--dry-run'], {HOME: home})
+    expect(exitCode).toBe(0)
+    expect(output).toContain('No sources configured; would sync plugins only.')
+    expect(output).not.toContain('Would sync from:')
+  })
+
   it('blocks enabling a plugin another marketplace already enables unless --force, then warns (#109, #132)', async () => {
     const home = getDir()
     const plugin = join(home, 'plugin')
