@@ -1,6 +1,13 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {codexAssetLines, codexCommandSkips, codexLines, codexVariableLines, nestedSkillLines} from './codex'
+import {
+  codexAssetLines,
+  codexCommandSkips,
+  codexLines,
+  codexMcpFile,
+  codexVariableLines,
+  nestedSkillLines,
+} from './codex'
 import {codexHooks, COMMAND_REGEX_REASONS, dialectEntries} from './dialect'
 import {hasBareHookMap} from './hooks'
 import type {PluginComponent, PluginHarnessId, PluginPackage, PortabilityEntry} from './types'
@@ -86,7 +93,7 @@ function manifestEntries({manifest, layout}: PluginPackage, harness: PluginHarne
   ]
 }
 
-/** Spec 0008 §2 and §4: what Codex does not receive, or runs differently, of a non-Codex package's component. */
+/** Spec 0008 §2–§4: what Codex does not receive, or runs differently, of a non-Codex package's component. */
 function codexComponentEntries(pkg: PluginPackage, component: PluginComponent): Array<Omit<PortabilityEntry, 'kind'>> {
   if (pkg.layout === PLUGIN_LAYOUTS.CODEX) return []
   const entry = ADAPTATIONS[H.CODEX][component.kind]?.(component, pkg.manifest.name)
@@ -95,6 +102,7 @@ function codexComponentEntries(pkg: PluginPackage, component: PluginComponent): 
     return codexCommandSkips(pkg.components[H.CODEX])
       .filter((skip) => skip.name === component.name)
       .map(({name, reason}) => ({name, status: S.WARNING, detail: `Codex skips command ${name}: ${reason}`}))
+  if (component.kind === K.MCP) return codexMcpFile(component).lines
   const hooks =
     component.kind === K.HOOK && component.files.find((file) => file.path === `${component.root}/hooks.json`)
   return hooks ? codexHooks(new TextDecoder().decode(hooks.content), component.dialect).lines : []
