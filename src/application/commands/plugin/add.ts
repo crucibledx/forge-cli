@@ -68,14 +68,15 @@ export function pluginEntry(name: string, options: PluginAddOptions, root: strin
 }
 
 /**
- * A path as written when it is absolute or `~`-based; otherwise relative to the sync root, which is what a local
- * source resolves against, so a project config stays portable. A path outside the root is written absolute.
+ * A path inside the sync root, absolute or not, is written relative to it, which is what a local source resolves
+ * against, so a project config stays portable. A path outside the root is written absolute, and a `~`-based path
+ * as given.
  */
 function localPath(value: string, root: string, cwd: string): string {
-  if (isAbsolute(value) || /^~(?=$|[/\\])/.test(value)) return value
+  if (/^~(?=$|[/\\])/.test(value)) return value
   const absolute = resolve(cwd, value)
   const rel = relative(root, absolute)
-  if (rel === '..' || /^\.\.[\\/]/.test(rel) || isAbsolute(rel)) return absolute
+  if (rel === '..' || /^\.\.[\\/]/.test(rel) || isAbsolute(rel)) return isAbsolute(value) ? value : absolute
   return rel.replaceAll('\\', '/') || '.'
 }
 

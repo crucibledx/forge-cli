@@ -23,6 +23,7 @@ import {
   useTmpDir,
   Y,
 } from '@e2e/framework'
+import {runPipe} from '@e2e/framework/pipe'
 
 const getDir = useTmpDir('forge-plugin-add')
 const LOCK = '.crucible/forge.lock'
@@ -37,6 +38,20 @@ const add = (dir: string, args: string[], env: Record<string, string> = {}) =>
 /** The JSON result: the only thing on stdout in `--json` mode. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const json = (output: string): any => JSON.parse(output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1))
+
+/** `--json` with the CLI's own stdout, before the transcript's diagnostic redaction. */
+async function addRaw(dir: string, args: string[], env: Record<string, string> = {}) {
+  let raw = ''
+  const result = await runCommand(dir, 'plugin', ['add', ...args, '--yes', '--json'], env, (cwd, argv, options) =>
+    runPipe(cwd, argv, {
+      ...options,
+      inspectRaw: (stdout) => {
+        raw = stdout
+      },
+    }),
+  )
+  return {exitCode: result.exitCode, raw, out: json(raw)}
+}
 
 async function setup() {
   const dir = getDir()
@@ -192,6 +207,44 @@ describe('forge plugin add (spec 0003 §7)', () => {
       expect(failed.exitCode).toBe(1)
       expect(await config()).toBe(before)
       expect(has(LOCK)).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    '0003-AC-19: the --json result is redacted: a credential in the git url, a warning and a validation failure',
+    async () => {
+      const SECRET = 'SENTINEL-forge-secret'
+      const {dir} = await setup()
+      await mkdir(join(dir, 'remote'))
+      const repo = await createBareRepo(join(dir, 'remote'), HELLO_PLUGIN_V1)
+      const url = `https://forge:${SECRET}@example.invalid/repo.git`
+      // git rewrites the credential-bearing url to the local fixture repository.
+      const env = {GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`, GIT_CONFIG_VALUE_0: url}
+      const added = await addRaw(dir, ['hello', '--source', `git:${url}`, '--path', 'plugins/hello'], env)
+      expect(added.raw).not.toContain(SECRET)
+      expect(added).toMatchObject({exitCode: 0, out: {applied: true, error: null}})
+      expect(added.out.lock.source.url).toBe('https://[redacted]@example.invalid/repo.git')
+
+      await writeSourceTree(join(dir, 'plugins', 'warned'), {
+        'plugin.json': pluginManifest('warned', '1.0.0', {[`password=${SECRET}`]: true}),
+        skills: {warned: {'SKILL.md': '---\nname: warned\ndescription: Warn.\n---\n\nWarn\n'}},
+      })
+      const warned = await addRaw(dir, ['warned', '--source', 'local:plugins/warned'])
+      expect(warned.raw).not.toContain(SECRET)
+      expect(warned).toMatchObject({exitCode: 0, out: {applied: true, error: null}})
+      expect(warned.out.warnings).toContainEqual(
+        expect.stringContaining('unknown top-level field "password=[redacted]'),
+      )
+
+      await writeSourceTree(join(dir, 'plugins', 'invalid'), {
+        'plugin.json': pluginManifest('invalid', `1.0.0 password=${SECRET}`),
+        skills: {invalid: {'SKILL.md': '---\nname: invalid\ndescription: Invalid.\n---\n\nInvalid\n'}},
+      })
+      const invalid = await addRaw(dir, ['invalid', '--source', 'local:plugins/invalid'])
+      expect(invalid.raw).not.toContain(SECRET)
+      expect(invalid).toMatchObject({exitCode: 1, out: {applied: false}})
+      expect(invalid.out.error.details).toContainEqual(expect.stringContaining('password=[redacted]'))
     },
     TIMEOUT_MS,
   )

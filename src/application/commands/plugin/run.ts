@@ -1,5 +1,5 @@
 import {PLUGIN_SCOPES} from '@domain/plugins'
-import {redact} from '@domain/redact'
+import {redactData} from '@domain/redact'
 import {isGlobalMode} from '@domain/scope'
 import {SYNC_FILE_STATUSES as S} from '@domain/sync/types'
 import * as prompts from '@infrastructure/cli/prompts'
@@ -61,7 +61,7 @@ export async function runPluginChange(change: PluginChange, options: PluginComma
   } catch (error) {
     if (!json) throw error
     process.exitCode = 1
-    failure = {message: redact(error instanceof Error ? error.message : String(error)), details: []}
+    failure = {message: error instanceof Error ? error.message : String(error), details: []}
   } finally {
     renderer.collectWarnings(null)
   }
@@ -69,7 +69,9 @@ export async function runPluginChange(change: PluginChange, options: PluginComma
     process.exitCode = 1
     if (!json) renderer.renderWarning(M.cancelled)
   } else if (run?.applied && !json) renderer.renderSuccess(change.done)
-  if (json) process.stdout.write(JSON.stringify(jsonResult(change, dryRun, run, warnings, failure), null, 2) + '\n')
+  // The result carries the source url, collected warnings and diagnostic details verbatim.
+  if (json)
+    process.stdout.write(JSON.stringify(redactData(jsonResult(change, dryRun, run, warnings, failure)), null, 2) + '\n')
 }
 
 function jsonResult(
