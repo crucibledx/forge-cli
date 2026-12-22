@@ -46,6 +46,10 @@ import type {LockedPlugin} from '@infrastructure/plugins'
 import {
   ACTIVATION_RECORD_PATH,
   CACHE_GITIGNORE,
+  CODEX_CATALOG,
+  CODEX_MARKETPLACE_ENTRY,
+  CODEX_ROOT,
+  codexRoot,
   COMPILE_MANIFEST_DIRS,
   COMPILE_MANIFEST_GITIGNORE,
   DROID_ACTIVATION_ROOT,
@@ -63,9 +67,11 @@ import {
   PLUGIN_LOCK_PATHS,
   PLUGIN_REGISTRARS,
   pluginCacheFiles,
+  readCodexMarketplaceEntry,
   readCompileManifest,
   readDroidActivationRegistry,
   readPluginLock,
+  resolveCodexHome,
   resolvedPath,
   serializePluginLock,
   SKIP_REASONS,
@@ -159,8 +165,11 @@ export interface PluginPlan {
 export async function pluginInstallExists(root: string, scope: PluginScope): Promise<boolean> {
   const lock = await readPluginLock(join(root, PLUGIN_LOCK_PATHS[scope]))
   if (lock.plugins.length > 0 || (await listCacheFiles(join(root, PLUGIN_CACHE_DIRS[scope]))).length > 0) return true
-  return scope === PLUGIN_SCOPES.USER && (await activationLeftovers(root))
+  return scope === PLUGIN_SCOPES.USER && ((await activationLeftovers(root)) || (await codexRootExists(root)))
 }
+
+const codexRootExists = async (home: string) =>
+  (await listCacheFiles(join(home, CODEX_ROOT), [CODEX_CATALOG])).length > 0
 
 /**
  * What an earlier `plugin_activation: cli` can leave for a later user sync to tear down: the activation record, the
@@ -211,8 +220,11 @@ export async function planPlugins(input: {
   hasExecutable?: (name: string) => boolean | Promise<boolean>
   /** The user config's `plugin_activation` (spec 0003 §5); a project sync never activates through the CLI. */
   activation?: PluginActivation
+  /** Codex's home, whose `config.toml` says whether Codex registered the Codex-only root; defaults to `$CODEX_HOME`. */
+  codexHome?: string
 }): Promise<PluginPlan> {
   const {root, scope} = input
+  const codexEnabled = scope === PLUGIN_SCOPES.USER && input.enabled.has(PLUGIN_HARNESSES.CODEX)
   const cacheDir = PLUGIN_CACHE_DIRS[scope]
   const cacheRoot = join(root, cacheDir)
   const lockPath = PLUGIN_LOCK_PATHS[scope]
@@ -226,7 +238,10 @@ export async function planPlugins(input: {
   const empty: PluginPlan = {files: [], prune: [], keyed: [], targets: [], cacheDir, report: null}
   if (!input.plugins.length && !lock.plugins.length && !cached.length) {
     const teardown =
-      scope === PLUGIN_SCOPES.USER && input.enabled.has(PLUGIN_HARNESSES.DROID) && (await activationLeftovers(root))
+      (scope === PLUGIN_SCOPES.USER &&
+        input.enabled.has(PLUGIN_HARNESSES.DROID) &&
+        (await activationLeftovers(root))) ||
+      (codexEnabled && (await codexRootExists(root)))
     if (!teardown) return empty
   }
 
@@ -430,6 +445,14 @@ export async function planPlugins(input: {
     scope === PLUGIN_SCOPES.USER && droidRegistry
       ? await activationRoot({root, cacheRoot, mode: input.activation, registry: droidRegistry, result, files})
       : undefined
+  const codexPrune = codexEnabled
+    ? await codexRootFiles({
+        root,
+        codexHome: input.codexHome ?? resolveCodexHome(process.env, input.home, process.cwd()),
+        result,
+        files,
+      })
+    : []
   const staleManifests = existsSync(manifestDir)
     ? (await listCompileManifests(manifestDir)).filter((name) => !manifestFiles.has(name))
     : []
@@ -502,6 +525,7 @@ export async function planPlugins(input: {
       ...staleManifests.map((name) => join(COMPILE_MANIFEST_DIRS[scope], name)),
       ...(staleGitignore ? [join(COMPILE_MANIFEST_DIRS[scope], '.gitignore')] : []),
       ...(activation?.prune ?? []),
+      ...codexPrune,
     ],
     keyed,
     targets: ruleTargets(result.plugins, scope),
@@ -564,6 +588,37 @@ async function activationRoot(input: {
     state: {mode, delivered, root: rootDir, resolvedRoot, cacheRoot: input.cacheRoot, registry, layout, keys: () => []},
     prune: existing.filter((path) => !wanted.has(path)).map((path) => join(DROID_ACTIVATION_ROOT, path)),
   }
+}
+
+/**
+ * Spec 0008 §5: with plugins delivered to Codex, the Codex-only root holds the catalog and a copy of each Codex tree,
+ * planned in the sync transaction so a rollback restores it. With none, it stays with an empty catalog while Codex's
+ * marketplace entry may point at it (Codex fails to list any plugin when a registered root is missing), and is removed
+ * otherwise. Adds the root's files to `files` and returns the root files to prune. A disabled Codex keeps the root.
+ */
+async function codexRootFiles(input: {
+  root: string
+  codexHome: string
+  result: Awaited<ReturnType<typeof lockPlugins>>
+  files: ManagedFile[]
+}): Promise<string[]> {
+  const rootDir = join(input.root, CODEX_ROOT)
+  const delivered = input.result.plugins.flatMap((plugin) => {
+    const output = plugin.outputs[PLUGIN_HARNESSES.CODEX]
+    return output ? [{entry: plugin.entry, tree: output.plugin}] : []
+  })
+  const entry = delivered.length ? undefined : await readCodexMarketplaceEntry(input.codexHome, rootDir)
+  // An unreadable config.toml may still register the root, so it stays.
+  const keep =
+    entry === undefined || entry === CODEX_MARKETPLACE_ENTRY.AT_ROOT || entry === CODEX_MARKETPLACE_ENTRY.UNREADABLE
+  const wanted = new Set<string>()
+  if (keep)
+    for (const file of codexRoot(delivered)) {
+      wanted.add(file.path)
+      input.files.push({path: join(CODEX_ROOT, file.path), content: file.content, executable: file.executable === true})
+    }
+  const existing = await listCacheFiles(rootDir, [CODEX_CATALOG])
+  return existing.filter((path) => !wanted.has(path)).map((path) => join(CODEX_ROOT, path))
 }
 
 /**

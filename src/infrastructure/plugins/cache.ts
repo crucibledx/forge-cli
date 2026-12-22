@@ -8,7 +8,7 @@ import {hashPluginFiles, PLUGIN_SCOPES} from '@domain/plugins'
 import {PluginCacheError} from './errors'
 import {readPluginFiles} from './files'
 import {PLUGIN_NAME} from './manifest'
-import {MARKETPLACE_CATALOGS} from './marketplace'
+import {CODEX_ROOT, codexRootDir, MARKETPLACE_CATALOGS} from './marketplace'
 
 /** Relative to the project root (project scope) or home (user scope). Never committed: the lock is the truth. */
 export const PLUGIN_CACHE_DIRS: Record<PluginScope, string> = {
@@ -72,6 +72,12 @@ export async function readCachedOutput(
   return plugin && claudeRules && {plugin, ...(claudeRules.length ? {claudeRules} : {})}
 }
 
+/** A plugin's copy under the Codex-only root in `home` (spec 0008 §5); null when it is missing or unreadable. */
+export async function readCodexRootCopy(home: string, entry: PluginLockEntry): Promise<PluginFile[] | null> {
+  const dir = join(home, CODEX_ROOT, codexRootDir(entry))
+  return existsSync(dir) ? readPluginFiles(dir).catch(() => null) : null
+}
+
 /**
  * Cache directories (`<name>` or `<name>/<version>`) that no lock entry references. Only plugin-name directories
  * count, so the marketplace catalogs (`.claude-plugin/`, `.factory-plugin/`) beside them are never pruned.
@@ -95,16 +101,20 @@ export async function unreferencedCacheDirs(cacheRoot: string, lock: PluginLock)
 /**
  * Relative paths of the forge-managed files under a cache root: plugin directories, the marketplace catalogs and the
  * cache .gitignore. A missing root is an empty cache; any other read failure aborts with a PluginCacheError so a
- * half-readable cache can never look empty and be pruned or skipped over.
+ * half-readable cache can never look empty and be pruned or skipped over. `catalogs` names the catalogs a root
+ * holds; the Codex-only root has its own.
  */
-export async function listCacheFiles(cacheRoot: string): Promise<string[]> {
+export async function listCacheFiles(
+  cacheRoot: string,
+  catalogs: readonly string[] = Object.values(MARKETPLACE_CATALOGS),
+): Promise<string[]> {
   const entries = await readdir(cacheRoot, {withFileTypes: true, recursive: true}).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
       throw new PluginCacheError(cacheRoot, error.message)
     },
   )
-  const managed = new Set<string>([...Object.values(MARKETPLACE_CATALOGS), CACHE_GITIGNORE.path])
+  const managed = new Set<string>([...catalogs, CACHE_GITIGNORE.path])
   return entries
     .filter((entry) => entry.isFile())
     .map((entry) => relative(cacheRoot, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
