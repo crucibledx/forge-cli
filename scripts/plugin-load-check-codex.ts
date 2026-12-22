@@ -1,4 +1,4 @@
-import {existsSync, readdirSync} from 'node:fs'
+import {existsSync, readdirSync, statSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {join, relative, resolve, sep} from 'node:path'
 
@@ -133,7 +133,10 @@ async function treeCommands(tree: string): Promise<PluginComponent[]> {
   )
 }
 
-/** The installed copy's `.codex-plugin/migrated-command-skills/` holds exactly the skills for the kept commands. */
+/**
+ * The installed copy's `.codex-plugin/migrated-command-skills/` holds exactly the skills for the kept commands, each a
+ * directory with a `SKILL.md`: these files are Codex's output, so the emitted-tree comparison cannot see them.
+ */
 export async function migratedSkillChecks(name: string, tree: string, copy: string): Promise<Check> {
   const commands = await treeCommands(tree)
   const skipped = new Set(codexCommandSkips(commands).map((skip) => skip.name))
@@ -148,10 +151,11 @@ export async function migratedSkillChecks(name: string, tree: string, copy: stri
         .map((entry) => entry.name)
         .sort()
     : []
+  const empty = actual.filter((skill) => !statSync(join(dir, skill, 'SKILL.md'), {throwIfNoEntry: false})?.isFile())
   return check(
     `Codex migrated exactly ${name}'s commands that codexCommandSkips keeps`,
-    JSON.stringify(actual) === JSON.stringify(expected),
-    `expected: ${expected.join(', ') || 'none'}; installed: ${actual.join(', ') || 'none'}`,
+    JSON.stringify(actual) === JSON.stringify(expected) && empty.length === 0,
+    `expected: ${expected.join(', ') || 'none'}; installed: ${actual.join(', ') || 'none'}; without SKILL.md: ${empty.join(', ') || 'none'}`,
   )
 }
 
@@ -162,12 +166,23 @@ const mcpFileSchema = z.object({
   mcpServers: z.record(z.string(), z.object({command: z.string().optional()}).passthrough()),
 })
 
-/** `codex mcp list --json` shows each server of the emitted `.mcp.json`, every stdio one with `cwd` inside the copy. */
-export function codexMcpChecks(emitted: unknown, stdout: string, copy: string): Check[] {
+/**
+ * The emitted `.mcp.json` holds each `expected` server and `codex mcp list --json` shows each emitted one, every stdio
+ * one with `cwd` inside the copy. `expected` comes from the fixture, so a server delivery dropped cannot pass unseen.
+ */
+export function codexMcpChecks(emitted: unknown, stdout: string, copy: string, expected: readonly string[]): Check[] {
   const file = mcpFileSchema.safeParse(emitted)
   const servers = file.success ? Object.entries(file.data.mcpServers) : []
   const stdio = servers.filter(([, server]) => server.command !== undefined).map(([name]) => name)
-  const checks = [check('the emitted .mcp.json has a stdio server', stdio.length > 0, JSON.stringify(emitted ?? null))]
+  const absent = expected.filter((name) => !servers.some(([server]) => server === name))
+  const checks = [
+    check('the emitted .mcp.json has a stdio server', stdio.length > 0, JSON.stringify(emitted ?? null)),
+    check(
+      `the emitted .mcp.json has servers ${expected.join(', ')}`,
+      absent.length === 0,
+      `missing: ${absent.join(', ')}`,
+    ),
+  ]
   let json: unknown
   try {
     json = JSON.parse(stdout)
@@ -180,7 +195,7 @@ export function codexMcpChecks(emitted: unknown, stdout: string, copy: string): 
     const path = resolve(cwd)
     return path === resolve(copy) || path.startsWith(resolve(copy) + sep)
   }
-  for (const [name] of servers) {
+  for (const name of new Set([...servers.map(([server]) => server), ...expected])) {
     const entry = listed.data.find((server) => server.name === name)
     checks.push(check(`codex mcp list shows server ${name}`, entry !== undefined))
     if (entry && stdio.includes(name)) {

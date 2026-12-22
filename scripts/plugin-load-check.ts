@@ -745,6 +745,8 @@ async function cliActivationIn(ctx: Context): Promise<string> {
 const CODEX_PLUGIN = 'codex-target'
 // Codex-layout, so the second plugin also covers byte-identical delivery; cover-all does not target Codex.
 const CODEX_SECOND_PLUGIN = 'native-codex'
+// codex-target's servers that reach Codex; its `legacy` SSE server is dropped, since Codex has no SSE transport.
+const CODEX_MCP_SERVERS = ['notes', 'notes-in-dir', 'keyed', 'remote']
 
 interface CodexContext extends Omit<Context, 'job' | 'fixture'> {
   job: CodexJob
@@ -856,6 +858,7 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
       await readJson(join(forge, 'plugins', CODEX_PLUGIN, version, 'codex', '.mcp.json')),
       mcp.stdout,
       copy,
+      CODEX_MCP_SERVERS,
     ),
   )
 
