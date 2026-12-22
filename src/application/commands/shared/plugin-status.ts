@@ -118,7 +118,7 @@ export async function readPluginStatus(input: {
     const check = PLUGIN_INSTALL_CHECKS[harness]
     if (check) installed.set(harness, await check(home))
   }
-  // Codex's own state, read the way the activation step reads it; a missing home or unparseable config.toml shows no row state.
+  // Codex's own state, read the way the activation step reads it. A read that fails shows no row state and is drift.
   const codexHome = resolveCodexHome(process.env, home, process.cwd())
   const codexRead =
     scope === PLUGIN_SCOPES.USER && harnesses.includes(PLUGIN_HARNESSES.CODEX)
@@ -149,6 +149,8 @@ export async function readPluginStatus(input: {
     plugins.push({name: entry.name, version: entry.version, source: describeSource(entry), harnesses: statuses, drift})
   }
   const report: PluginStatusReport = {scope, marketplace, plugins, drift: []}
+  if (codexRead?.status === CODEX_STATE_READS.UNREADABLE)
+    report.drift.push(M.codexStateUnreadable(codexRead.path, codexRead.error ?? 'invalid TOML'))
   // Read through the root, which exists, rather than the cache root, which a fresh checkout does not have yet.
   const read = await createFileReader(root)
   await catalogDrift(

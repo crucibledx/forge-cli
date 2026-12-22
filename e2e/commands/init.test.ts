@@ -717,4 +717,36 @@ describe('0008-AC-31 forge init --global and Codex', () => {
     },
     TIMEOUT_MS,
   )
+
+  it(
+    'the picker shows the codex install note on an undetected Codex too, and a manual pick enables it',
+    async () => {
+      const home = getDir()
+      const note = 'forge installs it with the codex CLI after sync'
+      await runInitSession(
+        home,
+        (cli) =>
+          cli
+            .waitForText(M.harnesses.select)
+            .pressKey(ARROW_DOWN) // move to cline
+            .pressKey(ARROW_DOWN) // move to codex, not detected: no ~/.codex
+            .waitForText(note)
+            .pressKey(SPACE)
+            .pressEnter()
+            .waitForText(M.source.addSource)
+            .pressKey(N)
+            .waitForText(SchM.enableSchedule)
+            .pressKey(N)
+            .waitForText(SyncM.gate)
+            .pressKey(N)
+            .waitForText(M.telemetry.enable)
+            .pressKey(N),
+        [],
+        (cwd, command, args = []) =>
+          spawnInteractive(cwd, '--global', [command, ...args], {HOME: home, CODEX_HOME: ''}),
+      )
+      expect(map((await readConfig(home)).harnesses, 'id')).toContain(codex.id)
+    },
+    TIMEOUT_MS,
+  )
 })

@@ -58,7 +58,6 @@ export const runInit: InitCommandAction = async (options) => {
   const detectedIds = scan.detectionResults.filter((r) => r.detected && deliversHere(r.id)).map((r) => r.id)
   // Enabling Codex is the opt-in to running the codex CLI after each user sync (spec 0008 §6), so init says so.
   const codexNote = PS.codexInstallNote(homeDisplayPath(resolveCodexHome(process.env, homedir(), process.cwd())))
-  const codexDetected = scan.detectionResults.some((r) => r.id === CODEX && r.detected)
   if (runScope === 'project' && existsSync(join(projectRoot, '.codex'))) renderer.renderDim(M.codexProjectHint)
   let harnesses: HarnessConfig[]
   if (options.harness !== undefined) harnesses = parseHarnessFlag(options.harness, scan.allHarnesses)
@@ -66,12 +65,7 @@ export const runInit: InitCommandAction = async (options) => {
     if (!detectedIds.length)
       throw new CommandError(M.flags.noHarness, M.flags.harnessHint(scan.allHarnesses.map((h) => h.id).join(', ')))
     harnesses = detectedIds.map((id) => ({id, enabled: true}))
-  } else
-    harnesses = await promptHarnessSelection(
-      scan,
-      detectedIds,
-      runScope === 'user' && codexDetected ? {[CODEX]: codexNote} : {},
-    )
+  } else harnesses = await promptHarnessSelection(scan, detectedIds, runScope === 'user' ? {[CODEX]: codexNote} : {})
   if (options.harness !== undefined || options.yes) {
     renderer.renderInfo(M.flags.harnesses(harnesses.map((h) => h.id)))
     if (runScope === 'user' && harnesses.some((h) => h.id === CODEX)) renderer.renderInfo(M.flags.codex(codexNote))
