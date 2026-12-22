@@ -21,6 +21,12 @@ const rows: Array<[string, Server, Server | typeof SAME | typeof NOT_WRITTEN, st
   ["Agent Plugins' streamable-http is Codex's http", {type: 'streamable-http', url: URL}, http({}), []],
   ['type sse not written', {type: 'sse', url: URL}, NOT_WRITTEN, ['dropped Codex does not support SSE servers']],
   ['another transport not written', {type: 'ws', url: URL}, NOT_WRITTEN, ['dropped Codex does not support ws servers']],
+  ...['__proto__', 'constructor', 'toString'].map((type): (typeof rows)[number] => [
+    `inherited property name ${type} is not a transport`,
+    {command: 'node', type},
+    NOT_WRITTEN,
+    [`dropped Codex does not support ${type} servers`],
+  ]),
   [
     'root in command and args, no cwd: cwd "."',
     {command: `${ROOT}/bin/notes`, args: ['--config', `${ROOT}/config.json`, `--root=${ROOT}`]},

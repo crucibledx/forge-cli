@@ -333,10 +333,11 @@ function codexServerCwd(cwd: unknown): {cwd: unknown; depth?: number} {
 
 /** Spec 0008 §3: one Claude-shaped server in Codex's form, or `undefined` for a transport Codex does not run. */
 function codexServer(source: Server, report: (status: Line['status'], detail: string) => void): Server | undefined {
-  const type = source.type === undefined ? undefined : CODEX_TYPES[String(source.type)]
+  const name = String(source.type)
+  // Own properties only: `__proto__` or `toString` must not resolve to what every object inherits.
+  const type = source.type === undefined || !Object.hasOwn(CODEX_TYPES, name) ? undefined : CODEX_TYPES[name]
   if (source.type !== undefined && type === undefined) {
-    const name = source.type === 'sse' ? 'SSE' : String(source.type)
-    report(S.DROPPED, `Codex does not support ${name} servers`)
+    report(S.DROPPED, `Codex does not support ${source.type === 'sse' ? 'SSE' : name} servers`)
     return undefined
   }
   const {cwd, depth} = codexServerCwd(source.cwd)
