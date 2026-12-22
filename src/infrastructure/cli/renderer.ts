@@ -68,6 +68,8 @@ const syncStatusRenderers: Record<string, (path: string, dryRun: boolean, detail
     ),
   [SYNC_FILE_STATUSES.RELEASED]: (path) =>
     log(`  ${pc.dim('=')}  ${pc.white(path)}  ${pc.dim('(removed from source; kept, it existed before forge)')}`),
+  [SYNC_FILE_STATUSES.KEPT]: (path) =>
+    log(`  ${pc.dim('=')}  ${pc.white(path)}  ${pc.dim('(removed from source; kept, keep_local is true)')}`),
   [SYNC_FILE_STATUSES.ERROR]: (path) => log(`  ${pc.red('✗')}  ${pc.red(path)}  ${pc.red('(error)')}`),
 }
 

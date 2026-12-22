@@ -8,10 +8,11 @@ import {PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
 import {describeCron, nextCronRun} from '@domain/scheduler'
 import {isGlobalMode} from '@domain/scope'
+import type {DriftSummary} from '@domain/sync/drift'
 import {detectDrift, detectFullDrift} from '@domain/sync/drift'
 import {resolveSourceConflicts} from '@domain/sync/merge'
 import {resolveTargets} from '@domain/sync/resolver'
-import type {SyncState} from '@domain/sync/state'
+import type {SyncState, SyncStateEntry} from '@domain/sync/state'
 import * as renderer from '@infrastructure/cli/renderer'
 import {loadSyncState} from '@infrastructure/config'
 import {readDiskContents} from '@infrastructure/fs'
@@ -22,6 +23,7 @@ import {loadSourceFiles} from '@infrastructure/source'
 
 import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
 import {defaultedOutOfScopeHarnesses, readPluginStatus} from '../shared/plugin-status'
+import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
 import {CommandError} from '../types'
 import {displayDrift, displayPlugins} from './display'
 import {STATUS_MESSAGES as M} from './messages'
@@ -51,7 +53,7 @@ export const runStatus: StatusCommandAction = async () => {
   const remoteContents = await fetchRemoteContents(config)
 
   const summary = remoteContents
-    ? detectFullDrift(syncState, diskContents, remoteContents)
+    ? sourceDrift(syncState, diskContents, remoteContents)
     : detectDrift(syncState, diskContents)
 
   logger.debug('status checked', {driftCount: summary.files.length, hasRemote: !!remoteContents})
@@ -119,8 +121,28 @@ async function showConfigContext(config: ProjectConfig, projectRoot: string): Pr
   }
 }
 
+/** Plugin rule files come from the plugin lock, not a source, so only their local drift counts. */
+function sourceDrift(
+  state: SyncState,
+  disk: Record<string, string | Uint8Array | null>,
+  remote: Record<string, string>,
+): DriftSummary {
+  const fromPlugins = (entry: SyncStateEntry) => entry.sourceName === PLUGIN_SOURCE_NAME
+  const subset = (keep: (entry: SyncStateEntry) => boolean) => ({
+    ...state,
+    files: Object.fromEntries(Object.entries(state.files).filter(([, entry]) => keep(entry))),
+  })
+  const sourced = detectFullDrift(
+    subset((entry) => !fromPlugins(entry)),
+    disk,
+    remote,
+  )
+  return {...sourced, files: [...sourced.files, ...detectDrift(subset(fromPlugins), disk).files]}
+}
+
+/** Null when a source cannot be read; with no sources configured, every tracked file is out of source. */
 async function fetchRemoteContents(config: ProjectConfig): Promise<Record<string, string> | null> {
-  if (config.sources.length === 0) return null
+  if (config.sources.length === 0) return {}
 
   try {
     // Sync deliberately retains disabled targets; status must still compare them to their real upstream.

@@ -20,6 +20,8 @@ let rendererCalls: Array<{method: string; args: unknown[]}> = []
 let mockSyncState = emptySyncState()
 let mockDiskContents: Record<string, string | null> = {}
 let mockHasConfig = true
+let mockSources: Array<{name: string; type: 'local'; path: string}> = []
+let mockSourceFiles: Array<{relativePath: string; content: string}> = []
 
 const getDir = useTmpDir('forge-status-handler')
 let mockRoot = ''
@@ -84,6 +86,7 @@ mock.module('@infrastructure/scheduler', () => ({
 }))
 
 mock.module('@infrastructure/source', () => ({
+  loadSourceFiles: async () => mockSourceFiles,
   getSourceLoader: () => ({
     load: async () => {
       throw new Error('mock: source not available')
@@ -96,7 +99,7 @@ mock.module('@infrastructure/io', () => ({
     resolveProjectRoot: () => mockRoot,
     buildContext: async () => ({
       projectRoot: mockRoot,
-      projectConfig: mockHasConfig ? {harnesses: [{id: 'claude-code', enabled: true}], sources: []} : null,
+      projectConfig: mockHasConfig ? {harnesses: [{id: 'claude-code', enabled: true}], sources: mockSources} : null,
       hasProjectConfig: mockHasConfig,
     }),
   },
@@ -114,6 +117,8 @@ beforeEach(() => {
   mockSyncState = emptySyncState()
   mockDiskContents = {}
   mockHasConfig = true
+  mockSources = []
+  mockSourceFiles = []
   mockRoot = getDir()
 })
 
@@ -232,6 +237,8 @@ describe('runStatus', () => {
       },
     }
     mockDiskContents = {'.claude/skills/a.md': 'modified'}
+    mockSources = [{name: 'team', type: 'local', path: '/team'}]
+    mockSourceFiles = [{relativePath: 'skills/a.md', content: 'original'}]
 
     await runStatus({} as never)
 
@@ -248,6 +255,8 @@ describe('runStatus', () => {
       },
     }
     mockDiskContents = {'.claude/skills/a.md': 'same'}
+    mockSources = [{name: 'team', type: 'local', path: '/team'}]
+    mockSourceFiles = [{relativePath: 'skills/a.md', content: 'same'}]
 
     await runStatus({} as never)
 
@@ -257,6 +266,41 @@ describe('runStatus', () => {
     // No warnings rendered when everything is in sync
     const warnings = rendererCalls.filter((c) => c.method === 'renderWarning')
     expect(warnings).toHaveLength(0)
+  })
+
+  it('reports a tracked file as removed from source when no source is configured, but not a plugin rule (#198)', async () => {
+    mockSyncState = {
+      lastSync: new Date().toISOString(),
+      files: {
+        '.claude/skills/a.md': {hash: hashContent('same'), sourceName: 'team', baseline: 'installed'},
+        '.claude/rules/hello.md': {hash: hashContent('rule'), sourceName: 'plugins', baseline: 'installed'},
+      },
+    }
+    mockDiskContents = {'.claude/skills/a.md': 'same', '.claude/rules/hello.md': 'rule'}
+
+    await runStatus({} as never)
+
+    const driftCalls = rendererCalls.filter((c) => c.method === 'renderDriftFile').map((c) => c.args)
+    expect(driftCalls).toEqual([
+      ['.claude/skills/a.md', DRIFT_STATUSES.REMOVED_FROM_SOURCE],
+      ['.claude/rules/hello.md', DRIFT_STATUSES.IN_SYNC],
+    ])
+  })
+
+  it('compares a plugin rule only with its own install while sources are configured', async () => {
+    mockSyncState = {
+      lastSync: new Date().toISOString(),
+      files: {
+        '.claude/rules/hello.md': {hash: hashContent('rule'), sourceName: 'plugins', baseline: 'installed'},
+      },
+    }
+    mockDiskContents = {'.claude/rules/hello.md': 'rule'}
+    mockSources = [{name: 'team', type: 'local', path: '/team'}]
+
+    await runStatus({} as never)
+
+    const driftCalls = rendererCalls.filter((c) => c.method === 'renderDriftFile').map((c) => c.args)
+    expect(driftCalls).toEqual([['.claude/rules/hello.md', DRIFT_STATUSES.IN_SYNC]])
   })
 
   it('shows plugins and their drift from the real lock and cache, also before the first sync (0003 AC-20)', async () => {
