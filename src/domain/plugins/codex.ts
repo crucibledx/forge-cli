@@ -1,3 +1,5 @@
+import {parse as parseYaml} from 'yaml'
+
 import {COMPILE_SUPPORT} from '../compile/harness-data'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
 import {CODEX_VARIABLE, codexHookLines, codexHooksFor, COMPILE_DISABLED, rewriteCodexVariables} from './dialect'
@@ -269,4 +271,103 @@ export function codexForHarness(pkg: PluginPackage, harness: PluginHarnessId): P
     return {...component, files: component.files.map((each) => (each === file ? {...each, content} : each))}
   })
   return {...pkg, components: {...pkg.components, [harness]: converted}}
+}
+
+/** Spec 0008 §2: why Codex 0.179.0 does not turn a plugin command into a skill on install, in the order it checks. */
+export const CODEX_COMMAND_SKIPS = {
+  README: 'README files are not migrated',
+  NO_DESCRIPTION: 'no description',
+  LONG_NAME: 'name over 64 characters',
+  TEMPLATE: 'uses arguments, templates, shell or file includes',
+  DUPLICATE: 'duplicate name',
+  TOO_LARGE: 'migrated skill over 4,000 bytes',
+} as const
+
+const MAX_SKILL_NAME = 64
+const MAX_SKILL_BYTES = 4_000
+const FRONTMATTER_ENDS = ['\r\n---\r\n', '\r\n---\n', '\n---\r\n', '\n---\n', '\r\n---', '\n---']
+
+/** Codex's `parse_command_content`: the frontmatter `description` (trimmed scalar) and the body after it. */
+function parseCommand(content: string): {description?: string; body: string} {
+  const start = content.startsWith('---\n') ? 4 : content.startsWith('---\r\n') ? 5 : -1
+  if (start < 0) return {body: content}
+  const rest = content.slice(start)
+  let end: [number, number] | undefined
+  for (const delimiter of FRONTMATTER_ENDS) {
+    const at = rest.indexOf(delimiter)
+    if (at >= 0 && (!end || at < end[0])) end = [at, at + delimiter.length]
+  }
+  if (!end) return {body: content}
+  let description: string | undefined
+  try {
+    const data: unknown = parseYaml(rest.slice(0, end[0]), {logLevel: 'error'})
+    const entry = isObject(data) ? Object.entries(data).find(([key]) => key.trim() === 'description') : undefined
+    const value = entry?.[1]
+    if (typeof value === 'string') description = value.trim()
+    else if (typeof value === 'number' || typeof value === 'boolean') description = String(value)
+  } catch {
+    // Frontmatter that is not YAML has no description, as in Codex.
+  }
+  return {description, body: rest.slice(end[1])}
+}
+
+/** Codex's `slugify_name`: ASCII alphanumerics lowercased, every other run of characters one `-`. */
+const slugify = (value: string) =>
+  value
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .toLowerCase()
+    .replace(/^-+|-+$/g, '') || 'migrated'
+
+/** Codex's `has_unsupported_command_template_features`. */
+const usesTemplateFeatures = (body: string) =>
+  body.includes('$ARGUMENTS') ||
+  /\$[0-9]/.test(body) ||
+  (body.includes('{{') && body.includes('}}')) ||
+  body.includes('!`') ||
+  body.includes('! `') ||
+  body.split(/\s+/).some((token) => token.length > 1 && token.startsWith('@'))
+
+const yamlString = (value: string) => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+
+/**
+ * Codex's `render_command_skill`, measured only: its term rewrite changes the case of `AGENTS.md` and never the
+ * length, so it is left out.
+ */
+function migratedSkillBytes(name: string, description: string, source: string, body: string): number {
+  const template = body.trim() || 'No command template body was found.'
+  const skill =
+    `---\nname: ${yamlString(name)}\ndescription: ${yamlString(description)}\n---\n\n# ${name}\n\n` +
+    `Use this skill when the user asks to run the migrated source command \`${source}\`.\n\n` +
+    `## Command Template\n\n${template}\n`
+  return encoder.encode(skill).length
+}
+
+/**
+ * Spec 0008 §2: the commands Codex 0.179.0 skips when it turns a plugin's commands into skills on install
+ * (`command_migration.rs`, `command_migration/plugin.rs`), each with its reason, in command order. Codex skips them
+ * silently.
+ */
+export function codexCommandSkips(commands: readonly PluginComponent[]): Array<{name: string; reason: string}> {
+  const reasons = new Map<string, string>()
+  const supported: Array<{name: string; slug: string; description: string; body: string}> = []
+  for (const command of commands) {
+    if (command.kind !== K.COMMAND) continue
+    const {description, body} = parseCommand(decoder.decode(command.files[0].content))
+    const slug = slugify(`source-command-${command.name}`)
+    if (command.name === 'README') reasons.set(command.name, CODEX_COMMAND_SKIPS.README)
+    else if (!description) reasons.set(command.name, CODEX_COMMAND_SKIPS.NO_DESCRIPTION)
+    else if ([...slug].length > MAX_SKILL_NAME) reasons.set(command.name, CODEX_COMMAND_SKIPS.LONG_NAME)
+    else if (usesTemplateFeatures(body)) reasons.set(command.name, CODEX_COMMAND_SKIPS.TEMPLATE)
+    else supported.push({name: command.name, slug, description, body})
+  }
+  for (const command of supported) {
+    if (supported.some((other) => other !== command && other.slug === command.slug))
+      reasons.set(command.name, CODEX_COMMAND_SKIPS.DUPLICATE)
+    else if (migratedSkillBytes(command.slug, command.description, command.name, command.body) > MAX_SKILL_BYTES)
+      reasons.set(command.name, CODEX_COMMAND_SKIPS.TOO_LARGE)
+  }
+  return commands.flatMap((command) => {
+    const reason = command.kind === K.COMMAND ? reasons.get(command.name) : undefined
+    return reason === undefined ? [] : [{name: command.name, reason}]
+  })
 }

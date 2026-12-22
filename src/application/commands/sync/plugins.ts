@@ -243,6 +243,9 @@ export async function planPlugins(input: {
       return [harness.id, emitter]
     }),
   )
+  const outOfScope = capable
+    .filter((harness) => harness.plugin!.scopes && !harness.plugin!.scopes.includes(scope))
+    .map((harness) => harness.id)
   const retainedHarnesses = PLUGIN_HARNESS_IDS.filter((harness) => !input.enabled.has(harness))
   const manifestDir = join(root, COMPILE_MANIFEST_DIRS[scope])
   // A manifest counts only while it records the inputs of the lock entry it was written with.
@@ -260,6 +263,7 @@ export async function planPlugins(input: {
     defaultHarnesses: [...input.enabled],
     retain: retainedHarnesses,
     deliver,
+    outOfScope,
     compile: {
       scope,
       config: compileConfig,
@@ -361,9 +365,9 @@ export async function planPlugins(input: {
     for (const file of pluginCacheFiles(plugin.entry, plugin.pkg.files, plugin.outputs)) desired.set(file.path, file)
   if (!result.plugins.length && !frozenPrefixes.length) desired.delete(CACHE_GITIGNORE.path)
   else
-    for (const harness of PLUGIN_HARNESS_IDS)
-      desired.set(MARKETPLACE_CATALOGS[harness], {
-        path: MARKETPLACE_CATALOGS[harness],
+    for (const [harness, catalogPath] of Object.entries(MARKETPLACE_CATALOGS) as Array<[PluginHarnessId, string]>)
+      desired.set(catalogPath, {
+        path: catalogPath,
         content: marketplaceCatalog(
           marketplace,
           harness,
@@ -436,9 +440,12 @@ export async function planPlugins(input: {
   const duplicates: DuplicateNote[] = []
   const readSettings = await settingsReader(root, input.home)
   for (const harness of capable) {
+    const registrar = harness.plugin!.register
+    // A harness without a registrar installs through its activation step instead of keyed settings (spec 0008 §1).
+    if (registrar === undefined) continue
     const names = entries.filter((entry) => entry.outputs[harness.id] !== undefined).map((entry) => entry.name)
-    const register = PLUGIN_REGISTRARS[harness.plugin!.register]
-    if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${harness.plugin!.register}`)
+    const register = PLUGIN_REGISTRARS[registrar]
+    if (!register) throw new Error(`${harness.name} names an unknown plugin registrar: ${registrar}`)
     if (harness.id === PLUGIN_HARNESSES.DROID && activation)
       // `none` only happens with no plugin delivered to Droid, so forge then owns no Droid key at all.
       activation.state.keys = (key) =>
@@ -550,7 +557,7 @@ async function activationRoot(input: {
       for (const file of output.plugin)
         add(`${droidRootDir(plugin.entry)}/${file.path}`, file.content, file.executable === true)
     }
-    add(MARKETPLACE_CATALOGS[droid], droidRootCatalog(entries))
+    add(MARKETPLACE_CATALOGS[droid]!, droidRootCatalog(entries))
   }
   const existing = layout.root === 'keep' ? [] : await listCacheFiles(rootDir)
   return {
@@ -659,6 +666,18 @@ function renderActivation(state: ActivationState | undefined, dryRun: boolean): 
   state.warnings?.forEach(renderer.renderWarning)
 }
 
+/** Names of the harnesses a project plan skips as user-scope-only for at least one plugin that only defaults to them. */
+export function defaultedOutOfScope(report: PluginReport): string[] {
+  const harnesses = report.plugins.flatMap((plugin) =>
+    plugin.skipped
+      .filter(
+        ({harness, reason}) => reason === SKIP_REASONS.USER_SCOPE_ONLY && !plugin.config.harnesses?.includes(harness),
+      )
+      .map(({harness}) => getHarness(harness).name),
+  )
+  return [...new Set(harnesses)]
+}
+
 const ACTIONS = {
   [LOCK_ACTIONS.RESOLVE]: () => M.resolved,
   [LOCK_ACTIONS.LOCKED]: () => M.locked,
@@ -682,7 +701,7 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     for (const harness of Object.keys(plugin.outputs)) {
       const definition = getHarness(harness)
       renderer.render(`    ${definition.name}: ${M.installed(`${name}@${report.marketplace}`)}`)
-      const activates = cli && definition.plugin?.activate !== undefined
+      const activates = cli && definition.plugin?.activate === 'droid-cli'
       const note = activates ? M.cliInstallNote : definition.plugin?.installNote
       if (note) renderer.renderDim(`      ${definition.name} ${note}`)
       const installed = report.harnessInstalled[harness as PluginHarnessId]
@@ -698,16 +717,23 @@ export function renderPluginReport(report: PluginReport, dryRun: boolean): void 
     }
     for (const {harness, reason} of plugin.skipped) {
       const definition = getHarness(harness)
+      // A harness only defaulted in gets one line for the whole plan instead (spec 0008 §1).
+      if (reason === SKIP_REASONS.USER_SCOPE_ONLY && !plugin.config.harnesses?.includes(harness)) continue
       const line =
-        reason === SKIP_REASONS.NOT_IN_MANIFEST
-          ? M.notInManifest(name, definition.name)
-          : definition.plugin
-            ? M.notEnabled(definition.name)
-            : M.notSupported(definition.name)
+        reason === SKIP_REASONS.USER_SCOPE_ONLY
+          ? M.userScopeOnly(name)
+          : reason === SKIP_REASONS.NOT_IN_MANIFEST
+            ? M.notInManifest(name, definition.name)
+            : definition.plugin
+              ? M.notEnabled(definition.name)
+              : M.notSupported(definition.name)
       renderer.render(`    ${definition.name}: ${line}`)
     }
   }
   report.removed.forEach((name) => renderer.render(`  ${name}: ${M.removed}`))
+  if (dryRun) defaultedOutOfScope(report).forEach((harness) => renderer.render(`  ${M.projectNotDelivered(harness)}`))
+  if (report.plugins.some((plugin) => plugin.outputs[PLUGIN_HARNESSES.CODEX] !== undefined))
+    renderer.render(`  ${M.codexActivationLater}`)
   renderActivation(report.activation, dryRun)
   for (const note of report.compile) {
     if (note.unsupported) renderer.render(`  ${M.compileNotSupported(note.harness)}`)

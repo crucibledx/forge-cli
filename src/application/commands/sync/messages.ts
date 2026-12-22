@@ -1,4 +1,5 @@
 import {SHARED_MESSAGES} from '../shared'
+import {PLUGIN_STATUS_MESSAGES} from '../shared/messages'
 import {forgeCommand} from '../shared/scope'
 
 const chars = (count: number) => count.toLocaleString('en-US')
@@ -116,6 +117,10 @@ export const SYNC_MESSAGES = {
     notInManifest: (plugin: string, harness: string) =>
       `${plugin} does not list ${harness} in its forge.harnesses; not delivered`,
     removed: 'removed',
+    userScopeOnly: (plugin: string) =>
+      `plugins are delivered at user scope only; move ${plugin} to ~/.crucible/forge.config.yaml`,
+    projectNotDelivered: PLUGIN_STATUS_MESSAGES.projectNotDelivered,
+    codexActivationLater: 'Codex activation arrives in a later release',
     duplicateEnabled: (d: DuplicateMessage) =>
       `${d.harness} already enables plugin "${d.plugin}" from another marketplace ("${d.enabledKey}" in ${d.file}); ` +
       `with forge's "${d.forgeKey}" as well, ${d.harness} loads two copies. ${duplicateFix(d)}`,

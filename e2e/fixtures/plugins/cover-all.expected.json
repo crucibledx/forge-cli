@@ -19,6 +19,44 @@
       "detail": "plugin default settings are not applied in v0.8"
     }
   ],
+  "codex": [
+    {
+      "kind": "agent",
+      "name": "reviewer",
+      "status": "dropped",
+      "detail": "Codex plugins do not load agents"
+    },
+    {
+      "kind": "lsp",
+      "name": "lsp",
+      "status": "dropped",
+      "detail": "Codex plugins do not load LSP servers"
+    },
+    {
+      "kind": "output-style",
+      "name": "terse",
+      "status": "dropped",
+      "detail": "Codex plugins do not load output styles"
+    },
+    {
+      "kind": "rule",
+      "name": "api",
+      "status": "dropped",
+      "detail": "Codex plugins do not load rules"
+    },
+    {
+      "kind": "rule",
+      "name": "style",
+      "status": "dropped",
+      "detail": "Codex plugins do not load rules"
+    },
+    {
+      "kind": "setting",
+      "name": "setting",
+      "status": "dropped",
+      "detail": "Codex plugins do not load settings"
+    }
+  ],
   "droid": [
     {
       "kind": "lsp",

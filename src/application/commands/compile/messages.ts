@@ -22,6 +22,7 @@ export const COMPILE_MESSAGES = {
     badScope: (scope: string) => `Unknown scope "${scope}"`,
     badScopeHint: 'Use --scope project or --scope user.',
     badHarness: (harness: string) => `"${harness}" is not a compile harness`,
+    notSupported: (harness: string) => `compile is not supported for ${harness} yet`,
     badHarnessHint: (harnesses: readonly string[]) => `Use one of: ${harnesses.join(', ')}.`,
     explainWithJson: '--explain prints text; it cannot be combined with --json',
     explainWithJsonHint: 'Run `forge compile --json` for the manifest, or drop --json.',

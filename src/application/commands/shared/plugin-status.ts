@@ -1,6 +1,7 @@
 import {join} from 'node:path'
 
-import {getHarness} from '@domain/harnesses'
+import type {ProjectConfig} from '@domain/config/types'
+import {getAllHarnesses, getHarness} from '@domain/harnesses'
 import type {PluginHarnessId, PluginLock, PluginLockEntry, PluginScope} from '@domain/plugins'
 import {hashDelivered, PLUGIN_HARNESS_IDS, PLUGIN_SCOPES} from '@domain/plugins'
 import type {SyncState} from '@domain/sync/state'
@@ -49,6 +50,19 @@ export interface PluginStatusReport {
   plugins: PluginStatus[]
   /** Drift no single plugin owns: the marketplace key, or a forge-owned key the lock no longer names. */
   drift: string[]
+}
+
+/**
+ * Spec 0008 §1: the names of the enabled harnesses that receive plugins at user scope only, when `scope` is outside
+ * theirs and some configured plugin targets every enabled harness by default.
+ */
+export function defaultedOutOfScopeHarnesses(config: ProjectConfig, scope: PluginScope): string[] {
+  if (!(config.plugins ?? []).some((plugin) => plugin.harnesses === undefined)) return []
+  return config.harnesses
+    .filter((entry) => entry.enabled !== false)
+    .map((entry) => getAllHarnesses().find((harness) => harness.id === entry.id))
+    .filter((harness) => harness?.plugin?.scopes && !harness.plugin.scopes.includes(scope))
+    .map((harness) => harness!.name)
 }
 
 /** Every drift line of a report, plugin lines first. */
@@ -131,8 +145,8 @@ async function catalogDrift(
 ): Promise<void> {
   for (const harness of PLUGIN_HARNESS_IDS) {
     const entries = lock.plugins.filter((entry) => entry.outputs[harness] !== undefined)
-    if (!entries.length) continue
     const path = MARKETPLACE_CATALOGS[harness]
+    if (!entries.length || path === undefined) continue
     let listed: unknown[] = []
     try {
       const content: unknown = JSON.parse((await read(path))?.toString('utf8') ?? 'null')

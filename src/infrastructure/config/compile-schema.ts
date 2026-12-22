@@ -1,6 +1,6 @@
 import {z} from 'zod'
 
-import {PLUGIN_HARNESS_IDS} from '@domain/plugins'
+import {COMPILE_SUPPORT} from '@domain/compile'
 
 /** Spec 0005 §2. Parsed as written; sync applies COMPILE_CONFIG_DEFAULTS. Later issues consume the later passes' keys. */
 const budget = z.union([z.number().int().positive(), z.literal('off')])
@@ -43,6 +43,8 @@ export const compileConfigSchema = z
     defer: z.array(z.string()).optional(),
     profile: profileSchema.optional(),
     guardian: guardianSchema.optional(),
-    harnesses: z.partialRecord(z.enum(PLUGIN_HARNESS_IDS as [string, ...string[]]), harnessOverrideSchema).optional(),
+    harnesses: z
+      .partialRecord(z.enum(Object.keys(COMPILE_SUPPORT) as [string, ...string[]]), harnessOverrideSchema)
+      .optional(),
   })
   .strict()

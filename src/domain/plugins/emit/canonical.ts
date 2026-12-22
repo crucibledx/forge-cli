@@ -53,6 +53,11 @@ const CANONICAL_PLACEMENTS: Partial<Record<ComponentKind, Placement>> = {
   [K.MCP]: (component, file) => (component.dialect ? {...file, path: '.mcp.json'} : mcpConfig(file)),
 }
 
+/** Where the canonical layout puts one file of a component, with its bytes; `undefined` for a kind it does not place. */
+export function canonicalPlacement(component: PluginComponent, file: PluginFile): PluginFile | undefined {
+  return CANONICAL_PLACEMENTS[component.kind]?.(component, file)
+}
+
 function pluginManifest({name, version, description, passThrough}: PluginManifest, harness: PluginHarnessId) {
   return jsonFile('.claude-plugin/plugin.json', {
     name,

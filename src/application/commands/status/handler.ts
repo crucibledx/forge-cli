@@ -20,7 +20,8 @@ import {createFileLogger} from '@infrastructure/logger'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {loadSourceFiles} from '@infrastructure/source'
 
-import {readPluginStatus} from '../shared/plugin-status'
+import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
+import {defaultedOutOfScopeHarnesses, readPluginStatus} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {displayDrift, displayPlugins} from './display'
 import {STATUS_MESSAGES as M} from './messages'
@@ -41,7 +42,7 @@ export const runStatus: StatusCommandAction = async () => {
   if (!syncState.lastSync) {
     renderer.renderWarning(M.errors.neverSynced)
     await showConfigContext(config, projectRoot)
-    await showPlugins(projectRoot, syncState)
+    await showPlugins(projectRoot, syncState, config)
     return
   }
   const diskContents = await readDiskContents(projectRoot, syncState)
@@ -55,15 +56,17 @@ export const runStatus: StatusCommandAction = async () => {
 
   logger.debug('status checked', {driftCount: summary.files.length, hasRemote: !!remoteContents})
   displayDrift(summary)
-  await showPlugins(projectRoot, syncState)
+  await showPlugins(projectRoot, syncState, config)
 }
 
-async function showPlugins(root: string, state: SyncState): Promise<void> {
+async function showPlugins(root: string, state: SyncState, config: ProjectConfig): Promise<void> {
   const global = isGlobalMode()
   try {
     const scope = global ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
     const report = await readPluginStatus({root, home: homedir(), scope, state})
     if (report) displayPlugins(report, global)
+    for (const harness of defaultedOutOfScopeHarnesses(config, scope))
+      renderer.renderDim(PS.projectNotDelivered(harness))
   } catch (error) {
     renderer.renderWarning(M.plugins.unreadable(redact(error instanceof Error ? error.message : String(error))))
   }

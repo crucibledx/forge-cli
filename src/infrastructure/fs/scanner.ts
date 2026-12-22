@@ -1,6 +1,6 @@
 import {existsSync, readdirSync, statSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {join} from 'node:path'
+import {join, resolve} from 'node:path'
 
 import type {DetectionResult, HarnessDefinition} from '@domain/harnesses'
 
@@ -34,13 +34,25 @@ export function scanForHarnesses(
   projectRoot: string,
   harnesses: readonly HarnessDefinition[],
   homeDir = homedir(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): DetectionResult[] {
-  return harnesses.map((harness) => detectHarness(projectRoot, homeDir, harness))
+  return harnesses.map((harness) => detectHarness(projectRoot, homeDir, harness, env))
 }
 
-function detectHarness(projectRoot: string, homeDir: string, harness: HarnessDefinition): DetectionResult {
+function detectHarness(
+  projectRoot: string,
+  homeDir: string,
+  harness: HarnessDefinition,
+  env: Readonly<Record<string, string | undefined>>,
+): DetectionResult {
   const projectEvidence: string[] = []
   const globalEvidence: string[] = []
+
+  // A variable naming the harness's user config directory is user-level evidence, like a `~/` directory.
+  for (const name of harness.detection.env ?? []) {
+    const dir = env[name]
+    if (dir && existsSync(resolve(projectRoot, dir))) globalEvidence.push(`$${name} found`)
+  }
 
   for (const dir of harness.detection.directories) {
     const fullPath = resolvePath(projectRoot, homeDir, dir)

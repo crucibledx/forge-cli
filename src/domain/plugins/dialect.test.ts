@@ -121,6 +121,16 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
   ]
   const variableLine =
     'approximated hook hooks: hooks/guard.sh references $DROID_PROJECT_DIR, which Claude Code does not set; not rewritten'
+  // Spec 0008 §2, §4: Codex gets no tool mapping, so its lines do not depend on compile.
+  const codexDroidLines = [
+    'dropped agent reviewer: Codex plugins do not load agents',
+    'dropped agent worker: Codex plugins do not load agents',
+    'warning hook PreToolUse/Execute: commandRegex not carried; the hook runs for every command',
+    'warning hook PreToolUse/Execute: Execute is not a known Codex tool name; check that it matches',
+    'warning hook PreToolUse/Bash: commandRegex not carried; the hook runs for every command',
+    'approximated hook SubagentStop/worker: Droid ignores this matcher; Codex tests it against codex_agent_type, so this hook may run less often',
+    'dropped output-style terse: Codex plugins do not load output styles',
+  ]
 
   it('AC-11, AC-12: Droid-dialect agents and hooks reaching Claude Code name what the tool mapping drops', () => {
     expect(report(NATIVE_DROID_DIR, 'droid')).toEqual({
@@ -132,6 +142,7 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
         ...regexLines,
         variableLine,
       ],
+      codex: codexDroidLines,
       droid: [],
     })
   })
@@ -147,6 +158,7 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
         'approximated hook hooks: tool names not mapped (compile is disabled)',
         variableLine,
       ],
+      codex: codexDroidLines,
       droid: [],
     })
   })
@@ -189,9 +201,18 @@ describe('portability lines for native dialects (spec 0006 §4)', () => {
       'dropped hook PermissionRequest: Droid does not run PermissionRequest hooks',
       'dropped lsp lsp: Droid plugins do not load LSP servers',
     ]
-    expect(report(NATIVE_CLAUDE_DIR, 'claude-code')).toEqual({'claude-code': [], droid: lines})
+    const codex = [
+      'dropped agent reviewer: Codex plugins do not load agents',
+      'warning hook PreToolUse/Read: Read is not a known Codex tool name; check that it matches',
+      'dropped hook PreToolUse/Read: Codex does not run hook handlers of type "prompt"',
+      'approximated hook SubagentStop/reviewer: Codex tests this matcher against codex_agent_type, Claude Code against agent_type',
+      'dropped lsp lsp: Codex plugins do not load LSP servers',
+      'dropped output-style terse: Codex plugins do not load output styles',
+    ]
+    expect(report(NATIVE_CLAUDE_DIR, 'claude-code')).toEqual({'claude-code': [], codex, droid: lines})
     expect(report(NATIVE_CLAUDE_DIR, 'claude-code', {compile: false})).toEqual({
       'claude-code': [],
+      codex,
       droid: [applyPatchLine, ...lines],
     })
   })

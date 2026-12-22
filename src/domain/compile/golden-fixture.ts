@@ -96,6 +96,7 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [deploySkill(), setupAgent()],
       'claude-code': [deploySkill(), setupAgent()],
+      codex: [],
     },
     warnings: [],
   },
@@ -108,6 +109,7 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [buildCommand(), deploySkill(), lintSkill()],
       'claude-code': [buildCommand(), deploySkill(), lintSkill()],
+      codex: [],
     },
     warnings: [],
   },
@@ -119,6 +121,7 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [scoutDroid(), guardHooks(PLUGIN_HARNESSES.DROID, 'Execute|LS')],
       'claude-code': [scoutDroid(), guardHooks(PLUGIN_HARNESSES.DROID, 'Execute|LS')],
+      codex: [],
     },
     warnings: [],
   },
@@ -130,6 +133,7 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit')],
       'claude-code': [guardHooks(PLUGIN_HARNESSES.CLAUDE_CODE, 'Write|Edit')],
+      codex: [],
     },
     warnings: [],
   },
@@ -142,6 +146,7 @@ export const GOLDEN_PACKAGES: PluginPackage[] = [
     components: {
       droid: [guardHooks(CODEX_DIALECT, '^apply_patch|update_plan$')],
       'claude-code': [guardHooks(CODEX_DIALECT, '^apply_patch|update_plan$')],
+      codex: [],
     },
     warnings: [],
   },

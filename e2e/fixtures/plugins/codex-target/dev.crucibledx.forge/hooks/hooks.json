@@ -1,0 +1,75 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "Read|Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${PLUGIN_ROOT}/hooks/check.sh"
+        }
+      ]
+    },
+    {
+      "matcher": "Bash|Edit|mcp__fs__read",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${PLUGIN_ROOT}/hooks/check.sh"
+        }
+      ]
+    },
+    {
+      "matcher": "Write",
+      "hooks": [
+        {
+          "type": "prompt",
+          "prompt": "Check the edit."
+        }
+      ]
+    },
+    {
+      "matcher": "Edit",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${PLUGIN_ROOT}/hooks/check.sh"
+        },
+        {
+          "type": "prompt",
+          "prompt": "Check the edit."
+        }
+      ]
+    },
+    {
+      "matcher": "mcp__fs__write",
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "fs",
+          "tool": "audit"
+        }
+      ]
+    }
+  ],
+  "Notification": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "echo notified"
+        }
+      ]
+    }
+  ],
+  "SessionStart": [
+    {
+      "matcher": "startup",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "echo codex-target ready"
+        }
+      ]
+    }
+  ]
+}

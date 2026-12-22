@@ -188,7 +188,7 @@ export function budget(input: readonly UnitComponent[], options: BudgetOptions):
     if (entry) entries.set(unit.id, entry)
   }
   const hides = (unit: UnitComponent, listing: ListingId) =>
-    LISTING_DATA[harness][listing].kinds[unit.component.kind]?.hide === true
+    LISTING_DATA[harness]![listing].kinds[unit.component.kind]?.hide === true
   // Entries the harness shows now: listed, emitted and not hidden by their own frontmatter.
   const showing = (id: string) => {
     const unit = units.get(id)!
@@ -220,15 +220,15 @@ export function budget(input: readonly UnitComponent[], options: BudgetOptions):
 
   const diagnostics: CompileDiagnostic[] = []
   const usage = {} as Record<ListingId, ListingBudget>
-  for (const listing of Object.keys(LISTING_DATA[harness]) as ListingId[]) {
+  for (const listing of Object.keys(LISTING_DATA[harness]!) as ListingId[]) {
     const limit = limits[listing].budget
-    const label = LISTING_DATA[harness][listing].label
+    const label = LISTING_DATA[harness]![listing].label
     const members = () =>
       [...entries]
         .filter(([id, entry]) => entry.listing === listing && showing(id))
         .map(([id, entry]) => ({id, ...entry}))
         .sort((a, b) => options.order(a.id, b.id))
-    const kinds = Object.values(LISTING_DATA[harness][listing].kinds)
+    const kinds = Object.values(LISTING_DATA[harness]![listing].kinds)
     if (limit !== null && kinds.every((rules) => !rules.hide))
       shrinkAgents(harness, units, members(), label, limit, diagnostics)
     else if (limit !== null) {
@@ -280,7 +280,7 @@ export function budget(input: readonly UnitComponent[], options: BudgetOptions):
     usage[listing] = {
       used: listed.reduce((sum, value) => sum + value, 0),
       limit,
-      measuredCap: LISTING_DATA[harness][listing].measuredCap,
+      measuredCap: LISTING_DATA[harness]![listing].measuredCap,
     }
   }
   const final = input.map((unit) => units.get(unit.id)!)

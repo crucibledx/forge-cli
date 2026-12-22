@@ -24,7 +24,7 @@ const base = {name: 'demo', version: '1.0.0'}
 const {claude: emitClaude, factory: emitFactory} = PLUGIN_EMITTERS
 
 describe('0007 AC-2 Codex manifests (spec 0007 §2)', () => {
-  it('carries a valid name and description, trims the version and ignores metadata', () => {
+  it('carries a valid name and description, trims the version and keeps metadata only for the Codex manifest', () => {
     const raw = {
       name: 'demo',
       version: ' 1.2.0 ',
@@ -36,7 +36,17 @@ describe('0007 AC-2 Codex manifests (spec 0007 §2)', () => {
       keywords: ['x'],
       $schema: 'https://example.com/schema.json',
     }
-    expect(codex(raw)).toEqual({manifest: {name: 'demo', version: '1.2.0', description: 'Demo', forge: {}}, errors: []})
+    const metadata = {
+      author: {name: 'A'},
+      homepage: 'https://example.com',
+      repository: 'https://example.com/x.git',
+      license: 'MIT',
+      keywords: ['x'],
+    }
+    expect(codex(raw)).toEqual({
+      manifest: {name: 'demo', version: '1.2.0', description: 'Demo', forge: {}, metadata},
+      errors: [],
+    })
   })
 
   it.each([

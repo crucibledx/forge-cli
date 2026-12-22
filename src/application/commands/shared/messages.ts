@@ -21,4 +21,5 @@ export const PLUGIN_STATUS_MESSAGES = {
   keyChanged: (file: string, key: string) => `${file}: ${key} was changed outside forge`,
   keyExtra: (file: string, key: string) => `${file}: ${key} is not in the lock`,
   settingsUnreadable: (file: string, reason: string) => `${file} could not be read for plugin keys (${reason})`,
+  projectNotDelivered: (harness: string) => `${harness}: project plugins are not delivered (user scope only)`,
 } as const

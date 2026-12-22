@@ -1,4 +1,4 @@
-import {convertCodexMcp, PLUGIN_HARNESS_IDS} from '@domain/plugins'
+import {convertCodexMcp, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES} from '@domain/plugins'
 
 interface StdioServer {
   type: 'stdio'
@@ -177,7 +177,8 @@ export function checkNativeMcp(path: string, raw: unknown): {errors: string[]; w
  */
 export function checkCodexMcp(path: string, raw: unknown): {errors: string[]; warnings: string[]} {
   const [errors, warnings] = [new Set<string>(), new Set<string>()]
-  for (const harness of PLUGIN_HARNESS_IDS) {
+  // A Codex MCP file reaches Codex untouched (spec 0008 §1).
+  for (const harness of PLUGIN_HARNESS_IDS.filter((id) => id !== PLUGIN_HARNESSES.CODEX)) {
     const converted = convertCodexMcp(path, raw, harness)
     converted.errors.forEach((error) => errors.add(error))
     if (converted.errors.length) continue

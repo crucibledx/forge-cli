@@ -19,7 +19,7 @@ for (const global of [false, true])
       it(`AC-4,26 real CLI retains disabled/removed/unknown ownership, global=${global}, harness=${index}, keep_local=${keep_local}`, async () => {
         const cwd = dir(),
           root = global ? testEnvironment(cwd).HOME : cwd
-        const all = getAllHarnesses()
+        const all = getAllHarnesses().filter((harness) => harness.targetMappings.length > 0)
         const destination = (harness: (typeof all)[number]) => {
           const mapping = harness.targetMappings[0].destination
           return `${(global ? (mapping.global ?? mapping.project) : mapping.project).replace(/\/$/, '')}/retained.md`

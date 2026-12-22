@@ -14,6 +14,7 @@ import type {
 } from './types'
 import {
   CODEX_DIALECT,
+  CODEX_METADATA_FIELDS,
   FORGE_NAMESPACE,
   PLUGIN_HARNESSES as H,
   PLUGIN_LAYOUTS as L,
@@ -276,7 +277,7 @@ export function parseNativeManifest(
   const passThrough: Record<string, unknown> = {}
   const droppedFields: NonNullable<PluginManifest['droppedFields']> = []
   const {description} = raw
-  const unnamed = codex && (raw.name === undefined || raw.name === '')
+  const unnamed = codex && (raw.name === undefined || (typeof raw.name === 'string' && raw.name.trim() === ''))
   const name = unnamed ? fallback : raw.name
   const version = codex && typeof raw.version === 'string' ? raw.version.trim() : raw.version
   const synthesized = !Object.hasOwn(raw, 'version')
@@ -299,12 +300,16 @@ export function parseNativeManifest(
     else if (!component) droppedFields.push({field: key})
   }
   if (errors.length) return {errors}
+  const metadata = Object.fromEntries(
+    CODEX_METADATA_FIELDS.filter((key) => Object.hasOwn(raw, key)).map((key) => [key, raw[key]]),
+  )
   return {
     manifest: {
       name: name as string,
       version: synthesized ? synthesizedVersion(contentHash) : (version as string),
       ...(typeof description === 'string' ? {description} : {}),
       forge: {},
+      ...(Object.keys(metadata).length ? {metadata} : {}),
       ...(Object.keys(passThrough).length ? {passThrough} : {}),
       ...(droppedFields.length ? {droppedFields} : {}),
       ...(synthesized ? {synthesized: VERSION_SYNTHESIZED.NO_VERSION} : {}),
@@ -470,6 +475,7 @@ const delivers = (pkg: PluginPackage, harness: PluginHarnessId, path: string) =>
 export const HARNESS_NAMES: Readonly<Record<PluginHarnessId, string>> = {
   [H.DROID]: 'Droid',
   [H.CLAUDE_CODE]: 'Claude Code',
+  [H.CODEX]: 'Codex',
 }
 
 /**
@@ -497,7 +503,7 @@ const REMAPS: Readonly<Record<NativeLayout, readonly Remap[]>> = {
   ],
   [L.CODEX]: [{path: '.mcp.json', target: '.mcp.json (converted)'}],
 }
-const AGENT_NAMES: Readonly<Record<PluginHarnessId, string>> = {
+const AGENT_NAMES: Readonly<Partial<Record<PluginHarnessId, string>>> = {
   [H.DROID]: 'Droid droids',
   [H.CLAUDE_CODE]: 'Claude Code agents',
 }
@@ -505,7 +511,7 @@ const AGENT_NAMES: Readonly<Record<PluginHarnessId, string>> = {
 /** One remap line, naming the harnesses whose resolved components carry the path. */
 function remapLine({path, agents, target}: Remap, recipients: PluginHarnessId[]) {
   const only = recipients.length === 1 ? ` ${HARNESS_NAMES[recipients[0]]} only` : ''
-  if (agents) return `${path}/ → ${recipients.map((harness) => AGENT_NAMES[harness]).join(', ')}${only && ' only'}`
+  if (agents) return `${path}/ → ${recipients.map((harness) => AGENT_NAMES[harness]!).join(', ')}${only && ' only'}`
   if (target) return `${path} → ${target}${only && `,${only}`}`
   return `${path} →${only || ' Droid and Claude Code'}`
 }

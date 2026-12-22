@@ -1,4 +1,5 @@
 import type {PluginActivation} from '../plugins/activation'
+import type {PluginScope} from '../plugins/types'
 import type {TransformStep} from '../transforms/types'
 import type {ComponentFormatId} from './formats'
 
@@ -17,6 +18,8 @@ export interface TargetMapping {
 
 export interface DetectionRule {
   directories: string[]
+  /** Environment variables naming a directory of the harness's user config, e.g. `CODEX_HOME`. */
+  env?: string[]
   // TODO: use pattern in files,
   //  e.g. '.claude/settings*.json' to match both '.claude/settings.json' and '.claude/settings.examples.json'
   files: string[]
@@ -73,10 +76,15 @@ export interface ComponentTarget {
   transforms?: TransformStep[]
 }
 
-/** Shape from spec 0003 §5. Set only on harnesses whose plugin emitter and registrar exist. */
+/**
+ * Shape from spec 0003 §5. Set only on harnesses whose plugin emitter exists. A harness without `register` gets no
+ * keyed settings and must set `activate` (spec 0008 §1).
+ */
 export interface HarnessPluginCapability {
   emit: string
-  register: string
+  register?: string
+  /** The scopes forge delivers this harness's plugins at; absent means both. */
+  scopes?: PluginScope[]
   /** Shown under the harness's plugin lines in the sync plan and report, e.g. when the harness picks plugins up. */
   installNote?: string
   /** The opt-in CLI activation that runs after a committed user sync with `plugin_activation: cli`. */

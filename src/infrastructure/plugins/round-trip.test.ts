@@ -29,8 +29,9 @@ const INSTALL_RENAMES: Readonly<Record<PluginHarnessId, Array<[RegExp, string]>>
     [/^\.mcp\.json$/, 'mcp.json'],
   ],
   'claude-code': [],
+  codex: [],
 }
-const EMITTERS: Readonly<Record<PluginHarnessId, string>> = {droid: 'factory', 'claude-code': 'claude'}
+const EMITTERS: Readonly<Record<PluginHarnessId, string>> = {droid: 'factory', 'claude-code': 'claude', codex: 'codex'}
 
 const imported = (files: PluginFile[]): PluginPackage => {
   const check = checkPluginFiles(files)

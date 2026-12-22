@@ -1,9 +1,9 @@
 import type {ComponentKind} from '../harnesses/types'
 
-export const PLUGIN_HARNESSES = {CLAUDE_CODE: 'claude-code', DROID: 'droid'} as const
+export const PLUGIN_HARNESSES = {CLAUDE_CODE: 'claude-code', DROID: 'droid', CODEX: 'codex'} as const
 export type PluginHarnessId = (typeof PLUGIN_HARNESSES)[keyof typeof PLUGIN_HARNESSES]
 export const PLUGIN_HARNESS_IDS: readonly PluginHarnessId[] = Object.values(PLUGIN_HARNESSES)
-/** The format a native file is written in: a harness's, or Codex's (spec 0007), which forge reads but never targets. */
+/** The format a native file is written in: a harness's, or Codex's (spec 0007), which is also a target (spec 0008). */
 export const CODEX_DIALECT = 'codex'
 export type PluginDialect = PluginHarnessId | typeof CODEX_DIALECT
 
@@ -12,7 +12,13 @@ export const FORGE_NAMESPACE = 'dev.crucibledx.forge'
 export const VENDOR_NAMESPACES: Readonly<Record<PluginHarnessId, string>> = {
   [PLUGIN_HARNESSES.CLAUDE_CODE]: 'com.anthropic',
   [PLUGIN_HARNESSES.DROID]: 'ai.factory',
+  [PLUGIN_HARNESSES.CODEX]: 'com.openai',
 }
+
+/** Manifest metadata the Codex manifest carries, in the order it writes them (spec 0008 §2). */
+export const CODEX_METADATA_FIELDS = ['author', 'homepage', 'repository', 'license', 'keywords'] as const
+/** The `extensions["com.openai"]` keys a `.codex-plugin/plugin.json` reads the same way (`agent_plugin_manifest.rs`). */
+export const CODEX_EXTENSION_KEYS = ['interface', 'apps'] as const
 
 /** A package file; `path` is relative to the package root and always uses `/`. */
 export interface PluginFile {
@@ -33,6 +39,10 @@ export interface PluginManifest {
   droppedFields?: Array<{field: string; detail?: string}>
   /** Why `version` was synthesized from the content hash (spec 0006 §2); absent for a declared version. */
   synthesized?: VersionSynthesized
+  /** The source manifest's {@link CODEX_METADATA_FIELDS}, as written; only the Codex tree's manifest carries them. */
+  metadata?: Record<string, unknown>
+  /** Agent Plugins only: `extensions["com.openai"]`, which the Codex tree's manifest reads (spec 0008 §2). */
+  openai?: Record<string, unknown>
 }
 
 export const VERSION_SYNTHESIZED = {NO_VERSION: 'no-version', NO_MANIFEST: 'no-manifest'} as const

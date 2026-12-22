@@ -111,7 +111,7 @@ describe('0007 AC-3 Codex path mapping (spec 0007 §3)', () => {
       'mcp mcp dev.crucibledx.forge codex .mcp.json',
       'skill hello - - skills/hello',
     ]
-    expect(views(pkg)).toEqual({'claude-code': view, droid: view})
+    expect(views(pkg)).toEqual({'claude-code': view, codex: view, droid: view})
     expect(pkg.warnings).toEqual([
       'agents/: not read from a codex plugin (not delivered)',
       'hooks.json: not read from a codex plugin (not delivered)',
@@ -341,8 +341,10 @@ describe('0007 AC-8 Codex hook report lines (spec 0007 §5)', () => {
       `approximated hook PreToolUse/mcp__fs__.*: regex tested against ${name} tool names`,
       `dropped hook PreToolUse/update_plan: no ${name} tool matches`,
     ]
+    // Spec 0008 §2: a Codex-layout source reaches Codex byte-identical, with no line.
     expect(lines()).toEqual({
       'claude-code': [...tools('Claude Code'), ...fields['claude-code']],
+      codex: [],
       droid: [...tools('Droid'), ...fields.droid],
     })
   })
@@ -351,6 +353,7 @@ describe('0007 AC-8 Codex hook report lines (spec 0007 §5)', () => {
     const disabled = 'approximated hook hooks: tool names not mapped (compile is disabled)'
     expect(lines(false)).toEqual({
       'claude-code': [...fields['claude-code'], disabled],
+      codex: [],
       droid: [...fields.droid, disabled],
     })
   })

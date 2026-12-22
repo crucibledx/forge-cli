@@ -522,6 +522,7 @@ function rewriteCodexVariablesInJson(text: string): string {
 const CODEX_HANDLERS: Readonly<Record<PluginHarnessId, readonly string[]>> = {
   [H.DROID]: ['command'],
   [H.CLAUDE_CODE]: ['command', 'mcp_tool'],
+  [H.CODEX]: ['command', 'mcp_tool'],
 }
 const removedHandler = (handler: unknown, harness: PluginHarnessId) =>
   isObject(handler) && typeof handler.type === 'string' && !CODEX_HANDLERS[harness].includes(handler.type)
@@ -562,15 +563,15 @@ export function codexHooksFor(text: string, harness: PluginHarnessId): string {
   return rewriteCodexVariablesInJson(removals.reduce(removeAt, text))
 }
 
-/** Spec 0007 §5: how a narrowing matcher's meaning changes between Codex and `harness`, when it does. */
-function matchedFieldDetail(event: string, harness: PluginHarnessId): string | undefined {
-  const [codex, field] = [HOOK_MATCH_FIELDS[CODEX_DIALECT][event], HOOK_MATCH_FIELDS[harness][event]]
-  const name = HARNESS_NAMES[harness]
-  if (codex === field) return undefined
+/** Spec 0007 §5: how a narrowing matcher's meaning changes from the `from` dialect to `to`, when it does. */
+function matchedFieldDetail(event: string, from: PluginDialect, to: PluginHarnessId): string | undefined {
+  const [source, field] = [HOOK_MATCH_FIELDS[from][event], HOOK_MATCH_FIELDS[to][event]]
+  const [sourceName, name] = [HARNESS_NAMES[from], HARNESS_NAMES[to]]
+  if (source === field) return undefined
   if (field === null) return `${name} ignores the matcher, so this hook runs on every ${event}`
-  if (codex === null)
-    return `Codex ignores this matcher; ${name} tests it against ${field}, so this hook may run less often`
-  return `${name} tests this matcher against ${field}, Codex against ${codex}`
+  if (source === null)
+    return `${sourceName} ignores this matcher; ${name} tests it against ${field}, so this hook may run less often`
+  return `${name} tests this matcher against ${field}, ${sourceName} against ${source}`
 }
 
 /**
@@ -605,7 +606,7 @@ export function codexHookLines(document: unknown, harness: PluginHarnessId, tabl
         } else if (servers.length)
           line(S.APPROXIMATED, `${servers.join(', ')} kept as written; plugin server names differ per harness`)
       } else {
-        const detail = matchedFieldDetail(event, harness)
+        const detail = matchedFieldDetail(event, CODEX_DIALECT, harness)
         if (detail) line(S.APPROXIMATED, detail)
       }
       for (const handler of Array.isArray(group.hooks) ? group.hooks : []) {
@@ -624,6 +625,91 @@ export function codexHookLines(document: unknown, harness: PluginHarnessId, tabl
     }
   }
   return lines
+}
+
+/**
+ * Spec 0008 §4: Codex's hookable tools and their aliases (Codex hooks docs). Codex also matches other local function
+ * tools such as `update_plan`, so a name outside this set may still match; any `mcp__` name is an MCP tool.
+ */
+export const CODEX_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'Bash',
+  'apply_patch',
+  'Edit',
+  'Write',
+  'Agent',
+  'spawn_agent',
+])
+const isCodexToolName = (name: string) => CODEX_TOOL_NAMES.has(name) || name.startsWith('mcp__')
+
+/**
+ * Spec 0008 §4: a Droid, Claude Code or Agent Plugins (no dialect) hooks file as Codex receives it, by targeted edits
+ * only, with its report lines. Droid's variables are renamed and `commandRegex` removed; events Codex does not run,
+ * handlers it skips, and groups and events left empty are removed. Matchers and tool names are kept as written. A bare
+ * event map stays bare; the emitter wraps it.
+ */
+export function codexHooks(text: string, dialect: PluginDialect | undefined): {text: string; lines: Line[]} {
+  let document: unknown
+  try {
+    document = JSON.parse(text)
+  } catch {
+    return {text, lines: []}
+  }
+  const from = dialect ?? H.CLAUDE_CODE
+  const droid = dialect === H.DROID
+  const map = eventMap(document)
+  const lines: Line[] = []
+  const regexRemovals: Array<Array<string | number>> = []
+  const removals: Array<Array<string | number>> = []
+  for (const [event, groups] of Object.entries(map?.events ?? {})) {
+    const path = [...map!.path, event]
+    if (!runs(CODEX_DIALECT, event)) {
+      lines.push({name: event, status: S.DROPPED, detail: `Codex does not run ${event} hooks`})
+      removals.push(path)
+      continue
+    }
+    if (!Array.isArray(groups)) continue
+    const emptied: number[] = []
+    groups.forEach((group, index) => {
+      if (!isObject(group)) return
+      const matcher = matcherOf(group)
+      const name = groupName(event, matcher)
+      const line = (status: Line['status'], detail: string) => lines.push({name, status, detail})
+      if (droid && 'commandRegex' in group) {
+        regexRemovals.push([...path, index, 'commandRegex'])
+        line(S.WARNING, 'commandRegex not carried; the hook runs for every command')
+      }
+      if (narrows(matcher) && runs(from, event)) {
+        if (isToolEvent(event, from, CODEX_DIALECT)) {
+          for (const tool of new Set(matcherNames(matcher, CODEX_DIALECT) ?? []))
+            if (!isCodexToolName(tool)) line(S.WARNING, `${tool} is not a known Codex tool name; check that it matches`)
+        } else {
+          const detail = matchedFieldDetail(event, from, H.CODEX)
+          if (detail) line(S.APPROXIMATED, detail)
+        }
+      }
+      const handlers = Array.isArray(group.hooks) ? (group.hooks as unknown[]) : []
+      const removed: number[] = []
+      handlers.forEach((handler, at) => {
+        if (!isObject(handler) || typeof handler.type !== 'string' || handler.type === 'command') return
+        if (removedHandler(handler, H.CODEX)) {
+          removed.push(at)
+          line(S.DROPPED, `Codex does not run hook handlers of type "${handler.type}"`)
+        } else
+          line(
+            S.APPROXIMATED,
+            `mcp_tool calls server "${String(handler.server)}"; check that Codex names the plugin's server that way`,
+          )
+      })
+      if (removed.length && removed.length === handlers.length) emptied.push(index)
+      // From the last index back, so each remaining index still names its handler.
+      else for (const at of removed.reverse()) removals.push([...path, index, 'hooks', at])
+    })
+    if (emptied.length && emptied.length === groups.length) removals.push(path)
+    // After every handler edit, and from the last group back: removing a group shifts only the ones after it.
+    else removals.push(...emptied.reverse().map((index) => [...path, index]))
+  }
+  const renamed = droid ? rewriteDroidVariables(text) : text
+  return {text: [...regexRemovals, ...removals].reduce(removeAt, renamed), lines}
 }
 
 const decoder = new TextDecoder()

@@ -2,7 +2,13 @@ import Ajv2020, {type ErrorObject, type ValidateFunction} from 'ajv/dist/2020'
 import {z} from 'zod'
 
 import type {NativeManifestOptions, PluginManifest} from '@domain/plugins'
-import {FORGE_NAMESPACE, parseNativeManifest} from '@domain/plugins'
+import {
+  CODEX_METADATA_FIELDS,
+  FORGE_NAMESPACE,
+  parseNativeManifest,
+  PLUGIN_HARNESSES,
+  VENDOR_NAMESPACES,
+} from '@domain/plugins'
 
 import pkg from '../../../package.json'
 import {checkMcpServers, type McpConfig} from './mcp'
@@ -109,8 +115,19 @@ export function checkManifest(raw: unknown, forgeVersion: string = pkg.version):
     )
   if (errors.length || !forge.success) return {errors, warnings}
   const {name, version, description} = manifest as {name: string; version: string; description?: string}
+  const metadata = Object.fromEntries(
+    CODEX_METADATA_FIELDS.filter((key) => Object.hasOwn(manifest, key)).map((key) => [key, manifest[key]]),
+  )
+  const openai = extensions[VENDOR_NAMESPACES[PLUGIN_HARNESSES.CODEX]]
   return {
-    manifest: {name, version, ...(description === undefined ? {} : {description}), forge: forge.data},
+    manifest: {
+      name,
+      version,
+      ...(description === undefined ? {} : {description}),
+      forge: forge.data,
+      ...(Object.keys(metadata).length ? {metadata} : {}),
+      ...(isObject(openai) ? {openai} : {}),
+    },
     errors,
     warnings,
   }

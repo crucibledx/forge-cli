@@ -5,6 +5,7 @@ import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
 import type {HarnessDefinition} from '@domain/harnesses'
+import {codex} from '@domain/harnesses/codex'
 import {droid} from '@domain/harnesses/droid'
 
 import {scanForHarnesses} from './scanner'
@@ -92,6 +93,23 @@ describe('scanForHarnesses', () => {
     expect(results[0].detected).toBe(true)
     expect(results[0].scope).toBe('global')
     expect(results[0].evidence).toContain('~/.cursor/mcp.json')
+  })
+
+  it('0008-AC-1 detects Codex from ~/.codex/ or an existing $CODEX_HOME, as user-level evidence', async () => {
+    const dir = getDir()
+    const fakeHome = join(dir, 'home')
+    const codexHome = join(dir, 'codex-home')
+    await mkdir(codexHome, {recursive: true})
+    expect(scanForHarnesses(dir, [codex], fakeHome, {})[0].detected).toBe(false)
+    expect(scanForHarnesses(dir, [codex], fakeHome, {CODEX_HOME: join(dir, 'missing')})[0].detected).toBe(false)
+    expect(scanForHarnesses(dir, [codex], fakeHome, {CODEX_HOME: codexHome})[0]).toMatchObject({
+      detected: true,
+      scope: 'global',
+      evidence: '$CODEX_HOME found',
+    })
+    await mkdir(join(fakeHome, '.codex'), {recursive: true})
+    await writeFile(join(fakeHome, '.codex', 'config.toml'), '', 'utf-8')
+    expect(scanForHarnesses(dir, [codex], fakeHome, {})[0]).toMatchObject({detected: true, scope: 'global'})
   })
 
   it('scope is "project" when detected in both project and global', async () => {

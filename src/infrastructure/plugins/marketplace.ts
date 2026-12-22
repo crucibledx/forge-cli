@@ -3,8 +3,8 @@ import {createHash} from 'node:crypto'
 import type {PluginHarnessId, PluginLockEntry, PluginScope} from '@domain/plugins'
 import {PLUGIN_HARNESSES, PLUGIN_SCOPES, USER_MARKETPLACE} from '@domain/plugins'
 
-/** Catalog file per harness, relative to the cache root (spec 0003 §5). */
-export const MARKETPLACE_CATALOGS: Readonly<Record<PluginHarnessId, string>> = {
+/** Catalog file per harness, relative to the cache root (spec 0003 §5). Codex reads its catalog elsewhere (spec 0008 §5). */
+export const MARKETPLACE_CATALOGS: Readonly<Partial<Record<PluginHarnessId, string>>> = {
   [PLUGIN_HARNESSES.CLAUDE_CODE]: '.claude-plugin/marketplace.json',
   [PLUGIN_HARNESSES.DROID]: '.factory-plugin/marketplace.json',
 }

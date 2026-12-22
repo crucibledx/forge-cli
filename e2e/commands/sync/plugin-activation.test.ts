@@ -244,6 +244,19 @@ describe.skipIf(process.platform === 'win32')('forge sync --global — Droid CLI
     expect(await commands()).toEqual(['plugin update hello@crucible-forge-user --scope user'])
   })
 
+  it('0008: with Codex also enabled, only Droid gets the droid CLI note', async () => {
+    const {home, run} = await setup()
+    const hello = join(home, 'src', 'hello')
+    await writePlugin(hello, 'hello')
+    await writeConfig(home, config('cli', [hello], ['droid', 'codex']))
+    for (const args of [['--dry-run'], []]) {
+      const result = await run(args)
+      expect(result.exitCode).toBe(0)
+      expect(result.output).toContain('Droid forge installs it with the droid CLI after sync')
+      expect(result.output).not.toContain('Codex forge installs it with the droid CLI')
+    }
+  })
+
   it('0003-AC-33: the dry run lists the commands and runs none; a duplicate marketplace warns in both modes', async () => {
     const {home, run, calls, real} = await setup()
     const hello = join(home, 'src', 'hello')
