@@ -161,7 +161,51 @@ export const SYNC_MESSAGES = {
   activation: activationMessages(false),
   /** The same step in `forge uninstall --global`: no later sync retries, so the handler lists what is left by hand. */
   uninstallActivation: activationMessages(true),
+  /** Spec 0008 §6 "Codex CLI activation". Every failure is a warning: the committed sync stands and exits 0. */
+  codexActivation: codexActivationMessages(false),
+  /** The same step in `forge uninstall --global`: no later sync retries, so the handler lists what is left by hand. */
+  uninstallCodexActivation: codexActivationMessages(true),
 } as const
+
+function codexActivationMessages(uninstall: boolean) {
+  const retry = uninstall ? '' : ' The next `forge sync --global` retries it.'
+  const again = uninstall ? '' : ', then run `forge sync --global` again'
+  const skipped = 'Codex activation skipped'
+  return {
+    ran: (command: string) => `ran ${command}`,
+    failed: (command: string, exitCode: number | null, stderr: string) =>
+      `\`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}.${retry}`,
+    timedOut: (command: string, seconds: number) => `\`${command}\` timed out after ${seconds}s.${retry}`,
+    skipped: (commands: readonly string[]) =>
+      `${uninstall ? 'Not run' : 'Not run, left for the next `forge sync --global`'}: ${commands.map((command) => `\`${command}\``).join(', ')}.`,
+    codexMissing: (minimum: string) =>
+      `${skipped}: no codex on PATH. Install Codex ${minimum} or later or put it on PATH${again}; see docs/plugins.md#enable-codex.`,
+    codexNeedsExe: (path: string) =>
+      `Codex activation needs codex.exe on PATH (found ${path}); see docs/plugins.md#enable-codex`,
+    probeFailed: (command: string, exitCode: number | null, stderr: string) =>
+      `${skipped}: \`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}. Fix codex${again}.`,
+    probeTimedOut: (command: string, seconds: number) =>
+      `${skipped}: \`${command}\` timed out after ${seconds}s.${retry}`,
+    codexTooOld: (found: string | null, minimum: string) =>
+      `${skipped}: found codex ${found ?? 'with an unreadable version'}, needs ${minimum} or later. Update Codex${again}.`,
+    homeMissing: (path: string) =>
+      `${skipped}: CODEX_HOME is ${path}, which does not exist (Codex fails too: failed to resolve CODEX_HOME). Create it or unset CODEX_HOME${again}.`,
+    configUnreadable: (path: string) => `${skipped}: ${path} cannot be parsed. Fix it${again}.`,
+    homeMoved: (recorded: string, current: string, commands: readonly string[]) =>
+      [
+        `${skipped}: forge installed plugins under CODEX_HOME ${recorded}, but CODEX_HOME is now ${current}. Remove them from ${recorded} first:`,
+        ...commands.map((command) => `  ${command}`),
+      ].join('\n'),
+    disabled: (name: string) => `${name} is disabled in Codex; forge does not update it`,
+    disabledOutOfDate: (name: string) =>
+      `${name} is disabled in Codex and out of date; enable it in Codex and run forge sync --global`,
+    recordUnreadable: (path: string) => `The Codex activation record ${path} is unreadable; forge reads it as empty.`,
+    recordWriteFailed: (path: string, error: string) =>
+      `Could not write the Codex activation record ${path}: ${error}. The next \`forge sync --global\` decides again from Codex's state.`,
+    stepFailed: (error: string) =>
+      `Codex activation stopped: ${error}. The sync itself is committed; run \`forge sync --global\` again to retry.`,
+  }
+}
 
 function activationMessages(uninstall: boolean) {
   const retry = uninstall ? '' : ' The next `forge sync --global` retries it.'
