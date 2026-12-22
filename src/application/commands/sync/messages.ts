@@ -67,10 +67,13 @@ export const SYNC_MESSAGES = {
 
   progress: {
     syncingSource: (name: string) => `Syncing from source: ${name}`,
+    // Acquisition precedes planning, so this line cannot say whether the targets still need writing.
+    acquired: (name: string, count: number) => `Acquired "${name}": ${count} target(s) resolved.`,
   },
 
   output: {
     wouldSync: (names: string) => `Would sync from: ${names}`,
+    wouldSyncNoSources: 'No sources configured; would sync plugins only.',
     dryRunHint: 'Run without --dry-run to apply.',
     strategyBanner: (source: string, local: string) => `Merging (source strategy: ${source}, local strategy: ${local})`,
     done: (count: number, names: string) => `Done. ${count} file(s) synced from ${names}.`,
