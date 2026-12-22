@@ -17,7 +17,7 @@ const script = async (dir: string, name: string, body: string) => {
   return path
 }
 
-describe('0008 AC-13 finding codex', () => {
+describe('0008-AC-13 finding codex', () => {
   it('prefers codex on PATH, falls back to the recorded executable and treats neither as missing', async () => {
     const asked: string[] = []
     const which = (name: string) => (asked.push(name), '/usr/local/bin/codex')
@@ -55,7 +55,7 @@ describe('0008 AC-13 finding codex', () => {
   })
 })
 
-describe('0008 AC-13 running a harness CLI', () => {
+describe('0008-AC-13 running a harness CLI', () => {
   it.skipIf(!posix)('passes an argument list without a shell, closes stdin and passes the environment', async () => {
     const fake = await script(
       getDir(),
