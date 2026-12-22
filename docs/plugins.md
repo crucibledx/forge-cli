@@ -200,6 +200,11 @@ with Droid's installed check. It then reports drift between the lock, the plugin
 `forge health` shows the number of locked plugins and the same drift. `forge sync` restores drifted plugins; a key
 changed outside forge needs `forge sync --force`, as in a plain sync. Both commands only read.
 
+`forge plugin list` shows the same plugin listing and drift without the file status, and ends with the lock's
+`variants`. With `--json` it prints `scope`, `marketplace`, `plugins` (each with `name`, `version`, the locked
+`source`, the `resolved` commit, `harnesses` and `drift`), `drift` that no single plugin owns, `variants` and
+`error`. It only reads; drift does not change its exit code, an unreadable lock does.
+
 ## Update or remove
 
 To update, change the source, `ref` or the package itself and sync again; sync relocks and reports the change. To

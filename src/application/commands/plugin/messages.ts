@@ -26,6 +26,11 @@ export const PLUGIN_MESSAGES = {
     gitOnly: '--path and --ref apply to git sources only',
     invalid: (name: string, issues: string[]) => `Plugin "${name}" is not a valid config entry: ${issues.join('; ')}`,
   },
+  list: {
+    description: 'List the locked plugins, their delivery and drift per harness, and the variants',
+    empty: (scope: string) => `No plugins are locked at ${scope} scope`,
+    variants: 'Variants:',
+  },
   validate: {
     description: 'Validate an Agent Plugins, Droid or Claude Code plugin and report its portability per harness',
     jsonOption: 'Print the result as JSON',
