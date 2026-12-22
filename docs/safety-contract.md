@@ -233,8 +233,9 @@ structured input is not added to command artifacts. Invalid, incomplete and over
 Known high/critical findings still take precedence over lifecycle warnings or an unavailable exit code.
 
 The plugin load check's network exception is npm registry downloads of the pinned harness CLIs
-(`@anthropic-ai/claude-code` and `droid` at exact versions through `bunx`, into a sandbox-local cache); the plugin
-under test is a local fixture, and the job's own steps download nothing else. The harness CLIs' own startup traffic is
+(`@anthropic-ai/claude-code` and `droid` at exact versions through `bunx`, into a sandbox-local cache, and
+`@openai/codex@0.179.0` installed with `bun add --exact` into a job-local directory whose `node_modules/.bin` goes on
+`PATH`, spec 0008 AC-22); the plugin under test is a local fixture, and the job's own steps download nothing else. The harness CLIs' own startup traffic is
 not monitored; it carries no credentials. Lane jobs receive none: `check:contracts` rejects any `secrets` or
 `github.token` reference in CI and any lane env beyond `LOAD_CHECK_HARNESS` and `LOAD_CHECK_SCOPE`, and the checkout
 does not persist its token. Claude Code runs with nonessential traffic disabled and its API base URL set to a closed

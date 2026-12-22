@@ -1,3 +1,5 @@
+import {join} from 'node:path'
+
 import {z} from 'zod'
 
 import {spawnOwnedPipe} from '../e2e/framework/owned-pipe'
@@ -5,13 +7,18 @@ import {terminateTree} from '../e2e/framework/process'
 
 /**
  * Pinned harness CLIs and the owned-process runner shared by the CI lanes that drive them (harness-smoke,
- * plugin-load-check). Both CLIs are exact npm versions run through bunx; callers point BUN_INSTALL_CACHE_DIR into
- * their sandbox, so local and CI runs fetch exactly these versions.
+ * plugin-load-check). Claude Code and Droid are exact npm versions run through bunx; callers point
+ * BUN_INSTALL_CACHE_DIR into their sandbox, so local and CI runs fetch exactly these versions. Codex is installed
+ * with `bun add --exact` into a sandbox directory instead, since forge must find a `codex` executable on PATH.
  */
 export const CLAUDE_VERSION = '2.1.332'
 export const DROID_VERSION = '1.27.0'
 export const claudeCli = ['bunx', `@anthropic-ai/claude-code@${CLAUDE_VERSION}`]
 export const droidCli = ['bunx', `droid@${DROID_VERSION}`]
+export const CODEX_VERSION = '0.179.0'
+export const codexPackage = `@openai/codex@${CODEX_VERSION}`
+/** The installed Codex CLI, from the sandbox directory `bun add` put it in. */
+export const codexCli = (installDir: string) => [join(installDir, 'node_modules', '.bin', 'codex')]
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 
