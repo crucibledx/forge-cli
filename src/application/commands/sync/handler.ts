@@ -28,7 +28,7 @@ import {MUTATION_TYPES as MT, SYNC_FILE_STATUSES as S} from '@domain/sync/types'
 import {findUnmatched} from '@domain/sync/unmatched'
 import * as renderer from '@infrastructure/cli/renderer'
 import {configWithLastSync, convertAssistantsAlias, loadSyncState} from '@infrastructure/config'
-import type {KeyedValue} from '@infrastructure/config/keyed-merge'
+import type {KeyChange, KeyedValue} from '@infrastructure/config/keyed-merge'
 import {DRIFT_POLICIES, mergeKeyed} from '@infrastructure/config/keyed-merge'
 import {createConfinement} from '@infrastructure/fs/confinement'
 import {createFileReader} from '@infrastructure/fs/reader'
@@ -127,7 +127,7 @@ export async function runSyncWithDependencies(
     refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]
     const state = await loadSyncState(boundary.root)
-    const {summaries, mutations, warnings, overridden, keyed} = await buildPlan(
+    const {summaries, mutations, warnings, overridden, keyed, keyChanges} = await buildPlan(
       boundary.root,
       resolved,
       state,
@@ -138,7 +138,11 @@ export async function runSyncWithDependencies(
     warnings.forEach(renderer.renderWarning)
     const activation = plugins.report?.activation
     if (activation) activation.settings = await plannedDroidSettings(boundary.root, mutations, keyed)
-    displayPlan(summaries, config.sources, syncConfig, options.dryRun)
+    const shownKeys = keyChanges.map((item) => ({
+      ...item,
+      path: scope === PLUGIN_SCOPES.USER ? `~/${item.path}` : item.path,
+    }))
+    displayPlan(summaries, config.sources, syncConfig, options.dryRun, shownKeys)
     overridden.forEach((item) => renderer.renderWarning(M.output.forced(item)))
     const next = withKeyedEntries(reconcileState(state, resolved, summaries, new Date().toISOString()), keyed)
     // Test-only commit-failure injection (e2e AC-14): wraps the transaction's replace so the named operation
@@ -299,6 +303,13 @@ export interface KeyedFile {
   values: KeyedValue[]
 }
 
+/** One forge-owned settings key the plan adds, replaces or removes. */
+export interface KeyChangeSummary {
+  path: string
+  key: string
+  change: KeyChange
+}
+
 export interface PlanOptions {
   /** Overwrite drifted forge-owned files and keys, over any configured local conflict strategy. */
   force?: boolean
@@ -322,8 +333,10 @@ export async function buildPlan(
   warnings: string[]
   overridden: string[]
   keyed: Record<string, SyncStateEntry | null>
+  keyChanges: KeyChangeSummary[]
 }> {
   const summaries: SyncFileSummary[] = []
+  const keyChanges: KeyChangeSummary[] = []
   const mutations: Mutation[] = []
   const warnings: string[] = []
   const overridden: string[] = []
@@ -426,9 +439,12 @@ export async function buildPlan(
       warnings.push(`Retaining tracked path with disabled, unknown or ambiguous ownership: ${path}`)
       continue
     }
-    if (config.keep_local) continue
     if (entry.preexisting) {
       summaries.push({targetPath: path, sourcePath: '', harnessId: owner.id, status: S.RELEASED})
+      continue
+    }
+    if (config.keep_local) {
+      summaries.push({targetPath: path, sourcePath: '', harnessId: owner.id, status: S.KEPT})
       continue
     }
     try {
@@ -491,6 +507,7 @@ export async function buildPlan(
       overridden.push(...result.drifted.map((key) => `${path} ${key}`))
       if (result.drifted.length && existing !== null && config.backup) await backup(path, existing)
       if (result.content !== null) mutations.push({type: MT.KEYED_MERGE, path, base: existing, content: result.content})
+      keyChanges.push(...result.changed.map((item) => ({path, ...item})))
       keyed[path] = keyedStateEntry(file?.sourceName ?? entry!.sourceName, result.owned)
     } catch (error) {
       errors.push(`${path}: ${error instanceof Error ? error.message : String(error)}`)
@@ -499,7 +516,7 @@ export async function buildPlan(
   // Recheck after generated backups exist: the first graph cannot detect .bak collisions.
   validatePathGraph([...graph, ...backups])
   if (errors.length) throw new SafetyError('Planning failed; no protected data changed:', errors)
-  return {summaries, mutations, warnings, overridden, keyed}
+  return {summaries, mutations, warnings, overridden, keyed, keyChanges}
 }
 
 function operationsFor(
@@ -562,6 +579,7 @@ export function displayPlan(
   sources: Source[],
   config: SyncConfig,
   dryRun: boolean,
+  keyChanges: KeyChangeSummary[] = [],
 ): void {
   if (dryRun) renderer.renderInfo(M.output.wouldSync(sources.map((source) => source.name).join(', ')))
   renderer.renderDim(M.output.strategyBanner(config.source_conflict_strategy, config.local_conflict_strategy))
@@ -569,5 +587,7 @@ export function displayPlan(
     renderer.render(`${id === 'unknown' ? 'Other' : getHarness(id).name}:`)
     files?.forEach((file) => renderer.renderSyncFile(file.targetPath, file.status, dryRun, file))
   }
+  if (keyChanges.length) renderer.render(M.output.settingsKeys)
+  for (const {path, key, change} of keyChanges) renderer.renderKeyChange(`${path} ${key}`, change, dryRun)
   if (dryRun) renderer.renderDim(M.output.dryRunHint)
 }

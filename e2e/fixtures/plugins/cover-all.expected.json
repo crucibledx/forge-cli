@@ -33,6 +33,18 @@
       "detail": "Codex plugins do not load LSP servers"
     },
     {
+      "kind": "mcp",
+      "name": "notes",
+      "status": "warning",
+      "detail": "cwd ${CLAUDE_PLUGIN_DATA} is outside the plugin; ${CLAUDE_PLUGIN_ROOT} kept literally"
+    },
+    {
+      "kind": "mcp",
+      "name": "notes",
+      "status": "warning",
+      "detail": "Codex does not set CLAUDE_PLUGIN_DATA for MCP servers"
+    },
+    {
       "kind": "output-style",
       "name": "terse",
       "status": "dropped",
