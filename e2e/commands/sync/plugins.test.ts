@@ -5,7 +5,20 @@
  */
 
 import {existsSync} from 'node:fs'
-import {chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile} from 'node:fs/promises'
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import {delimiter, join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -353,6 +366,33 @@ describe('forge sync — Droid plugin delivery', () => {
     expect(exitCode).toBe(0)
     expect(output).toContain('No sources configured; would sync plugins only.')
     expect(output).not.toContain('Would sync from:')
+  })
+
+  it('names a forge-owned settings key it rewrites, in the dry run and the sync (#196)', async () => {
+    const dir = getDir()
+    const plugin = join(dir, 'plugin')
+    const original = join(dir, 'original')
+    const copy = join(dir, 'copy')
+    await writeSourceTree(plugin, miniPlugin('1.0.0', 'Hello v1'))
+    await writeConfig(original, buildConfigYaml({assistants: ['droid']}) + pluginsBlock(localPlugin(plugin)))
+    expect((await runCommand(original, '--global', ['sync'], {HOME: original})).exitCode).toBe(0)
+    // A copied home keeps the marketplace path of the original home's plugin cache.
+    await cp(original, copy, {recursive: true})
+
+    const line = '~/.factory/settings.json extraKnownMarketplaces.crucible-forge-user  (key updated)'
+    const dry = await runCommand(copy, '--global', ['sync', '--dry-run'], {HOME: copy})
+    expect(dry.exitCode).toBe(0)
+    expect(dry.output).toContain('Forge-owned settings:')
+    expect(dry.output).toContain(line)
+    const synced = await runCommand(copy, '--global', ['sync'], {HOME: copy})
+    expect(synced.exitCode).toBe(0)
+    expect(synced.output).toContain(line)
+    const settings = await readJson(join(copy, '.factory/settings.json'))
+    expect(settings.extraKnownMarketplaces['crucible-forge-user'].source.path).toBe(
+      join(await realpath(copy), '.crucible', 'forge', 'plugins'),
+    )
+    const again = await runCommand(copy, '--global', ['sync', '--dry-run'], {HOME: copy})
+    expect(again.output).not.toContain('Forge-owned settings:')
   })
 
   it('blocks enabling a plugin another marketplace already enables unless --force, then warns (#109, #132)', async () => {

@@ -1,6 +1,7 @@
 import {parseTree} from 'jsonc-parser'
 
 import {COMPONENT_KINDS as K} from '../../harnesses/types'
+import {codexMcpFile} from '../codex'
 import {codexHooks} from '../dialect'
 import {isBareHookMap} from '../hooks'
 import {deliveredAssets} from '../native'
@@ -98,7 +99,8 @@ function placed(component: PluginComponent): PluginFile[] {
       const path = `hooks${file.path.slice(component.root.length)}`
       return path === HOOKS_FILE ? hooksFile(component, file) : {...file, path}
     })
-  if (component.kind !== K.SKILL && component.kind !== K.COMMAND && component.kind !== K.MCP) return []
+  if (component.kind === K.MCP) return [codexMcpFile(component).file]
+  if (component.kind !== K.SKILL && component.kind !== K.COMMAND) return []
   return component.files.flatMap((file) => canonicalPlacement(component, file) ?? [])
 }
 

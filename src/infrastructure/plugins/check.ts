@@ -7,12 +7,14 @@ import {
   bareManifest,
   buildPluginPackage,
   CODEX_DIALECT,
+  codexMcpFile,
   DROID_ROOT_HOOKS,
   hashPluginFiles,
   layerComponents,
   MANIFEST_PATHS,
   manifestConflict,
   NATIVE_MESSAGES,
+  PLUGIN_HARNESSES,
   PLUGIN_LAYOUTS,
   readPluginLayout,
 } from '@domain/plugins'
@@ -144,6 +146,13 @@ export function checkPluginFiles(
     } else if (component.kind === K.MCP) errors.push(...checkMcpConfig(path, parsed.value))
     else if (component.kind === K.HOOK) errors.push(...checkHooksConfig(path, parsed.value))
   }
+  // Spec 0008 §3: Codex resolves the converted paths from the server's plugin-relative cwd. Only errors are added: the
+  // converted file's credential warnings repeat the source's for the same headers.
+  if (!errors.length && layout !== PLUGIN_LAYOUTS.CODEX)
+    for (const component of pkg.components[PLUGIN_HARNESSES.CODEX].filter(({kind}) => kind === K.MCP)) {
+      const codex = JSON.parse(new TextDecoder().decode(codexMcpFile(component).file.content)) as unknown
+      errors.push(...checkNativeMcp(component.files[0].path, codex, {pluginRelative: true}).errors)
+    }
   return errors.length
     ? {errors, warnings: [...warnings, ...pkg.warnings]}
     : {pkg, errors, warnings: [...warnings, ...pkg.warnings]}

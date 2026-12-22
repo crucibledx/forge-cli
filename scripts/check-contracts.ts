@@ -32,8 +32,14 @@ export function contractInputs() {
       text: read(path),
     })),
     exists: (path: string) => existsSync(resolve(repositoryRoot, path)),
+    testFiles: [...new Bun.Glob('{src,e2e,scripts}/**/*.test.ts').scanSync({cwd: repositoryRoot})]
+      .map((path) => path.replaceAll('\\', '/'))
+      .sort(),
   }
 }
+
+/** A case that runs only on Windows: the Linux lanes skip it, so only the native Windows lane can run it. */
+const WINDOWS_ONLY = /\.skipIf\((?:posix|process\.platform !== 'win32')\)/
 export function validateContracts(input: ReturnType<typeof contractInputs>): string[] {
   const errors: string[] = []
   const require = (condition: unknown, message: string) => {
@@ -102,6 +108,12 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
     }
     require(lane.ac_ids.every((id) => labels.has(id)), `${lane.id}: declared lane acceptance IDs lack test labels`)
   }
+  const platform = input.suites.platform ?? []
+  for (const path of input.testFiles)
+    if (WINDOWS_ONLY.test(input.testText(path)))
+      require(platform.some(
+        (entry) => path === entry || (entry.endsWith('/') && path.startsWith(entry)),
+      ), `${path}: Windows-only cases outside the platform suite never run in CI`)
   for (const lane of input.lanes) {
     const expected = requiredChecks[lane.id] ?? []
     require(lane.checks.length === expected.length &&

@@ -447,10 +447,15 @@ export interface KeyedMergeInput {
   drift: DriftPolicy
 }
 
+export const KEY_CHANGES = {ADD: 'add', UPDATE: 'update', REMOVE: 'remove'} as const
+export type KeyChange = (typeof KEY_CHANGES)[keyof typeof KEY_CHANGES]
+
 export interface KeyedMergeResult {
   /** Whole new file text, or null when nothing changes. */
   content: string | null
   owned: Record<string, string>
+  /** Every key whose value the new text adds, replaces or removes, in edit order. */
+  changed: Array<{key: string; change: KeyChange}>
   /** Keys that differ from what forge wrote and what it wants now: overwritten under OVERWRITE, released under KEEP. */
   drifted: string[]
 }
@@ -496,6 +501,7 @@ export function mergeKeyed(input: KeyedMergeInput): KeyedMergeResult {
 
   const style = styleOf(text)
   const owned: Record<string, string> = {}
+  const changed: KeyedMergeResult['changed'] = []
   for (const [id, key] of keys) {
     if (input.drift === DRIFT_POLICIES.KEEP && drifted.includes(id)) continue
     const item = desired.get(id)
@@ -510,15 +516,17 @@ export function mergeKeyed(input: KeyedMergeInput): KeyedMergeResult {
     if (item) {
       text = applyEdits(text, setEdits(text, key, item.value, now, style))
       owned[id] = hashOwnedValue(item.value)
+      changed.push({key: id, change: now.found ? KEY_CHANGES.UPDATE : KEY_CHANGES.ADD})
     } else if (now.found) {
       text = applyEdits(text, removeEdits(text, now.container!, now.index!))
       text = pruneEmpty(text, key)
+      changed.push({key: id, change: KEY_CHANGES.REMOVE})
     }
   }
   text = bom + text
-  if (text === original) return {content: null, owned, drifted}
+  if (text === original) return {content: null, owned, drifted, changed: []}
   if (input.text === null && !text.endsWith('\n')) text += style.eol
-  return {content: text, owned, drifted}
+  return {content: text, owned, drifted, changed}
 }
 
 /**

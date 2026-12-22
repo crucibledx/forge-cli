@@ -1,5 +1,6 @@
 export * from './activation'
 export * from './codex'
+export * from './codex-activation'
 export * from './emitters'
 export * from './hash'
 export * from './lock'

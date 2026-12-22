@@ -6,13 +6,13 @@
  */
 
 import {existsSync, rmSync} from 'node:fs'
-import {writeFile} from 'node:fs/promises'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
 
 import {buildConfigYaml, writeConfig, writeSourceTree} from '@e2e/fixtures'
-import {runSync, useTmpDir} from '@e2e/framework'
+import {runStatus, runSync, useTmpDir} from '@e2e/framework'
 
 const getDir = useTmpDir('forge-keep-local')
 
@@ -36,6 +36,45 @@ describe('keep_local', () => {
 
     // review.md should still exist (keep_local defaults to true)
     expect(existsSync(join(dir, '.claude/skills/review.md'))).toBe(true)
+  })
+
+  it('says it keeps a forge-written file its source dropped, and status reports it removed from source (#198)', async () => {
+    const dir = getDir()
+    const sourceDir = join(dir, 'source')
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Deploy', 'review.md': '# Review'}})
+    await writeConfig(dir, buildConfigYaml({assistants: ['claude-code'], localSource: {path: sourceDir}}))
+    await runSync(dir)
+    rmSync(join(sourceDir, 'skills/review.md'))
+
+    const line = '.claude/skills/review.md  (removed from source; kept, keep_local is true)'
+    expect((await runSync(dir, ['--dry-run'])).output).toContain(line)
+    expect((await runSync(dir)).output).toContain(line)
+    expect(existsSync(join(dir, '.claude/skills/review.md'))).toBe(true)
+    const state = JSON.parse(await readFile(join(dir, '.crucible/sync-state.json'), 'utf8'))
+    expect(Object.keys(state.files).sort()).toEqual(['.claude/skills/deploy.md', '.claude/skills/review.md'])
+    const status = await runStatus(dir)
+    expect(status.output).toContain('1 file(s) removed from source')
+    expect(status.output).not.toMatch(/review\.md\s+\(in sync\)/)
+  })
+
+  it('stops tracking a file that predates forge once its source drops it, even with keep_local (#198)', async () => {
+    const dir = getDir()
+    const sourceDir = join(dir, 'source')
+    await mkdir(join(dir, '.claude/skills'), {recursive: true})
+    await writeFile(join(dir, '.claude/skills/review.md'), '# Review')
+    await writeSourceTree(sourceDir, {skills: {'deploy.md': '# Deploy', 'review.md': '# Review'}})
+    await writeConfig(dir, buildConfigYaml({assistants: ['claude-code'], localSource: {path: sourceDir}}))
+    await runSync(dir)
+    rmSync(join(sourceDir, 'skills/review.md'))
+
+    const line = '.claude/skills/review.md  (removed from source; kept, it existed before forge)'
+    expect((await runSync(dir, ['--dry-run'])).output).toContain(line)
+    expect((await runSync(dir)).output).toContain(line)
+    expect(await readFile(join(dir, '.claude/skills/review.md'), 'utf8')).toBe('# Review')
+    const state = JSON.parse(await readFile(join(dir, '.crucible/sync-state.json'), 'utf8'))
+    expect(Object.keys(state.files)).toEqual(['.claude/skills/deploy.md'])
+    const status = await runStatus(dir)
+    expect(status.output).not.toContain('review.md')
   })
 
   it('deletes stale files when keep_local is false', async () => {

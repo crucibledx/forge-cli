@@ -86,6 +86,8 @@ export const SYNC_MESSAGES = {
       'Forge reads the skills/, rules/, workflows/ and agents/ folders, and harness folders such as .claude/ and .factory/.',
     lastSync: (iso: string) => `Last sync: ${localTimestamp(iso)}`,
     forced: (item: string) => `--force overrides drift: ${item}`,
+    // Not "keys:": redaction reads a "keys:" label as a credential and hides the lines below it.
+    settingsKeys: 'Forge-owned settings:',
   },
 
   plugins: {

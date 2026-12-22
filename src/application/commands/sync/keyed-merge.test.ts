@@ -58,6 +58,24 @@ describe('BR-11 keyed merge in sync planning (0003-AC-11,14,15)', () => {
     const again = await buildPlan(dir(), [], next, defaults, undefined, {keyed: keyed()})
     expect(again.mutations).toEqual([])
     expect(again.keyed[settings]).toEqual(next.files[settings])
+    expect(again.keyChanges).toEqual([])
+  })
+
+  it('names every forge-owned key the plan adds, replaces or removes, with its file (#196)', async () => {
+    await syncFixture(dir())
+    await writeFile(join(dir(), settings), userSettings)
+    const first = await buildPlan(dir(), [], await loadSyncState(dir()), defaults, undefined, {keyed: keyed()})
+    expect(first.keyChanges).toEqual([
+      {path: settings, key: 'enabledPlugins["foo@crucible-forge-x"]', change: 'add'},
+      {path: settings, key: 'extraKnownMarketplaces.crucible-forge-x', change: 'add'},
+    ])
+    const {next} = await install(dir())
+    const moved: KeyedValue = {...marketplace, value: {source: {source: 'directory', path: '/new-home/cache'}}}
+    const relocated = await buildPlan(dir(), [], next, defaults, undefined, {keyed: keyed([moved])})
+    expect(relocated.keyChanges).toEqual([
+      {path: settings, key: 'enabledPlugins["foo@crucible-forge-x"]', change: 'remove'},
+      {path: settings, key: 'extraKnownMarketplaces.crucible-forge-x', change: 'update'},
+    ])
   })
 
   it('0003-AC-11 blocks drift without --force; --force overwrites, backs up and lists it', async () => {

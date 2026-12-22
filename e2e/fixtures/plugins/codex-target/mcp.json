@@ -5,6 +5,33 @@
       "type": "stdio",
       "command": "node",
       "args": ["${PLUGIN_ROOT}/servers/notes.js"]
+    },
+    "notes-in-dir": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/servers/notes.js"],
+      "cwd": "${PLUGIN_ROOT}/servers"
+    },
+    "keyed": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/servers/notes.js"],
+      "env": {
+        "NOTES_KEY": "${NOTES_KEY}",
+        "NOTES_DB": "${PLUGIN_DATA}/notes.db"
+      }
+    },
+    "remote": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "X-Client": "forge",
+        "X-Api-Key": "${NOTES_API_KEY}"
+      }
+    },
+    "legacy": {
+      "type": "sse",
+      "url": "https://mcp.example.com/sse"
     }
   }
 }

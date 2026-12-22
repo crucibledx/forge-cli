@@ -2,7 +2,15 @@ import {parse as parseYaml} from 'yaml'
 
 import {COMPILE_SUPPORT} from '../compile/harness-data'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {CODEX_VARIABLE, codexHookLines, codexHooksFor, COMPILE_DISABLED, rewriteCodexVariables} from './dialect'
+import {
+  CODEX_VARIABLE,
+  codexHookLines,
+  codexHooksFor,
+  COMPILE_DISABLED,
+  rewriteCodexVariables,
+  rewriteDroidVariables,
+} from './dialect'
+import {mapPluginVariables} from './emit/canonical'
 import {deliveredAssets, HARNESS_NAMES} from './native'
 import type {PluginComponent, PluginFile, PluginHarnessId, PluginPackage, PortabilityEntry} from './types'
 import {CODEX_DIALECT, PLUGIN_HARNESSES as H, PORTABILITY_STATUSES as S} from './types'
@@ -271,6 +279,177 @@ export function codexForHarness(pkg: PluginPackage, harness: PluginHarnessId): P
     return {...component, files: component.files.map((each) => (each === file ? {...each, content} : each))}
   })
   return {...pkg, components: {...pkg.components, [harness]: converted}}
+}
+
+/** Claude Code's plugin variables, braced or bare. */
+const CLAUDE_ROOT = /\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])/g
+const CLAUDE_DATA = /\$\{CLAUDE_PLUGIN_DATA\}|\$CLAUDE_PLUGIN_DATA(?![A-Za-z0-9_])/g
+const [HAS_ROOT, HAS_DATA] = [new RegExp(CLAUDE_ROOT.source), new RegExp(CLAUDE_DATA.source)]
+const LEADING_ROOT = /^(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_]))(?=[/\\]|$)[/\\]*/
+const ONLY_VARIABLE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/
+const BEARER_VARIABLE = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/
+/** A `${…}` other than the plugin variables, which have rules of their own. */
+const otherVariable = (value: string) => /\$\{[^}]*\}/.test(value.replace(CLAUDE_ROOT, '').replace(CLAUDE_DATA, ''))
+
+/** Claude Code transports as Codex names them: Agent Plugins' `streamable-http` is Codex's `http`. */
+const CODEX_TYPES: Readonly<Record<string, string>> = {stdio: 'stdio', http: 'http', 'streamable-http': 'http'}
+const CODEX_KEY_ORDER = [
+  'type',
+  'command',
+  'args',
+  'env',
+  'env_vars',
+  'cwd',
+  'url',
+  'http_headers',
+  'env_http_headers',
+  'bearer_token_env_var',
+  'scopes',
+  'enabled',
+]
+const CONVERTED = new Set(['type', 'command', 'args', 'env', 'cwd', 'url', 'headers', 'oauth', 'disabled'])
+const DOES_NOT_EXPAND = 'Codex does not expand ${…}'
+
+/**
+ * A server's `cwd` as Codex reads it, relative to the plugin root, and how many directories below the root it is;
+ * `depth` is `undefined` for a `cwd` outside the plugin (absolute, or another variable), from which the root has no
+ * relative path.
+ */
+function codexServerCwd(cwd: unknown): {cwd: unknown; depth?: number} {
+  if (cwd === undefined) return {cwd, depth: 0}
+  if (typeof cwd !== 'string') return {cwd}
+  const rooted = LEADING_ROOT.exec(cwd)
+  if (!rooted && /^[/\\$]|^[A-Za-z]:/.test(cwd)) return {cwd}
+  const dir = rooted ? cwd.slice(rooted[0].length) || '.' : cwd
+  let depth = 0
+  for (const segment of dir.split(/[/\\]/)) {
+    if (segment === '..') depth--
+    else if (segment !== '' && segment !== '.') depth++
+    // A cwd that leaves the root is rejected by checkNativeMcp; the depth no longer matters.
+    if (depth < 0) return {cwd: dir, depth: 0}
+  }
+  return {cwd: dir, depth}
+}
+
+/** Spec 0008 §3: one Claude-shaped server in Codex's form, or `undefined` for a transport Codex does not run. */
+function codexServer(source: Server, report: (status: Line['status'], detail: string) => void): Server | undefined {
+  const name = String(source.type)
+  // Own properties only: `__proto__` or `toString` must not resolve to what every object inherits.
+  const type = source.type === undefined || !Object.hasOwn(CODEX_TYPES, name) ? undefined : CODEX_TYPES[name]
+  if (source.type !== undefined && type === undefined) {
+    report(S.DROPPED, `Codex does not support ${source.type === 'sse' ? 'SSE' : name} servers`)
+    return undefined
+  }
+  const {cwd, depth} = codexServerCwd(source.cwd)
+  let rooted = false
+  const relative = depth ? Array.from({length: depth}, () => '..').join('/') : '.'
+  const rewrite = (value: unknown) => {
+    if (typeof value !== 'string' || depth === undefined) return value
+    return value.replace(CLAUDE_ROOT, () => {
+      rooted = true
+      return relative
+    })
+  }
+  const out: Server = {}
+  if (type !== undefined) out.type = type
+  if (source.command !== undefined) out.command = rewrite(source.command)
+  if (source.args !== undefined) out.args = Array.isArray(source.args) ? source.args.map(rewrite) : source.args
+  if (isObject(source.env)) {
+    const [env, envVars] = [[] as Array<[string, unknown]>, [] as string[]]
+    for (const [key, value] of Object.entries(source.env)) {
+      if (typeof value !== 'string') env.push([key, value])
+      else if (ONLY_VARIABLE.exec(value)?.[1] === key) envVars.push(key)
+      else {
+        const rewritten = rewrite(value) as string
+        if (rewritten !== value)
+          report(S.APPROXIMATED, `env ${key} holds a path relative to the server's working directory`)
+        if (otherVariable(value)) report(S.WARNING, `env ${key}: ${DOES_NOT_EXPAND}; set it in Codex's environment`)
+        env.push([key, rewritten])
+      }
+    }
+    // Object.fromEntries keeps a variable named __proto__ as an own property; assignment would not.
+    if (env.length) out.env = Object.fromEntries(env)
+    if (envVars.length) out.env_vars = envVars
+  } else if (source.env !== undefined) out.env = source.env
+  if (rooted && source.cwd === undefined) out.cwd = '.'
+  else if (source.cwd !== undefined) out.cwd = cwd
+  if (depth === undefined && HAS_ROOT.test(JSON.stringify([source.command, source.args, source.env])))
+    report(S.WARNING, `cwd ${String(source.cwd)} is outside the plugin; \${CLAUDE_PLUGIN_ROOT} kept literally`)
+  if (source.url !== undefined) {
+    out.url = source.url
+    if (typeof source.url === 'string' && /\$\{[^}]*\}/.test(source.url)) report(S.WARNING, `url: ${DOES_NOT_EXPAND}`)
+  }
+  if (isObject(source.headers)) {
+    const [literal, variables] = [[] as Array<[string, unknown]>, [] as Array<[string, string]>]
+    for (const [header, value] of Object.entries(source.headers)) {
+      const bearer =
+        header.toLowerCase() === 'authorization' && typeof value === 'string' && BEARER_VARIABLE.exec(value)
+      const variable = typeof value === 'string' && ONLY_VARIABLE.exec(value)
+      if (bearer) out.bearer_token_env_var = bearer[1]
+      else if (variable) variables.push([header, variable[1]])
+      else {
+        if (typeof value === 'string' && /\$\{[^}]*\}/.test(value))
+          report(S.WARNING, `header ${header}: ${DOES_NOT_EXPAND}`)
+        literal.push([header, value])
+      }
+    }
+    if (literal.length) out.http_headers = Object.fromEntries(literal)
+    if (variables.length) out.env_http_headers = Object.fromEntries(variables)
+  } else if (source.headers !== undefined) report(S.DROPPED, 'headers not carried')
+  if (isObject(source.oauth))
+    for (const [key, value] of Object.entries(source.oauth)) {
+      if (key === 'scopes' && typeof value === 'string') out.scopes = value.split(/\s+/).filter(Boolean)
+      else if (key === 'scopes' && isStringList(value)) out.scopes = value
+      else report(S.APPROXIMATED, `OAuth ${key} not carried; Codex registers its own client`)
+    }
+  else if (source.oauth !== undefined) report(S.DROPPED, 'oauth not carried')
+  if (source.disabled === true) out.enabled = false
+  for (const key of Object.keys(source)) if (!CONVERTED.has(key)) report(S.DROPPED, `${key} not carried`)
+  if (HAS_DATA.test(JSON.stringify(source))) report(S.WARNING, 'Codex does not set CLAUDE_PLUGIN_DATA for MCP servers')
+  return Object.fromEntries(CODEX_KEY_ORDER.filter((key) => Object.hasOwn(out, key)).map((key) => [key, out[key]]))
+}
+
+export interface McpForCodex {
+  servers: Record<string, Server>
+  /** Per server, what Codex does not get as written: `name` is the server. */
+  lines: Line[]
+  errors: string[]
+}
+
+/**
+ * Spec 0008 §3: a Claude-shaped MCP file (Agent Plugins MCP after `mapPluginVariables`, Droid's after
+ * `rewriteDroidVariables`) as Codex's `.mcp.json` servers, which Codex reads without expanding variables or `headers`.
+ */
+export function mcpForCodex(path: string, json: unknown): McpForCodex {
+  // Server names are user keys: a null prototype keeps one named __proto__ or constructor as an own property.
+  const result: McpForCodex = {servers: Object.create(null) as Record<string, Server>, lines: [], errors: []}
+  if (!isObject(json) || !isObject(json.mcpServers)) {
+    result.errors.push(`${path}: must be a JSON object whose "mcpServers" is an object of servers`)
+    return result
+  }
+  for (const [name, server] of Object.entries(json.mcpServers)) {
+    if (!isObject(server)) {
+      result.errors.push(`${path}/mcpServers/${name}: must be an object`)
+      continue
+    }
+    const converted = codexServer(server, (status, detail) => result.lines.push({name, status, detail}))
+    if (converted) result.servers[name] = converted
+  }
+  return result
+}
+
+/** Spec 0008 §3: an MCP component as the `.mcp.json` Codex reads, with its report lines; Codex's own keeps its bytes. */
+export function codexMcpFile(component: PluginComponent): {file: PluginFile; lines: Line[]} {
+  const [file] = component.files
+  if (component.dialect === CODEX_DIALECT) return {file: {...file, path: '.mcp.json'}, lines: []}
+  const text = decoder.decode(file.content)
+  const claude =
+    component.dialect === H.DROID ? rewriteDroidVariables(text) : component.dialect ? text : mapPluginVariables(text)
+  const {servers, lines} = mcpForCodex(file.path, parsed({...file, content: encoder.encode(claude)}))
+  return {
+    file: {path: '.mcp.json', content: encoder.encode(JSON.stringify({mcpServers: servers}, null, 2) + '\n')},
+    lines,
+  }
 }
 
 /** Spec 0008 §2: why Codex 0.179.0 does not turn a plugin command into a skill on install, in the order it checks. */

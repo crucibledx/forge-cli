@@ -56,7 +56,8 @@ list, no shell and stdin closed, and only when the settings key it writes or del
 whose hash state records; a key changed outside forge skips its command with a warning naming the key. The commands
 cannot be rolled back: a failure or timeout is a warning, the sync exits 0 and the next sync retries. Droid reformats
 the settings object it touches; state hashes compare canonical values, so that is not drift (`0003-AC-27`,
-`0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`).
+`0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`). The same runner finds `codex` for spec 0008: PATH first, then
+the recorded executable, and on Windows a `.cmd` or `.bat` counts as missing, since it needs a shell (`0008-AC-13`).
 
 ### Native plugin MCP (spec 0006 §4)
 
@@ -69,6 +70,11 @@ The same rule covers Codex plugin MCP files (spec 0007 §4, `0007-AC-5` and `000
 inside the plugin, written with `/`; an absolute, drive or UNC path, a `\` and a `..` that climbs out of the root fail
 on every OS. Each harness's converted servers then pass the native rules above, and a converted `args` or `cwd` that
 resolves outside the plugin root fails as well. A credential header that only references `${VAR}` names does not warn.
+
+The `.mcp.json` forge writes for Codex (spec 0008 §3, `0008-AC-5`) passes the same native rules, with Codex's
+`http_headers` checked like `headers`. Codex joins a relative `cwd` to the plugin and forge's converted paths are
+relative to that `cwd`, so a `cwd`, or a `./` or `../` command or argument resolved from it, that leaves the plugin
+fails validation.
 
 ### Compatibility corrections
 
