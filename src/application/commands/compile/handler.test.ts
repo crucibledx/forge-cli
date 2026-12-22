@@ -186,6 +186,7 @@ describe('forge compile options', () => {
   it.each([
     [{scope: 'team'}, 'Unknown scope "team"'],
     [{harness: 'cursor'}, '"cursor" is not a compile harness'],
+    [{harness: 'codex'}, 'compile is not supported for codex yet'],
     [{strictCap: true}, '--strict-cap only changes the exit code of --check'],
     [{explain: 'hello/skill/hello', check: true}, '--explain prints one component'],
     [{harness: 'claude-code'}, 'claude-code is not compiled in project scope'],

@@ -12,6 +12,11 @@ export const NATIVE_CLAUDE_DIR = join(import.meta.dir, 'plugins', 'native-claude
 export const NATIVE_DROID_DIR = join(import.meta.dir, 'plugins', 'native-droid')
 /** Spec 0007: every Codex manifest field and path, and an MCP server per §4 row. */
 export const NATIVE_CODEX_DIR = join(import.meta.dir, 'plugins', 'native-codex')
+/**
+ * Spec 0008 §2, §4: every component kind for the Codex emitter, one command per Codex migration skip reason, and a
+ * hooks file with every Codex hook case.
+ */
+export const CODEX_TARGET_DIR = join(import.meta.dir, 'plugins', 'codex-target')
 /** Spec 0006 §2 part 3: a Claude Code manifest without `version`, and a Claude Code plugin with no manifest. */
 export const NATIVE_CLAUDE_VERSIONLESS_DIR = join(import.meta.dir, 'plugins', 'native-claude-versionless')
 export const NATIVE_CLAUDE_BARE_DIR = join(import.meta.dir, 'plugins', 'native-claude-bare')

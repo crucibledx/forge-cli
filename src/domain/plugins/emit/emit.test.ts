@@ -153,7 +153,8 @@ describe('claude hooks wrapper', () => {
         },
       ],
       droid: [],
+      codex: [],
     })
-    expect(portabilityReport(hooksPackage(`{"hooks": ${bare}}`))).toEqual({'claude-code': [], droid: []})
+    expect(portabilityReport(hooksPackage(`{"hooks": ${bare}}`))).toEqual({'claude-code': [], droid: [], codex: []})
   })
 })

@@ -37,7 +37,7 @@ const pkg = (name: string, version: string, components: PluginComponent[]): Plug
   layout: 'agent-plugins',
   manifestPath: 'plugin.json',
   files: components.flatMap((entry) => entry.files),
-  components: {droid: components, 'claude-code': []},
+  components: {droid: components, 'claude-code': [], codex: []},
   warnings: [],
 })
 

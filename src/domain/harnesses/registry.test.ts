@@ -1,4 +1,5 @@
 import './cline'
+import './codex'
 import './copilot'
 import './windsurf'
 
@@ -6,6 +7,7 @@ import {describe, expect, it} from 'bun:test'
 
 import {PLUGIN_HARNESS_IDS} from '../plugins/types'
 import {claudeCode} from './claude-code'
+import {codex} from './codex'
 import {SOURCE_GLOB_KINDS} from './coverage'
 import {cursor} from './cursor'
 import {droid} from './droid'
@@ -36,9 +38,9 @@ it.each(['.CLAUDE\\SKILLS\\a.md', '.claude//skills///a.md'])(
 )
 
 describe('getAllHarnesses', () => {
-  it('returns all 6 harnesses', () => {
+  it('returns all 7 harnesses', () => {
     const all = getAllHarnesses()
-    expect(all).toHaveLength(6)
+    expect(all).toHaveLength(7)
   })
 
   it('covers every registered id', () => {
@@ -48,10 +50,10 @@ describe('getAllHarnesses', () => {
     }
   })
 
-  it('each harness has a non-empty name and targetMappings', () => {
+  it('each harness has a non-empty name, and targetMappings unless it receives plugins only', () => {
     for (const a of getAllHarnesses()) {
       expect(a.name.length).toBeGreaterThan(0)
-      expect(a.targetMappings.length).toBeGreaterThan(0)
+      if (a.id !== codex.id) expect(a.targetMappings.length).toBeGreaterThan(0)
     }
   })
 })
@@ -111,10 +113,45 @@ describe('AC-11 plugin capability', () => {
       if (harness.plugin) expect<readonly string[]>(PLUGIN_HARNESS_IDS).toContain(harness.id)
   })
 
+  // Spec 0008 §1: without `register` a harness gets no keyed settings, so only its CLI activation installs plugins.
+  const installable = (capability: HarnessPluginCapability) =>
+    capability.register !== undefined || capability.activate !== undefined
+
+  it('0008-AC-1 every capability sets register or activate', () => {
+    for (const harness of getAllHarnesses()) if (harness.plugin) expect(installable(harness.plugin)).toBe(true)
+    expect(installable({emit: 'codex', scopes: ['user']})).toBe(false)
+  })
+
+  it('0008-AC-1 Claude Code and Droid keep their capabilities', () => {
+    expect(claudeCode.plugin).toEqual({
+      emit: 'claude',
+      register: 'claude-settings',
+      installNote: 'installs on next start, once you trust the folder',
+    })
+    expect(droid.plugin).toEqual({
+      emit: 'factory',
+      register: 'droid-settings',
+      installNote: 'reads it from settings; sync checks whether Droid installed it',
+      activate: 'droid-cli',
+    })
+  })
+
   it('is an optional field of the definition type', () => {
     const plugin: HarnessPluginCapability = {emit: 'factory', register: 'droid-settings'}
     const withPlugin: HarnessDefinition = {...droid, plugin}
     expect(withPlugin.plugin).toEqual(plugin)
+  })
+})
+
+describe('codex (spec 0008 §1)', () => {
+  it('0008-AC-1 is detected from ~/.codex or $CODEX_HOME, maps no loose resource and delivers user plugins by CLI', () => {
+    expect(getHarness('codex')).toBe(codex)
+    expect(codex.name).toBe('Codex')
+    expect(codex.detection).toEqual({directories: ['~/.codex'], files: [], env: ['CODEX_HOME']})
+    expect(codex.targetMappings).toEqual([])
+    expect(codex.components).toEqual({})
+    expect(codex.plugin).toEqual({emit: 'codex', activate: 'codex-cli', scopes: ['user']})
+    expect(codex.plugin?.register).toBeUndefined()
   })
 })
 

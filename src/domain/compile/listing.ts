@@ -37,7 +37,8 @@ export interface ListingData {
   measuredCap: number | null
 }
 
-export const LISTING_DATA: Readonly<Record<PluginHarnessId, Readonly<Record<ListingId, ListingData>>>> = {
+/** Per compile-capable harness; Codex has no compile target yet (spec 0008 §1). */
+export const LISTING_DATA: Readonly<Partial<Record<PluginHarnessId, Readonly<Record<ListingId, ListingData>>>>> = {
   [PLUGIN_HARNESSES.DROID]: {
     [LISTINGS.SKILLS]: {
       label: 'skills',
@@ -99,7 +100,7 @@ const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 /** The listing a harness shows a component kind in, if any. */
 export const listingFor = (harness: PluginHarnessId, kind: ComponentKind): ListingId | undefined =>
-  (Object.keys(LISTING_DATA[harness]) as ListingId[]).find((id) => LISTING_DATA[harness][id].kinds[kind])
+  (Object.keys(LISTING_DATA[harness] ?? {}) as ListingId[]).find((id) => LISTING_DATA[harness]![id].kinds[kind])
 
 const firstLine = (body: string) =>
   body
@@ -127,7 +128,7 @@ export function entryCost(
 ): (ListingEntry & {hidden: boolean; description: number}) | null {
   const listing = listingFor(harness, source.kind)
   if (!listing) return null
-  const rendering = LISTING_DATA[harness][listing]
+  const rendering = LISTING_DATA[harness]![listing]
   const kind = rendering.kinds[source.kind]!
   const {data, body} = splitFrontmatter(source.content)
   const hidden = kind.hide && data['disable-model-invocation'] === true
@@ -208,8 +209,8 @@ export function listingUsage(
   forge: readonly ListingEntry[],
   foreign?: readonly ListingEntry[],
 ): ListingUsage[] {
-  return (Object.keys(LISTING_DATA[harness]) as ListingId[]).map((listing) => {
-    const data = LISTING_DATA[harness][listing]
+  return (Object.keys(LISTING_DATA[harness] ?? {}) as ListingId[]).map((listing) => {
+    const data = LISTING_DATA[harness]![listing]
     const own = total(forge, listing)
     const other = foreign ? total(foreign, listing) : null
     return {

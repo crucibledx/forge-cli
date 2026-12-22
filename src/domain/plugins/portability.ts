@@ -1,10 +1,18 @@
 import type {ComponentKind} from '../harnesses/types'
 import {COMPONENT_KINDS as K} from '../harnesses/types'
-import {codexAssetLines, codexLines, codexVariableLines, nestedSkillLines} from './codex'
-import {COMMAND_REGEX_REASONS, dialectEntries} from './dialect'
+import {codexAssetLines, codexCommandSkips, codexLines, codexVariableLines, nestedSkillLines} from './codex'
+import {codexHooks, COMMAND_REGEX_REASONS, dialectEntries} from './dialect'
 import {hasBareHookMap} from './hooks'
-import type {PluginComponent, PluginHarnessId, PluginManifest, PluginPackage, PortabilityEntry} from './types'
-import {CODEX_DIALECT, PLUGIN_HARNESS_IDS, PLUGIN_HARNESSES as H, PLUGIN_LAYOUTS, PORTABILITY_STATUSES} from './types'
+import type {PluginComponent, PluginHarnessId, PluginPackage, PortabilityEntry} from './types'
+import {
+  CODEX_DIALECT,
+  CODEX_EXTENSION_KEYS,
+  PLUGIN_HARNESS_IDS,
+  PLUGIN_HARNESSES as H,
+  PLUGIN_LAYOUTS,
+  PORTABILITY_STATUSES,
+  VENDOR_NAMESPACES,
+} from './types'
 
 type Adaptation = (component: PluginComponent, plugin: string) => Omit<PortabilityEntry, 'kind' | 'name'> | null
 const S = PORTABILITY_STATUSES
@@ -34,23 +42,62 @@ const ADAPTATIONS: Record<PluginHarnessId, Partial<Record<ComponentKind, Adaptat
     [K.LSP]: () => ({status: S.DROPPED, detail: 'Droid plugins do not load LSP servers'}),
     [K.SETTING]: settingsDropped,
   },
+  [H.CODEX]: Object.fromEntries(
+    (
+      [
+        [K.AGENT, 'agents'],
+        [K.RULE, 'rules'],
+        [K.OUTPUT_STYLE, 'output styles'],
+        [K.LSP, 'LSP servers'],
+        [K.SETTING, 'settings'],
+      ] as const
+    ).map(([kind, noun]) => [kind, () => ({status: S.DROPPED, detail: `Codex plugins do not load ${noun}`})]),
+  ),
 }
 
-/** Spec 0006 §2: native manifest fields one harness does not receive. */
-function manifestEntries(manifest: PluginManifest, harness: PluginHarnessId): PortabilityEntry[] {
-  const passed = harness === H.DROID ? Object.keys(manifest.passThrough ?? {}) : []
+const OPENAI = VENDOR_NAMESPACES[H.CODEX]
+/** Spec 0008 §1: a top-level `com.openai/` is the Codex layer, which Droid and Claude Code no longer receive. */
+const openaiFolderLines = (pkg: PluginPackage): PortabilityEntry[] =>
+  pkg.files.some((file) => file.path.startsWith(`${OPENAI}/`))
+    ? [{kind: 'file', name: `${OPENAI}/`, status: S.DROPPED, detail: 'Codex extension folder, delivered to Codex only'}]
+    : []
+
+/** Spec 0006 §2 and 0008 §2: manifest fields one harness does not receive. A Codex package reaches Codex as it is. */
+function manifestEntries({manifest, layout}: PluginPackage, harness: PluginHarnessId): PortabilityEntry[] {
+  if (harness === H.CODEX && layout === PLUGIN_LAYOUTS.CODEX) return []
+  const codex = harness === H.CODEX
+  const passed = harness === H.DROID || codex ? Object.keys(manifest.passThrough ?? {}) : []
+  const extensionKeys = codex
+    ? Object.keys(manifest.openai ?? {}).filter((key) => !(CODEX_EXTENSION_KEYS as readonly string[]).includes(key))
+    : []
   const entry = (name: string, detail: string): PortabilityEntry => ({
     kind: 'manifest',
     name,
     status: S.DROPPED,
     detail,
   })
+  const notDelivered = (field: string) => `manifest field "${field}" is not delivered`
   return [
-    ...passed.map((field) => entry(field, `"${field}" is passed to Claude Code only; Droid plugins do not read it`)),
-    ...(manifest.droppedFields ?? []).map(({field, detail}) =>
-      entry(field, detail ?? `manifest field "${field}" is not delivered`),
+    ...passed.map((field) =>
+      entry(field, `"${field}" is passed to Claude Code only; ${codex ? 'Codex' : 'Droid'} plugins do not read it`),
     ),
+    ...(manifest.droppedFields ?? []).map(({field, detail}) => entry(field, detail ?? notDelivered(field))),
+    ...extensionKeys.map((key) => entry(`extensions.${OPENAI}.${key}`, notDelivered(`extensions.${OPENAI}.${key}`))),
   ]
+}
+
+/** Spec 0008 §2 and §4: what Codex does not receive, or runs differently, of a non-Codex package's component. */
+function codexComponentEntries(pkg: PluginPackage, component: PluginComponent): Array<Omit<PortabilityEntry, 'kind'>> {
+  if (pkg.layout === PLUGIN_LAYOUTS.CODEX) return []
+  const entry = ADAPTATIONS[H.CODEX][component.kind]?.(component, pkg.manifest.name)
+  if (entry) return [{name: component.name, ...entry}]
+  if (component.kind === K.COMMAND)
+    return codexCommandSkips(pkg.components[H.CODEX])
+      .filter((skip) => skip.name === component.name)
+      .map(({name, reason}) => ({name, status: S.WARNING, detail: `Codex skips command ${name}: ${reason}`}))
+  const hooks =
+    component.kind === K.HOOK && component.files.find((file) => file.path === `${component.root}/hooks.json`)
+  return hooks ? codexHooks(new TextDecoder().decode(hooks.content), component.dialect).lines : []
 }
 
 /** The report lines for one component delivered to `harness`. */
@@ -60,6 +107,7 @@ function componentEntries(
   component: PluginComponent,
   compile: boolean,
 ): PortabilityEntry[] {
+  if (harness === H.CODEX) return codexComponentEntries(pkg, component).map((line) => ({kind: component.kind, ...line}))
   const entry = ADAPTATIONS[harness][component.kind]?.(component, pkg.manifest.name)
   const codex = pkg.layout === PLUGIN_LAYOUTS.CODEX
   return [
@@ -86,9 +134,10 @@ export function portabilityReport(
     PLUGIN_HARNESS_IDS.map((harness) => [
       harness,
       [
-        ...manifestEntries(pkg.manifest, harness),
+        ...manifestEntries(pkg, harness),
         ...pkg.components[harness].flatMap((component) => componentEntries(pkg, harness, component, compile)),
-        ...(pkg.layout === PLUGIN_LAYOUTS.CODEX ? codexAssetLines(pkg, harness) : []),
+        ...(harness === H.CODEX ? [] : openaiFolderLines(pkg)),
+        ...(pkg.layout === PLUGIN_LAYOUTS.CODEX && harness !== H.CODEX ? codexAssetLines(pkg, harness) : []),
       ],
     ]),
   ) as Record<PluginHarnessId, PortabilityEntry[]>
@@ -132,7 +181,7 @@ export function portabilitySummary(
         const detail = reasons.length ? reasons.join('; ') : counts.join(', ')
         return [counted(components.length, KIND_NOUNS[kind]) + (detail ? ` (${detail})` : '')]
       })
-      const manifest = manifestEntries(pkg.manifest, harness).length
+      const manifest = manifestEntries(pkg, harness).length
       if (manifest) parts.push(`${counted(manifest, ['manifest field', 'manifest fields'])} dropped`)
       return [harness, `${harness}: ${parts.join(', ') || 'nothing delivered'}`]
     }),

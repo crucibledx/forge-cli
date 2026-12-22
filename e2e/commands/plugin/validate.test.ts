@@ -42,6 +42,7 @@ describe('forge plugin validate', () => {
       summary: [
         'claude-code: 1 skill, 2 rules (2 adapted), 1 command, 1 agent, 1 hook, 1 MCP config, 1 LSP config, 1 output style, 1 settings file (1 dropped)',
         'droid: 1 skill, 2 rules (1 adapted, 1 approximated), 1 command, 1 agent, 1 hook, 1 MCP config, 1 LSP config (1 dropped), 1 output style, 1 settings file (1 dropped)',
+        'codex: 1 skill, 2 rules (2 dropped), 1 command, 1 agent (1 dropped), 1 hook, 1 MCP config, 1 LSP config (1 dropped), 1 output style (1 dropped), 1 settings file (1 dropped)',
       ],
     })
   })

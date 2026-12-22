@@ -1,5 +1,6 @@
 import './claude-code'
 import './cline'
+import './codex'
 import './copilot'
 import './cursor'
 import './droid'

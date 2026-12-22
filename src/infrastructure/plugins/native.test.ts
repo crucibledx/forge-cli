@@ -37,7 +37,7 @@ const droidPackage = (...files: PluginFile[]) => checkPluginFiles([file(DROID, b
 const native = (path: string, raw: unknown) => checkNativeManifest(path, raw, '0123456789abcdef'.repeat(4))
 
 describe('0006-AC-2 native manifests (§2)', () => {
-  it('carries name, version and description; ignores metadata; accepts default component locations', () => {
+  it('carries name, version and description; keeps metadata only for the Codex manifest; accepts default component locations', () => {
     const raw = {
       ...base,
       description: 'Demo',
@@ -52,7 +52,13 @@ describe('0006-AC-2 native manifests (§2)', () => {
       outputStyles: 'output-styles/',
     }
     expect(native(CLAUDE, raw)).toEqual({
-      manifest: {name: 'demo', version: '1.0.0', description: 'Demo', forge: {}},
+      manifest: {
+        name: 'demo',
+        version: '1.0.0',
+        description: 'Demo',
+        forge: {},
+        metadata: {author: {name: 'A'}, keywords: ['x']},
+      },
       errors: [],
     })
   })

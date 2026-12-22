@@ -19,6 +19,8 @@ describe('findUndelivered', () => {
   it('reports only the gaps of each harness', () => {
     const gaps = findUndelivered(['rules/b.md', 'workflows/c.md'], getAllHarnesses())
     expect(sortBy(gaps, 'harnessId')).toEqual([
+      {harnessId: 'codex', sourceGlob: 'rules/**'},
+      {harnessId: 'codex', sourceGlob: 'workflows/**'},
       {harnessId: 'copilot', sourceGlob: 'workflows/**'},
       {harnessId: 'droid', sourceGlob: 'rules/**'},
     ])

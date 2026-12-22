@@ -3,7 +3,13 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 
 import type {compile as compileUnit, ListingEntry, ManifestComponent} from '@domain/compile'
-import {foreignListingDirs, listingEntry, serializeCompileManifest, STORE_REASON} from '@domain/compile'
+import {
+  COMPILE_SUPPORT,
+  foreignListingDirs,
+  listingEntry,
+  serializeCompileManifest,
+  STORE_REASON,
+} from '@domain/compile'
 import {effectiveCompileConfig} from '@domain/config/types'
 import {getHarness} from '@domain/harnesses'
 import type {PluginHarnessId, PluginScope} from '@domain/plugins'
@@ -68,8 +74,12 @@ async function compile(options: CompileOptions, dependencies: CompileDependencie
   if (options.strictCap && !options.check)
     throw new CommandError(M.errors.strictCapWithoutCheck, M.errors.strictCapWithoutCheckHint)
   const only = options.harness
-  if (only !== undefined && !PLUGIN_HARNESS_IDS.includes(only as PluginHarnessId))
-    throw new CommandError(M.errors.badHarness(only), M.errors.badHarnessHint(PLUGIN_HARNESS_IDS))
+  const compileHarnesses = Object.keys(COMPILE_SUPPORT)
+  if (only !== undefined && !compileHarnesses.includes(only))
+    throw new CommandError(
+      PLUGIN_HARNESS_IDS.includes(only as PluginHarnessId) ? M.errors.notSupported(only) : M.errors.badHarness(only),
+      M.errors.badHarnessHint(compileHarnesses),
+    )
   // The scope decides the sync root (home for user scope) and the harness destinations the foreign scan reads.
   setGlobalMode(scope === PLUGIN_SCOPES.USER)
   const service = dependencies.io ?? io

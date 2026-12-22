@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-target",
+  "version": "1.0.0",
+  "description": "Every component kind forge delivers to Codex (spec 0008)",
+  "author": {
+    "name": "Crucible DX"
+  },
+  "homepage": "https://example.com/codex-target",
+  "repository": "https://example.com/codex-target.git",
+  "license": "MIT",
+  "keywords": ["fixture"],
+  "extensions": {
+    "dev.crucibledx.forge": {
+      "harnesses": ["claude-code", "droid", "codex"]
+    },
+    "com.openai": {
+      "interface": {
+        "displayName": "Codex Target",
+        "shortDescription": "Fixture"
+      },
+      "apps": "./apps.json",
+      "policy": {
+        "installation": "AVAILABLE"
+      }
+    }
+  }
+}

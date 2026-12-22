@@ -19,7 +19,7 @@ describe('AC-10 claude-settings registrar', () => {
       installNote: 'installs on next start, once you trust the folder',
     })
     expect(PLUGIN_EMITTERS[claudeCode.plugin!.emit]).toBe(emitClaude)
-    expect(PLUGIN_REGISTRARS[claudeCode.plugin!.register]).toBe(registerClaudeSettings)
+    expect(PLUGIN_REGISTRARS[claudeCode.plugin!.register!]).toBe(registerClaudeSettings)
   })
 
   it('declares the cache root as a directory marketplace and enables each plugin in the local settings file', () => {

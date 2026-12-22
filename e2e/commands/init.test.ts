@@ -15,6 +15,7 @@ import {map} from 'lodash-es'
 
 import {claudeCode} from '@domain/harnesses/claude-code'
 import {cline} from '@domain/harnesses/cline'
+import {codex} from '@domain/harnesses/codex'
 import {copilot} from '@domain/harnesses/copilot'
 import {cursor} from '@domain/harnesses/cursor'
 import {droid} from '@domain/harnesses/droid'
@@ -196,14 +197,15 @@ describe('forge init — e2e', () => {
 
   describe('harness selection', () => {
     it(
-      'enables a single selected harness (Cursor — 4th in list)',
+      'enables a single selected harness (Cursor — 5th in list)',
       async () => {
-        // List order: claudeCode(0), cline(1), copilot(2), cursor(3), droid(4), windsurf(5)
-        // Navigate to cursor: Down(×3), Space to toggle, Enter to confirm
+        // List order: claudeCode(0), cline(1), codex(2), copilot(3), cursor(4), droid(5), windsurf(6)
+        // Navigate to cursor: Down(×4), Space to toggle, Enter to confirm
         await runInitSession(getDir(), (cli) =>
           cli
             .waitForText(M.harnesses.select)
             .pressKey(ARROW_DOWN) // move to cline
+            .pressKey(ARROW_DOWN) // move to codex
             .pressKey(ARROW_DOWN) // move to copilot
             .pressKey(ARROW_DOWN) // move to cursor
             .pressKey(SPACE) // select cursor
@@ -228,12 +230,13 @@ describe('forge init — e2e', () => {
     it(
       'enables multiple selected harnesses (Claude Code + Cursor)',
       async () => {
-        // Space on first (claudeCode), Down×3, Space on cursor, Enter
+        // Space on first (claudeCode), Down×4, Space on cursor, Enter
         await runInitSession(getDir(), (cli) =>
           cli
             .waitForText(M.harnesses.select)
             .pressKey(SPACE) // select claudeCode
             .pressKey(ARROW_DOWN) // move to cline
+            .pressKey(ARROW_DOWN) // move to codex
             .pressKey(ARROW_DOWN) // move to copilot
             .pressKey(ARROW_DOWN) // move to cursor
             .pressKey(SPACE) // select cursor
@@ -257,7 +260,7 @@ describe('forge init — e2e', () => {
     )
 
     it(
-      'enables all harnesses when user selects all (Space×6 + Enter)',
+      'enables all harnesses when user selects all (Space×7 + Enter)',
       async () => {
         // Select each in turn: Space, Down, Space, Down, ..., Enter
         await runInitSession(getDir(), (cli) =>
@@ -266,6 +269,8 @@ describe('forge init — e2e', () => {
             .pressKey(SPACE) // claudeCode
             .pressKey(ARROW_DOWN)
             .pressKey(SPACE) // cline
+            .pressKey(ARROW_DOWN)
+            .pressKey(SPACE) // codex
             .pressKey(ARROW_DOWN)
             .pressKey(SPACE) // copilot
             .pressKey(ARROW_DOWN)
@@ -285,10 +290,10 @@ describe('forge init — e2e', () => {
             .pressKey(N),
         )
         const config = await readConfig(getDir())
-        expect(config.harnesses).toHaveLength(6)
+        expect(config.harnesses).toHaveLength(7)
 
         const ids = map(config.harnesses, (a) => a.id)
-        expect(ids).toContainValues([claudeCode.id, cursor.id, windsurf.id, copilot.id, cline.id, droid.id])
+        expect(ids).toContainValues([claudeCode.id, cursor.id, windsurf.id, copilot.id, cline.id, codex.id, droid.id])
       },
       TIMEOUT_MS,
     )
@@ -567,7 +572,7 @@ describe('forge init — e2e', () => {
     it(
       'deselects pre-selected detected harness — not written to config',
       async () => {
-        // cursor detected at list position 3; navigate to it, Space deselects, Enter confirms
+        // cursor detected at list position 4; navigate to it, Space deselects, Enter confirms
         await mkdir(join(getDir(), '.cursor'), {recursive: true})
         await Bun.write(join(getDir(), '.cursor', 'no-any.mdc'), 'rule')
 
@@ -575,8 +580,9 @@ describe('forge init — e2e', () => {
           cli
             .waitForText(M.harnesses.select)
             .pressKey(ARROW_DOWN) // move to cline (position 1)
-            .pressKey(ARROW_DOWN) // move to copilot (position 2)
-            .pressKey(ARROW_DOWN) // move to cursor (position 3)
+            .pressKey(ARROW_DOWN) // move to codex (position 2)
+            .pressKey(ARROW_DOWN) // move to copilot (position 3)
+            .pressKey(ARROW_DOWN) // move to cursor (position 4)
             .pressKey(SPACE) // deselect cursor
             .pressEnter()
             .waitForText(M.source.addSource)

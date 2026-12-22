@@ -1,4 +1,5 @@
 import {emitClaude} from './emit'
+import {emitCodex} from './emit/codex'
 import {emitFactory, FACTORY_PRINT_RULES_FILE} from './emit/factory'
 import type {DeliveredFiles, PluginPackage} from './types'
 
@@ -12,4 +13,6 @@ export const PLUGIN_EMITTERS: Readonly<Record<string, PluginEmitter>> = {
   claude: emitClaude,
 
   factory: emitFactory,
+
+  codex: emitCodex,
 }

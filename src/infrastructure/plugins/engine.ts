@@ -55,6 +55,8 @@ export interface LockPluginsInput {
   retain?: readonly string[]
   /** Emitters by harness. A targeted harness without one is reported in `skipped`, not delivered. */
   deliver: Readonly<Partial<Record<string, PluginDeliver>>>
+  /** Harnesses whose plugin capability excludes this scope: targeted, they are skipped as `user-scope-only`. */
+  outOfScope?: readonly string[]
   /**
    * Compile units (spec 0005 §1): one compile per (harness, scope) over everything delivered to that harness,
    * before emission. Harnesses outside `support` emit v0.8 bytes. `compile.enabled: false` is the identity.
@@ -74,7 +76,11 @@ export interface LockPluginsInput {
   }
 }
 
-export const SKIP_REASONS = {NO_PLUGIN_SUPPORT: 'no-plugin-support', NOT_IN_MANIFEST: 'not-in-manifest'} as const
+export const SKIP_REASONS = {
+  NO_PLUGIN_SUPPORT: 'no-plugin-support',
+  NOT_IN_MANIFEST: 'not-in-manifest',
+  USER_SCOPE_ONLY: 'user-scope-only',
+} as const
 export type SkipReason = (typeof SKIP_REASONS)[keyof typeof SKIP_REASONS]
 
 export interface LockedPlugin {
@@ -252,7 +258,8 @@ async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promis
   const emitTargets: string[] = []
   const targeted = new Set(config.harnesses ?? input.defaultHarnesses)
   for (const harness of targeted) {
-    if (!input.deliver[harness]) skipped.push({harness, reason: SKIP_REASONS.NO_PLUGIN_SUPPORT})
+    if (input.outOfScope?.includes(harness)) skipped.push({harness, reason: SKIP_REASONS.USER_SCOPE_ONLY})
+    else if (!input.deliver[harness]) skipped.push({harness, reason: SKIP_REASONS.NO_PLUGIN_SUPPORT})
     else if (supported && !supported.includes(harness)) skipped.push({harness, reason: SKIP_REASONS.NOT_IN_MANIFEST})
     else emitTargets.push(harness)
   }

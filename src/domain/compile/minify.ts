@@ -72,7 +72,7 @@ export function minify(
     if (!listing || !file) return unit
     const {data, invalid} = splitFrontmatter(file.content)
     if (invalid || typeof data.description !== 'string') return unit
-    const withWhenToUse = LISTING_DATA[harness][listing].whenToUse && typeof data.when_to_use === 'string'
+    const withWhenToUse = LISTING_DATA[harness]![listing].whenToUse && typeof data.when_to_use === 'string'
     const whenToUse = withWhenToUse ? (data.when_to_use as string) : undefined
     const cap = limits[listing].descriptionCap
     const result = minifyDescription(data.description, whenToUse, cap)

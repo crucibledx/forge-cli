@@ -230,6 +230,8 @@ describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
 
   it('validate prints the manifest-less layout line and the synthesized version line, in text and --json', async () => {
     const version = synthesized(NATIVE_CLAUDE_BARE_DIR)
+    // Spec 0008 §2: greet's body uses $ARGUMENTS, so Codex does not turn it into a skill.
+    const skipLine = 'Codex skips command greet: uses arguments, templates, shell or file includes'
     const result = await runCommand(getDir(), 'plugin', ['validate', NATIVE_CLAUDE_BARE_DIR])
     expect(result.exitCode).toBe(0)
     expect(result.output.trimEnd().split('\n')).toEqual([
@@ -240,8 +242,11 @@ describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
       '    every component is delivered natively',
       '  Portability for droid:',
       '    every component is delivered natively',
+      '  Portability for codex:',
+      `    warning command greet: ${skipLine}`,
       '  claude-code: 1 skill, 1 command',
       '  droid: 1 skill, 1 command',
+      '  codex: 1 skill, 1 command (1 warning)',
     ])
     const json = JSON.parse(
       (await runCommand(getDir(), 'plugin', ['validate', NATIVE_CLAUDE_BARE_DIR, '--json'])).stdout,
@@ -255,8 +260,16 @@ describe('versionless Claude Code plugins (AC-1, AC-2 part 3)', () => {
       manifestPath: null,
       errors: [],
       warnings: [],
-      portability: {'claude-code': [], droid: []},
-      summary: ['claude-code: 1 skill, 1 command', 'droid: 1 skill, 1 command'],
+      portability: {
+        'claude-code': [],
+        codex: [{kind: 'command', name: 'greet', status: 'warning', detail: skipLine}],
+        droid: [],
+      },
+      summary: [
+        'claude-code: 1 skill, 1 command',
+        'droid: 1 skill, 1 command',
+        'codex: 1 skill, 1 command (1 warning)',
+      ],
     })
   })
   it('validate names a manifest without "version", and --json says false for a declared version', async () => {
@@ -401,9 +414,16 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
     const summary = (harness: string) =>
       `${harness}: 1 skill (1 approximated), 1 command, 1 hook (1 approximated, 1 dropped), 1 MCP config ` +
       '(1 approximated, 1 dropped, 1 warning), 3 manifest fields dropped'
-    expect(lines.filter(Boolean).slice(-2)).toEqual([`  ${summary('claude-code')}`, `  ${summary('droid')}`])
+    // Spec 0008 §2: a Codex-layout source reaches Codex unchanged, so Codex gets no line.
+    const codex = 'codex: 1 skill, 1 command, 1 hook, 1 MCP config'
+    expect(lines.filter(Boolean).slice(-3)).toEqual([
+      `  ${summary('claude-code')}`,
+      `  ${summary('droid')}`,
+      `  ${codex}`,
+    ])
     const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', NATIVE_CODEX_DIR, '--json'])).stdout)
-    expect(json.summary).toEqual([summary('claude-code'), summary('droid')])
+    expect(json.summary).toEqual([summary('claude-code'), summary('droid'), codex])
+    expect(json.portability.codex).toEqual([])
     expect(json).toMatchObject({
       valid: true,
       name: 'native-codex',
@@ -475,14 +495,16 @@ describe('Codex plugin sources (spec 0007 AC-4, AC-9)', () => {
 describe('forge plugin validate reports (AC-23)', () => {
   it('ends with one summary line per harness', async () => {
     const result = await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR])
-    expect(result.output.trimEnd().split('\n').slice(-2)).toEqual([
+    expect(result.output.trimEnd().split('\n').slice(-3)).toEqual([
       '  claude-code: 6 skills, 5 agents (3 approximated), 1 hook (approximated: commandRegex mapped to if)',
       '  droid: 6 skills, 5 agents, 1 hook',
+      '  codex: 6 skills, 5 agents (5 dropped), 1 hook (1 warning)',
     ])
     const json = JSON.parse((await runCommand(getDir(), 'plugin', ['validate', CRUCIBLE_LOOP_DIR, '--json'])).stdout)
     expect(json.summary).toEqual([
       'claude-code: 6 skills, 5 agents (3 approximated), 1 hook (approximated: commandRegex mapped to if)',
       'droid: 6 skills, 5 agents, 1 hook',
+      'codex: 6 skills, 5 agents (5 dropped), 1 hook (1 warning)',
     ])
   })
 

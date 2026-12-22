@@ -45,7 +45,11 @@ export const runInit: InitCommandAction = async (options) => {
   renderer.renderNewline()
 
   // 3. Ask which harnesses to enable — detected ones pre-selected. --harness answers it; --yes takes the detected ones.
-  const detectedIds = scan.detectionResults.filter((r) => r.detected).map((r) => r.id)
+  // A harness forge delivers plugins to at user scope only (Codex) is never preselected for a project config.
+  const runScope = isGlobalMode() ? 'user' : 'project'
+  const deliversHere = (id: string) =>
+    scan.allHarnesses.find((h) => h.id === id)?.plugin?.scopes?.includes(runScope) ?? true
+  const detectedIds = scan.detectionResults.filter((r) => r.detected && deliversHere(r.id)).map((r) => r.id)
   let harnesses: HarnessConfig[]
   if (options.harness !== undefined) harnesses = parseHarnessFlag(options.harness, scan.allHarnesses)
   else if (options.yes) {

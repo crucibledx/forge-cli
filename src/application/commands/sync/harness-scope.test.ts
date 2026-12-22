@@ -21,7 +21,7 @@ for (const global of [false, true])
     for (let index = 0; index < 5; index++)
       it(`BR-02 retained disabled/removed/unknown/ambiguous entries, scope=${global ? 'global' : 'project'}, owner=${index}, keep_local=${keep_local} (AC-4,26)`, async () => {
         const root = dir(),
-          all = getAllHarnesses(),
+          all = getAllHarnesses().filter((harness) => harness.targetMappings.length > 0),
           disabled = all[index],
           removed = all[(index + 1) % 5],
           ambiguous = all[(index + 2) % 5]
