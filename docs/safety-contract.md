@@ -56,7 +56,8 @@ list, no shell and stdin closed, and only when the settings key it writes or del
 whose hash state records; a key changed outside forge skips its command with a warning naming the key. The commands
 cannot be rolled back: a failure or timeout is a warning, the sync exits 0 and the next sync retries. Droid reformats
 the settings object it touches; state hashes compare canonical values, so that is not drift (`0003-AC-27`,
-`0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`).
+`0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`). The same runner finds `codex` for spec 0008: PATH first, then
+the recorded executable, and on Windows a `.cmd` or `.bat` counts as missing, since it needs a shell (`0008-AC-13`).
 
 ### Native plugin MCP (spec 0006 §4)
 
