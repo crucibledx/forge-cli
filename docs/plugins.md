@@ -25,6 +25,24 @@ Sources:
 - `git`: `{type: git, url: <url>, path: <package subdir>, ref: <branch, tag or SHA>}` — `ref` resolves to a commit
   SHA at lock time (default `main`). Git uses your own credentials, non-interactively.
 
+### Add from the command line
+
+`forge plugin add` writes the entry for you and syncs the scope in the same transaction:
+
+```bash
+forge plugin add crucible-loop --source git:git@github.com:crucibledx/factory-loop.git --path plugins/crucible-loop --ref main
+forge plugin add my-plugin --source local:./plugins/my-plugin --global   # user scope
+```
+
+It shows the plan and asks before writing; `--yes` applies without asking, `--dry-run` only shows the plan, and
+`--json` prints the result (`applied`, `lock`, `changes`, `variants`, `warnings`, `error`) and needs `--yes` or
+`--dry-run`. Answering no exits 1 and writes nothing. `--force` means what it means on `forge sync`. A local path is
+written relative to the project root (or home, with `--global`) when it is inside it, and absolute otherwise. The
+config keeps its comments. Because the run is a full sync of the scope, it also applies pending source updates; the
+plan lists them before you confirm. A name already in the config fails with `PluginExists`, and a failed or
+cancelled run leaves the config unchanged. A `--global` run ends with the Droid and Codex CLI activation steps, as
+`forge sync --global` does; in `--json` their warnings join `warnings`.
+
 ## Scope must match the config
 
 A plugin's scope must match the config file it is declared in, because one sync root is one transaction:

@@ -49,7 +49,7 @@ import {activateCodexAfterCommit, previewCodexActivation} from './codex-activati
 import {SafetyError} from './errors'
 import {SYNC_MESSAGES as M} from './messages'
 import {persistOutcome} from './outcome'
-import type {ManagedFile} from './plugins'
+import type {ManagedFile, PluginReport} from './plugins'
 import {
   planPlugins,
   pluginInstallExists,
@@ -66,12 +66,35 @@ interface SyncDependencies {
   transaction?: TransactionIO
 }
 
-export const runSync: SyncCommandAction = (options) => runSyncWithDependencies(options)
+/** How a command that edits the config before syncing (`forge plugin add`) shapes the run. */
+export interface SyncHooks {
+  /** The config the run plans from, edited in memory; throws to refuse the edit before anything is read. */
+  config?: (config: ProjectConfig) => ProjectConfig
+  /** The config file bytes the transaction writes, edited the same way, before `lastSync` is set. */
+  configBytes?: (current: Uint8Array | null, config: ProjectConfig) => Uint8Array
+  /** Asked after the plan is shown and before the first write; false cancels the run. */
+  confirm?: () => Promise<boolean>
+  /** Receives the redacted failure the run renders. */
+  onError?: (headline: string, details: readonly string[]) => void
+}
+
+export interface SyncRun {
+  /** False for a dry run and for a cancelled one. */
+  applied: boolean
+  summaries: SyncFileSummary[]
+  keyChanges: KeyChangeSummary[]
+  report: PluginReport | null
+}
+
+export const runSync: SyncCommandAction = async (options) => {
+  await runSyncWithDependencies(options)
+}
 
 export async function runSyncWithDependencies(
   options: SyncOptions,
   dependencies: SyncDependencies = {},
-): Promise<void> {
+  hooks: SyncHooks = {},
+): Promise<SyncRun | null> {
   renderer.setSilent(Boolean(options.silent))
   const started = Date.now()
   const logger = createFileLogger()
@@ -91,9 +114,13 @@ export async function runSyncWithDependencies(
     const boundary = await createConfinement(service.resolveProjectRoot())
     await boundary.resolve(CONFIG_PATH)
     await boundary.resolve(STATE_PATH)
-    const context = await service.buildContext(boundary.root)
+    let context = await service.buildContext(boundary.root)
     config = context.projectConfig ?? undefined
     if (!config) throw new CommandError(M.errors.noConfig, M.errors.noConfigHint)
+    if (hooks.config) {
+      config = hooks.config(config)
+      context = {...context, projectConfig: config}
+    }
     if (context.ignoredConfigKeys?.length)
       renderer.renderWarning(SHARED_MESSAGES.ignoredConfigKeys(context.ignoredConfigKeys))
     const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
@@ -171,13 +198,15 @@ export async function runSyncWithDependencies(
       }
     }
     // Preparation validates preview write/access feasibility too; never move it below the dry-run return.
-    const prepared = await prepareSync(boundary.root, mutations, next, context, syncFs)
+    const prepared = await prepareSync(boundary.root, mutations, next, context, syncFs, hooks.configBytes)
+    const run: SyncRun = {applied: false, summaries, keyChanges: shownKeys, report: plugins.report}
     if (options.dryRun) {
       if (stepRuns(activation)) await previewActivation(activation, homedir())
       if (plugins.report?.codexActivation) await previewCodexActivation(plugins.report.codexActivation, homedir())
       if (plugins.report) renderPluginReport(plugins.report, true)
-      return
+      return run
     }
+    if (hooks.confirm && !(await hooks.confirm())) return run
     const alias = await convertAssistantsAlias(boundary.root, dependencies.transaction)
     try {
       await commitPrepared(prepared)
@@ -210,19 +239,24 @@ export async function runSyncWithDependencies(
     if (plugins.report?.codexActivation) await activateCodexAfterCommit(plugins.report.codexActivation, homedir())
     if (plugins.report) renderPluginReport(plugins.report, false)
     await persist(true, summaries)
+    return {...run, applied: true}
   } catch (error) {
     process.exitCode = 1
     setTelemetryContext({success: false})
     const message = redact(error instanceof Error ? error.message : String(error))
     logger.error('sync failed', {error: message})
+    const headline = hasDiagnostics(error) ? error.headline : message
+    const details = hasDiagnostics(error) ? error.details : []
     renderer.renderError(
-      hasDiagnostics(error) ? error.headline : message,
+      headline,
       error instanceof CommandError
         ? error.suggestion
         : 'Correct the source/path, then retry a dry-run. No partial sync is permitted.',
-      hasDiagnostics(error) ? error.details : [],
+      details,
     )
+    hooks.onError?.(headline, details)
     await persist(false, [], error)
+    return null
   } finally {
     try {
       await logger.rotate()
@@ -564,8 +598,10 @@ export async function prepareSync(
   next: SyncState,
   context: IOContext,
   fs = transactionIO,
+  editConfig?: SyncHooks['configBytes'],
 ) {
-  const configBytes = context.projectConfig ? await readFile(join(root, CONFIG_PATH)).catch(missingAsNull) : null
+  const current = context.projectConfig ? await readFile(join(root, CONFIG_PATH)).catch(missingAsNull) : null
+  const configBytes = editConfig && context.projectConfig ? editConfig(current, context.projectConfig) : current
   return prepareTransaction(root, operationsFor(mutations, next, context, configBytes), fs)
 }
 

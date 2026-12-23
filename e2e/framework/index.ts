@@ -10,6 +10,7 @@ export {
   runHealth,
   runInit,
   runInitSession,
+  runPluginSession,
   runScheduler,
   runSource,
   runSourceSession,

@@ -11,9 +11,15 @@ import type {KeyChange} from '@infrastructure/config/keyed-merge'
 import {terminalText} from './terminal-text'
 
 let silent = false
+let warningSink: string[] | null = null
 
 export function setSilent(value: boolean): void {
   silent = value
+}
+
+/** While set, every warning is also collected here, so a silent `--json` run can still report it. */
+export function collectWarnings(sink: string[] | null): void {
+  warningSink = sink
 }
 
 function log(...args: string[]): void {
@@ -124,6 +130,7 @@ export function renderInfo(message: string): void {
 }
 
 export function renderWarning(message: string): void {
+  warningSink?.push(message)
   log(`  ${pc.yellow('⚠')} ${terminalText(message)}`)
 }
 
