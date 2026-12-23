@@ -1,17 +1,22 @@
 import {existsSync, readdirSync} from 'node:fs'
-import {chmod, readFile, realpath, rename, writeFile} from 'node:fs/promises'
-import {delimiter, join, resolve} from 'node:path'
+import {chmod, cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
+import {delimiter, dirname, join, resolve} from 'node:path'
 
 import {z} from 'zod'
 
 import {SYNC_MESSAGES} from '../src/application/commands/sync/messages'
 import {pluginId, USER_MARKETPLACE} from '../src/domain/plugins/activation'
 import {DROID_ACTIVATION_ROOT} from '../src/infrastructure/plugins/activation-record'
+import {CODEX_STATE_READS, readCodexState} from '../src/infrastructure/plugins/codex-state'
 import {readDroidInstalledPlugins} from '../src/infrastructure/plugins/install-check'
+import {CODEX_ROOT} from '../src/infrastructure/plugins/marketplace'
 import {
   CLAUDE_VERSION,
   claudeCli,
   claudeMadeNoModelCall,
+  CODEX_VERSION,
+  codexCli,
+  codexPackage,
   completed,
   diagnostic,
   DROID_VERSION,
@@ -21,6 +26,14 @@ import {
   type RunResult,
   succeeded,
 } from './harness-cli'
+import {
+  codexCopyChecks,
+  codexListChecks,
+  codexListed,
+  codexMcpChecks,
+  codexRemovedChecks,
+  migratedSkillChecks,
+} from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
 import {createTestSandbox} from './test-sandbox'
 import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
@@ -46,12 +59,17 @@ import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
  * plugin instead and checks what spec 0006's dialect tables deliver (AC-14). LOAD_CHECK_FIXTURE=native-codex
  * installs the Codex-layout fixture and compares Claude Code's installed `.mcp.json` and hooks with the emitted ones
  * (spec 0007 AC-12). LOAD_CHECK_FIXTURE=cli-activation sets `plugin_activation: cli` and checks that forge installs
- * cover-all with the real droid CLI (spec 0003 AC-35).
+ * cover-all with the real droid CLI (spec 0003 AC-35). LOAD_CHECK_FIXTURE=codex-target installs the pinned Codex CLI
+ * and checks that forge installs codex-target, and then native-codex, through it (spec 0008 AC-22).
  * POSIX only (the lane runs on ubuntu-latest): shell-form hooks run through `sh -c`, and Droid's rule hook needs node.
  */
 
-type Harness = PluginLoadCheckJob['harness']
-export type Fixture = 'cover-all' | 'broken-manifest-path' | 'crucible-loop' | 'native-codex' | 'cli-activation'
+/** The harnesses forge delivers to through settings keys; Codex's job has its own flow. */
+type Harness = Exclude<PluginLoadCheckJob['harness'], 'codex'>
+type SettingsJob = Extract<PluginLoadCheckJob, {harness: Harness}>
+type CodexJob = Extract<PluginLoadCheckJob, {harness: 'codex'}>
+export type Fixture =
+  'cover-all' | 'broken-manifest-path' | 'crucible-loop' | 'native-codex' | 'cli-activation' | 'codex-target'
 
 const PLUGIN = 'cover-all'
 const fixtureDir = (plugin: string) => resolve(repositoryRoot, 'e2e/fixtures/plugins', plugin)
@@ -86,6 +104,7 @@ export const FIXTURES: Readonly<Record<Fixture, FixtureSpec>> = {
     installedCopies: ['.mcp.json', 'hooks/hooks.json'],
   },
   'cli-activation': {plugin: PLUGIN, jobs: 'cli-activation', rules: false, agents: []},
+  'codex-target': {plugin: 'codex-target', jobs: 'codex-target', rules: false, agents: []},
 }
 const MANIFEST = '.claude-plugin/plugin.json'
 // The CI lane has 10 minutes including checkout, install and build; leave room for those and cleanup.
@@ -363,7 +382,7 @@ const hooksSchema = z.object({
 })
 
 interface Context {
-  job: PluginLoadCheckJob
+  job: SettingsJob
   fixture: FixtureSpec
   binary: string
   project: string
@@ -375,13 +394,20 @@ interface Context {
   transcript: {label: string; text: string}[]
 }
 
-async function exec(ctx: Context, label: string, command: string[], env: Record<string, string>, capMs: number) {
-  const result = await run(command, ctx.project, env, ctx.deadline, capMs)
+async function exec(
+  ctx: Pick<Context, 'project' | 'deadline' | 'transcript'>,
+  label: string,
+  command: string[],
+  env: Record<string, string>,
+  capMs: number,
+  cwd = ctx.project,
+) {
+  const result = await run(command, cwd, env, ctx.deadline, capMs)
   ctx.transcript.push({label: `${label}: ${command.join(' ')}`, text: diagnostic(result, TRANSCRIPT_CHARS)})
   return result
 }
 
-function paths(job: PluginLoadCheckJob, project: string, home: string) {
+function paths(job: SettingsJob, project: string, home: string) {
   const root = job.scope === 'project' ? project : home
   const forge = job.scope === 'project' ? join(project, '.crucible') : join(home, '.crucible', 'forge')
   return {
@@ -580,7 +606,7 @@ const lockSchema = z.object({
 })
 
 /** The version a harness receives: the emitted version when compile changed the tree (spec 0005 §5). */
-export function lockedVersion(lock: unknown, plugin: string, harness: Harness): string | undefined {
+export function lockedVersion(lock: unknown, plugin: string, harness: string): string | undefined {
   const entry = lockSchema.safeParse(lock).data?.plugins.find((each) => each.name === plugin)
   return entry && (entry.emitted?.[harness] ?? entry.version)
 }
@@ -716,6 +742,162 @@ async function cliActivationIn(ctx: Context): Promise<string> {
   return 'harness (droid plugin list after CLI activation, no login)'
 }
 
+const CODEX_PLUGIN = 'codex-target'
+// Codex-layout, so the second plugin also covers byte-identical delivery; cover-all does not target Codex.
+const CODEX_SECOND_PLUGIN = 'native-codex'
+// codex-target's servers that reach Codex; its `legacy` SSE server is dropped, since Codex has no SSE transport.
+const CODEX_MCP_SERVERS = ['notes', 'notes-in-dir', 'keyed', 'remote']
+
+interface CodexContext extends Omit<Context, 'job' | 'fixture'> {
+  job: CodexJob
+  /** Sandbox directory outside HOME for the Codex CLI install. */
+  installDir: string
+}
+
+/** `bun add --exact` the pinned Codex into the sandbox; returns its `.bin` directory, or undefined after a failed check. */
+async function installCodex(ctx: CodexContext): Promise<string | undefined> {
+  await Bun.write(join(ctx.installDir, 'package.json'), '{"name": "codex-cli-sandbox", "private": true}\n')
+  const add = await exec(
+    ctx,
+    'install codex',
+    ['bun', 'add', '--exact', codexPackage],
+    ctx.cliEnv,
+    240000,
+    ctx.installDir,
+  )
+  ctx.checks.push(check(`bun add --exact ${codexPackage} succeeds`, succeeded(add), diagnostic(add)))
+  if (!succeeded(add)) return undefined
+  const [cli] = codexCli(ctx.installDir)
+  const version = await exec(ctx, 'harness version', [cli, '--version'], ctx.cliEnv, 60000)
+  const reported = version.stdout.trim().split(/\s/)[1] ?? ''
+  console.log(`harness version: codex ${reported || '(none)'} (pinned ${CODEX_VERSION})`)
+  ctx.checks.push(check(`codex --version is ${CODEX_VERSION}`, succeeded(version) && reported === CODEX_VERSION))
+  return dirname(cli)
+}
+
+const codexConfig = (sources: Record<string, string>) =>
+  [
+    'version: "1"',
+    'harnesses:',
+    '  - id: codex',
+    '    enabled: true',
+    ...(Object.keys(sources).length ? ['plugins:'] : []),
+    ...Object.entries(sources).flatMap(([name, path]) => [
+      `  - name: ${name}`,
+      `    source: {type: local, path: ${JSON.stringify(path)}}`,
+    ]),
+    'telemetry:',
+    '  enabled: false',
+    '',
+  ].join('\n')
+
+/**
+ * Spec 0008 AC-22: with the real Codex CLI and no login, `forge sync --global` installs codex-target through Codex's
+ * own commands. After each sync `codex plugin list --json` must agree with the delivered plugins and with forge's
+ * state read, and Codex's copies must equal the emitted trees. The job then deletes Codex's copy, adds a plugin,
+ * changes content without a version bump and removes every plugin, checking Codex after each sync.
+ */
+async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
+  const config = join(ctx.home, '.crucible', 'forge.config.yaml')
+  const forge = join(ctx.home, '.crucible', 'forge')
+  const codexHome = join(ctx.home, '.codex')
+  const root = join(ctx.home, CODEX_ROOT)
+  await mkdir(codexHome, {recursive: true})
+  const bin = await installCodex(ctx)
+  if (!bin) return 'not reached (codex did not install)'
+  const [cli] = codexCli(ctx.installDir)
+  const env = {...ctx.env, CODEX_HOME: codexHome, PATH: [bin, ctx.env.PATH].filter(Boolean).join(delimiter)}
+  const codexEnv = {...ctx.cliEnv, CODEX_HOME: codexHome, PATH: env.PATH}
+  const source = join(ctx.home, 'sources', CODEX_PLUGIN)
+  await cp(fixtureDir(CODEX_PLUGIN), source, {recursive: true})
+  const sources: Record<string, string> = {[CODEX_PLUGIN]: source}
+
+  const sync = async (label: string) => {
+    const result = await exec(ctx, label, [ctx.binary, '--global', 'sync'], env, 240000)
+    ctx.checks.push(check(`${label} exits 0`, succeeded(result), diagnostic(result)))
+    return result.stdout
+  }
+  const ran = (label: string, stdout: string, command: string, expected = true) =>
+    ctx.checks.push(
+      check(
+        `${label} ${expected ? 'ran' : 'did not run'} \`${command}\``,
+        stdout.includes(`ran ${command}`) === expected,
+      ),
+    )
+  const add = (name: string) => `codex plugin add ${name}@${USER_MARKETPLACE}`
+  const agrees = async (label: string, names: string[]) => {
+    const lock = await readJson(join(forge, 'forge.lock'))
+    const delivered = names.map((name) => ({name, version: lockedVersion(lock, name, 'codex') ?? '(not locked)'}))
+    const list = await exec(ctx, `${label}: codex plugin list`, [cli, 'plugin', 'list', '--json'], codexEnv, 60000)
+    const read = await readCodexState(codexHome, root, {homeRequired: true})
+    ctx.checks.push(check(`${label}: codex plugin list --json runs`, succeeded(list), diagnostic(list)))
+    ctx.checks.push(
+      ...codexListChecks(list.stdout, delivered, read.status === CODEX_STATE_READS.OK ? read.state : undefined).map(
+        (item) => ({...item, check: `${label}: ${item.check}`}),
+      ),
+    )
+    for (const {name, version} of delivered) {
+      const tree = join(forge, 'plugins', name, version, 'codex')
+      const copy = join(codexHome, 'plugins', 'cache', USER_MARKETPLACE, name, version)
+      for (const item of [await codexCopyChecks(name, tree, copy), await migratedSkillChecks(name, tree, copy)])
+        ctx.checks.push({...item, check: `${label}: ${item.check}`})
+    }
+  }
+
+  await Bun.write(config, codexConfig(sources))
+  const first = await sync('first forge sync')
+  ran('first forge sync', first, `codex plugin marketplace add ${root}`)
+  ran('first forge sync', first, add(CODEX_PLUGIN))
+  await agrees('after the first sync', [CODEX_PLUGIN])
+  const version = lockedVersion(await readJson(join(forge, 'forge.lock')), CODEX_PLUGIN, 'codex') ?? '(not locked)'
+  const copy = join(codexHome, 'plugins', 'cache', USER_MARKETPLACE, CODEX_PLUGIN, version)
+  const mcp = await exec(ctx, 'codex mcp list', [cli, 'mcp', 'list', '--json'], codexEnv, 60000)
+  ctx.checks.push(check('codex mcp list --json runs', succeeded(mcp), diagnostic(mcp)))
+  ctx.checks.push(
+    ...codexMcpChecks(
+      await readJson(join(forge, 'plugins', CODEX_PLUGIN, version, 'codex', '.mcp.json')),
+      mcp.stdout,
+      copy,
+      CODEX_MCP_SERVERS,
+    ),
+  )
+
+  await rm(join(codexHome, 'plugins', 'cache', USER_MARKETPLACE, CODEX_PLUGIN), {recursive: true, force: true})
+  ran('the sync after deleting the copy', await sync('forge sync after deleting the copy'), add(CODEX_PLUGIN))
+  await agrees('after restoring the copy', [CODEX_PLUGIN])
+
+  sources[CODEX_SECOND_PLUGIN] = fixtureDir(CODEX_SECOND_PLUGIN)
+  await Bun.write(config, codexConfig(sources))
+  const second = await sync('forge sync adding a plugin')
+  ran('the sync adding a plugin', second, add(CODEX_SECOND_PLUGIN))
+  ran('the sync adding a plugin', second, 'codex plugin marketplace', false)
+  await agrees('after adding a plugin', [CODEX_PLUGIN, CODEX_SECOND_PLUGIN])
+
+  const skill = join(source, 'skills', 'review', 'SKILL.md')
+  await writeFile(skill, `${await readFile(skill, 'utf8')}\nChanged without a version bump.\n`)
+  const third = await sync('forge sync after a content change')
+  ran('the sync after a content change', third, add(CODEX_PLUGIN))
+  ran('the sync after a content change', third, add(CODEX_SECOND_PLUGIN), false)
+  await agrees('after a content change', [CODEX_PLUGIN, CODEX_SECOND_PLUGIN])
+
+  await Bun.write(config, codexConfig({}))
+  const removal = await sync('forge sync after removal')
+  for (const name of [CODEX_PLUGIN, CODEX_SECOND_PLUGIN])
+    ran('the sync after removal', removal, `codex plugin remove ${name}@${USER_MARKETPLACE}`)
+  ran('the sync after removal', removal, `codex plugin marketplace remove ${USER_MARKETPLACE}`)
+  const toml = await readFile(join(codexHome, 'config.toml'), 'utf8').catch(() => undefined)
+  ctx.checks.push(...codexRemovedChecks(toml))
+  const list = await exec(ctx, 'codex plugin list after removal', [cli, 'plugin', 'list', '--json'], codexEnv, 60000)
+  const left = codexListed(list.stdout).plugins
+  ctx.checks.push(
+    check(
+      `codex plugin list shows nothing from ${USER_MARKETPLACE} after removal`,
+      succeeded(list) && left !== undefined && left.length === 0,
+      diagnostic(list),
+    ),
+  )
+  return 'harness (codex plugin list --json and codex mcp list --json, no login)'
+}
 async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolean): Promise<string> {
   const {job} = ctx
   const where = paths(job, ctx.project, ctx.home)
@@ -822,9 +1004,7 @@ export async function loadCheck(
   const sandbox = createTestSandbox('forge-load-check-')
   try {
     const env = sandbox.env
-    const ctx: Context = {
-      job,
-      fixture: FIXTURES[fixture],
+    const base = {
       binary,
       project: await realpath(sandbox.project),
       home: await realpath(env.HOME),
@@ -841,7 +1021,10 @@ export async function loadCheck(
       checks: report.checks,
       transcript: report.transcript,
     }
-    report.mode = await loadCheckIn(ctx, fixture, forceFallback)
+    report.mode =
+      job.harness === 'codex'
+        ? await codexLoadCheckIn({...base, job, installDir: join(sandbox.root, 'codex-cli')})
+        : await loadCheckIn({...base, job, fixture: FIXTURES[fixture]}, fixture, forceFallback)
   } catch (error) {
     report.checks.push(check('load check setup', false, String(error).slice(-TRANSCRIPT_CHARS)))
   } finally {
