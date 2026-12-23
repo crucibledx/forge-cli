@@ -27,8 +27,9 @@ compile:
   defer: [] # component ids always deferred
   profile: false # false | rank | prune | {mode, include, exclude} (later issue)
   guardian: {hook: auto, mcp: auto, min_score: 6} # or `guardian: off` (later issue)
+  minify: false # true: shorten over-cap descriptions and shrink agents past their budget
   harnesses: # per-harness budget (characters or off) and description cap overrides
-    droid: {skills: 9500, agents: 9000, skill_description: 199, agent_description: 500}
+    droid: {skills: 9500, agents: 9000, skill_description: 200, agent_description: 500}
     claude-code: {skills: off, skill_description: 1536} # a number for skills turns its budget pass on
 ```
 
@@ -156,7 +157,7 @@ its own. Every limit below is harness data that `compile.harnesses` overrides.
 
 | Harness     | Listing             | Entry cost                                        | Budget | Description cap | Strategy |
 | ----------- | ------------------- | ------------------------------------------------- | ------ | --------------- | -------- |
-| Droid       | skills              | `name + 3 + description`                          | 9,500  | 199             | `flag`   |
+| Droid       | skills              | `name + 3 + description`                          | 9,500  | 200             | `flag`   |
 | Droid       | droids              | `name + 25 + description`                         | 9,000  | 500             | —        |
 | Claude Code | skills and commands | `plugin:name + 4 + description` (+ `when_to_use`) | off    | 1,536           | `flag`   |
 | Claude Code | subagents           | `plugin:name + 4 + description`                   | 40,000 | 1,536           | —        |
@@ -167,9 +168,15 @@ unless an override sets a number. Entries already hidden with `disable-model-inv
 ### Minify
 
 A listed component whose description (Claude Code skills: `description` plus `when_to_use`) is over its listing's
-description cap keeps its first sentence plus its first "Use when …" or "Use for …" sentence, and is cut at a word
-boundary with `…` if still over. Only those frontmatter keys change; bodies and text under the cap stay byte for byte.
-Each edit is a `description-minified` warning.
+description cap, counted the way the harness counts it, is delivered byte for byte with one `description-over-cap`
+warning. The warning names the length, the cap and what the harness shows of the text. Droid measures a skill
+description after collapsing each run of whitespace to one space and trimming the ends, in code points: Droid 1.27.0
+shows a description of up to 200 characters whole, and a longer one as its first 199 characters and `…`. The other
+listings count every character. An over-cap description never fails `forge compile --check`.
+
+With `compile.minify: true` the description is shortened instead: it keeps its first sentence plus its first
+"Use when …" or "Use for …" sentence, and is cut at a word boundary with `…` if still over. Only those frontmatter keys
+change; bodies and text under the cap stay byte for byte. Each edit is a `description-minified` warning.
 
 ### Defer and budget
 
@@ -181,10 +188,11 @@ Each edit is a `description-minified` warning.
    still fit. `keep` matches are always listed; when they alone exceed the budget, a `keep-over-budget` warning says
    so. An entry whose frontmatter cannot take the hide edit is always listed too, so its cost is reserved first, with
    a `frontmatter-invalid` warning, and a `budget-overflow` warning when those fixed costs exceed the budget.
-3. **Agents** have no hide flag, so none is removed: past the agent budget the longest descriptions are cut to one
-   common length, the largest that fits and never under 120 characters (`description-shrunk`), at a word boundary
-   when that stays at or above 120 and mid-word otherwise. A description that cannot be edited counts at its full
-   length. Overflow measured after the cuts is a `budget-overflow` warning.
+3. **Agents** have no hide flag, so none is removed. Past the agent budget a `budget-overflow` warning names the
+   overflow, and the descriptions are delivered unchanged. With `compile.minify: true` the longest descriptions are
+   first cut to one common length, the largest that fits and never under 120 characters (`description-shrunk`), at a
+   word boundary when that stays at or above 120 and mid-word otherwise. A description that cannot be edited counts at
+   its full length. Overflow measured after the cuts is a `budget-overflow` warning.
 
 How a deferred skill leaves the listing is the harness's **strategy**:
 
@@ -215,9 +223,10 @@ that uses one gets a `reduced-features` warning naming them.
 
 | Code                   | Meaning                                                                        |
 | ---------------------- | ------------------------------------------------------------------------------ |
-| `description-minified` | a description over its cap was shortened                                       |
-| `description-shrunk`   | an agent description was cut to fit the agent budget                           |
-| `budget-overflow`      | unit: the agents still exceed their budget with every description at the floor |
+| `description-over-cap` | a description over its cap was delivered unchanged                             |
+| `description-minified` | a description over its cap was shortened (`compile.minify: true`)              |
+| `description-shrunk`   | an agent description was cut to fit the agent budget (`compile.minify: true`)  |
+| `budget-overflow`      | unit: the agents exceed their budget (with `compile.minify`, at the floor)     |
 | `keep-over-budget`     | unit: `compile.keep` alone needs more than the budget                          |
 | `keep-over-defer`      | `keep` and `defer` both match; `keep` wins                                     |
 | `defer-ignored`        | `defer` matches a kind with no hide flag; it stays listed                      |

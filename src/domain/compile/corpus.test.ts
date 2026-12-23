@@ -57,9 +57,9 @@ describe('AC-9 normalize per harness on compile-corpus', () => {
   it('adds no model, never widens tools, keeps bodies, and every edit is a targeted, reported frontmatter edit', async () => {
     const packages = await compileCorpusPackages()
     let edits = 0
-    for (const harness of HARNESSES) {
+    for (const [harness, minify] of HARNESSES.flatMap((each) => [false, true].map((on) => [each, on] as const))) {
       const tools = COMPILE_SUPPORT[harness]!.normalize.tools ?? {}
-      const result = compile({packages, harness, scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
+      const result = compile({packages, harness, scope: 'project', config: {...COMPILE_CONFIG_DEFAULTS, minify}})
       const rows = new Map(result.components.map((row) => [row.id, row]))
       result.packages.forEach(({pkg}, index) => {
         const plugin = pkg.manifest.name
@@ -102,9 +102,24 @@ describe('AC-9 normalize per harness on compile-corpus', () => {
     expect(edits).toBeGreaterThan(5)
   })
 
-  it('Claude Code normalize only warns: claude-port changes only by minify and a missing description is a warning', async () => {
+  it('Claude Code normalize only warns: claude-port changes only by compile.minify and a missing description is a warning', async () => {
     const packages = await compileCorpusPackages()
-    const result = compile({packages, harness: 'claude-code', scope: 'project', config: COMPILE_CONFIG_DEFAULTS})
+    const port = (minify: boolean) => {
+      const result = compile({
+        packages,
+        harness: 'claude-code',
+        scope: 'project',
+        config: {...COMPILE_CONFIG_DEFAULTS, minify},
+      })
+      const emitted = result.packages.find((entry) => entry.pkg.manifest.name === 'claude-port')!
+      const source = packages.find((entry) => entry.manifest.name === 'claude-port')!
+      const edited = emitted.pkg.components['claude-code'].filter(
+        (entry, index) => entry !== source.components['claude-code'][index],
+      )
+      const codes = result.components.find((row) => row.id === 'claude-port/skill/release-notes')?.diagnostics
+      return {result, edited: edited.map((entry) => entry.name), codes: codes?.map((d) => d.code)}
+    }
+    const {result} = port(false)
     const normalizeCodes = new Set<string>([D.NAME_ADDED, D.DESCRIPTION_ADDED, D.MODEL_MAPPED, D.TOOLS_MAPPED])
     for (const row of result.components)
       expect(row.diagnostics.filter((entry) => normalizeCodes.has(entry.code) || entry.severity === 'error')).toEqual(
@@ -113,15 +128,9 @@ describe('AC-9 normalize per harness on compile-corpus', () => {
     expect(result.components.find((row) => row.id === 'claude-port/skill/ci-logs')?.diagnostics).toEqual([
       {code: D.DESCRIPTION_MISSING, severity: 'warning', message: 'no description'},
     ])
-    // Its one edit is minify's: release-notes' description is over Claude Code's 1,536-character cap.
-    const port = result.packages.find((entry) => entry.pkg.manifest.name === 'claude-port')!
-    const source = packages.find((entry) => entry.manifest.name === 'claude-port')!
-    const edited = port.pkg.components['claude-code'].filter(
-      (entry, index) => entry !== source.components['claude-code'][index],
-    )
-    expect(edited.map((entry) => entry.name)).toEqual(['release-notes'])
-    expect(
-      result.components.find((row) => row.id === 'claude-port/skill/release-notes')?.diagnostics.map((d) => d.code),
-    ).toEqual([D.DESCRIPTION_MINIFIED])
+    // release-notes' description is over Claude Code's 1,536-character cap: warned about by default, shortened only
+    // with compile.minify.
+    expect(port(false)).toMatchObject({edited: [], codes: [D.DESCRIPTION_OVER_CAP]})
+    expect(port(true)).toMatchObject({edited: ['release-notes'], codes: [D.DESCRIPTION_MINIFIED]})
   })
 })

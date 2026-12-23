@@ -158,7 +158,8 @@ const CODEX_TO_DROID: DialectTable = {
  * `inherit` or a full model id. Claude tool names map to the Droid tool with the same reach; a scoped entry such as
  * `Bash(git:*)` has no Droid equivalent of the same reach, so it is dropped rather than widened to `Execute`.
  *
- * Listings (spec 0005 §4): Claude Code ranks skill overflow by usage and scales with the context window, so its
+ * Listings (spec 0005 §4): Droid 1.27.0 shows a skill description of up to 200 characters whole (source check, spec
+ * 0005 §11). Claude Code ranks skill overflow by usage and scales with the context window, so its
  * skills budget is off; 1,536 is its own description cap. Its subagent budget stays under the point where it warns
  * (about 15,000 tokens).
  */
@@ -179,7 +180,7 @@ export const COMPILE_SUPPORT: Readonly<Partial<Record<PluginHarnessId, CompileHa
       dialects: {[PLUGIN_HARNESSES.CLAUDE_CODE]: CLAUDE_TO_DROID, [CODEX_DIALECT]: CODEX_TO_DROID},
     },
     listings: {
-      [LISTINGS.SKILLS]: {budget: DROID_SKILLS_DEFAULTS.budget, descriptionCap: 199},
+      [LISTINGS.SKILLS]: {budget: DROID_SKILLS_DEFAULTS.budget, descriptionCap: 200},
       [LISTINGS.AGENTS]: {budget: 9_000, descriptionCap: 500},
     },
     strategy: DROID_SKILLS_DEFAULTS.strategy,

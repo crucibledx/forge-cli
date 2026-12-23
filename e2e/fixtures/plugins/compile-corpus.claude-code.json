@@ -78,12 +78,12 @@
       "id": "claude-port/skill/release-notes",
       "status": "listed",
       "reasons": [],
-      "cost": 163,
+      "cost": 1918,
       "diagnostics": [
         {
-          "code": "description-minified",
+          "code": "description-over-cap",
           "severity": "warning",
-          "message": "description shortened from 1889 to 134 characters (cap 1536)"
+          "message": "description is 1,889 characters, over the 1,536-character cap (Claude Code cuts the combined text to its first 1,536 characters); delivered unchanged, set compile.minify: true to shorten it"
         }
       ]
     },
@@ -256,10 +256,8 @@
       "removed": []
     },
     "claude-port": {
-      "changed": true,
-      "edited": {
-        "skills/release-notes/SKILL.md": "---\nname: release-notes\ndescription: Write release notes from merged pull requests, grouping changes by area and calling out breaking changes, migrations and deprecations.\n---\n\nCollect the merged pull requests since the last tag and group them by area.\n"
-      },
+      "changed": false,
+      "edited": {},
       "removed": []
     },
     "mirror": {

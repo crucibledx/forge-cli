@@ -43,6 +43,7 @@ export const compileConfigSchema = z
     defer: z.array(z.string()).optional(),
     profile: profileSchema.optional(),
     guardian: guardianSchema.optional(),
+    minify: z.boolean().optional(),
     harnesses: z
       .partialRecord(z.enum(Object.keys(COMPILE_SUPPORT) as [string, ...string[]]), harnessOverrideSchema)
       .optional(),

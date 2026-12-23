@@ -21,6 +21,7 @@ export const DIAGNOSTIC_CODES = {
   DENY_LIST_IGNORED: 'deny-list-ignored',
   DUPLICATE: 'duplicate',
   NEAR_DUPLICATE: 'near-duplicate',
+  DESCRIPTION_OVER_CAP: 'description-over-cap',
   DESCRIPTION_MINIFIED: 'description-minified',
   DESCRIPTION_SHRUNK: 'description-shrunk',
   BUDGET_OVERFLOW: 'budget-overflow',

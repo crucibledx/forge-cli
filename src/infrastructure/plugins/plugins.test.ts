@@ -516,6 +516,7 @@ describe('compile config schema (spec 0005 §2)', () => {
     expect(parse({profile: 'prune'}).compile?.profile).toBe('prune')
     expect(parse({guardian: 'off'}).compile?.guardian).toBe('off')
     expect(parse({harnesses: {droid: {skills: 'off'}}}).compile?.harnesses?.droid?.skills).toBe('off')
+    expect(parse({minify: true}).compile?.minify).toBe(true)
   })
 
   it('rejects unknown keys, bad enums and non-integer budgets', () => {
@@ -524,6 +525,7 @@ describe('compile config schema (spec 0005 §2)', () => {
     expect(() => parse({guardian: {hook: 'sometimes'}})).toThrow()
     expect(() => parse({harnesses: {droid: {skills: 1.5}}})).toThrow()
     expect(() => parse({harnesses: {'not-a-harness': {}}})).toThrow()
+    expect(() => parse({minify: 'yes'})).toThrow()
   })
 
   it('merges over the defaults in the effective config', () => {
@@ -534,5 +536,7 @@ describe('compile config schema (spec 0005 §2)', () => {
       guardian: {hook: 'auto', mcp: 'auto', min_score: 9},
     })
     expect(effectiveCompileConfig()).toBe(COMPILE_CONFIG_DEFAULTS)
+    expect(COMPILE_CONFIG_DEFAULTS.minify).toBe(false)
+    expect(effectiveCompileConfig({minify: true}).minify).toBe(true)
   })
 })
