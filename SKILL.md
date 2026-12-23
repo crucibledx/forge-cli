@@ -27,9 +27,10 @@ Run every command non-interactively: pass `--yes` to apply a change and `--json`
 4. Read the result: `applied`, `lock` (`version`, `source`, `resolved`), `changes`, `variants` and `warnings`. A
    warning that a plugin is declared but not installed means the harness still has to load it: restart the harness,
    or trust the folder in Claude Code.
-5. Later, `forge status` shows drift and `forge sync` (with `--global` for user scope) reinstalls the locked versions.
-   A git branch moving upstream changes nothing until you run `forge plugin update <name> --yes --json` (no name:
-   every plugin), which relocks each moved `ref` to its new SHA and lists those plugins in `updated`.
+5. Later, `forge plugin list --json` shows each locked plugin with its `source`, `resolved` commit, per-harness
+   delivery and `drift`, plus the `variants`; `forge sync` (with `--global` for user scope) reinstalls the locked
+   versions. A git branch moving upstream changes nothing until you run `forge plugin update <name> --yes --json` (no
+   name: every plugin), which relocks each moved `ref` to its new SHA and lists those plugins in `updated`.
 6. To uninstall one plugin: `forge plugin remove <name> --yes --json`. Forge deletes its entry, settings keys, files
    and every cached version.
 

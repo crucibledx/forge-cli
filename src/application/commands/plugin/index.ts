@@ -2,6 +2,7 @@ import {commandsRegistry} from '../registry'
 import type {CommandDefinition} from '../types'
 import {runPluginAdd} from './add'
 import {runPlugin, runPluginValidate} from './handler'
+import {runPluginList} from './list'
 import {PLUGIN_MESSAGES as M} from './messages'
 import {runPluginRemove} from './remove'
 import {runPluginUpdate} from './update'
@@ -30,6 +31,12 @@ export const pluginCommand: CommandDefinition = {
         ...changeOptions,
       ],
       action: runPluginAdd,
+    },
+    {
+      name: 'list',
+      description: M.list.description,
+      options: [{flags: '--json', description: M.jsonOption, defaultValue: false}],
+      action: runPluginList,
     },
     {
       name: 'remove <name>',
