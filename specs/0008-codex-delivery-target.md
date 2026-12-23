@@ -12,6 +12,13 @@ created: 2026-12-21
 
 # 0008: Codex as a delivery target
 
+> **Amendment (v0.11.0, [#203](https://github.com/crucibledx/forge-cli/issues/203); approved by merging its PR).** Every
+> plugin load-check job, Codex's and the earlier Claude Code and Droid jobs, also runs on `macos-15-intel` and
+> `windows-latest`, one matrix row per job and OS ([§8](#8-load-checks-on-macos-and-windows-v0110)). The network
+> exception still allows only exact-pinned npm registry downloads; it now names the per-OS packages, and the Droid
+> CLI that forge runs in the CLI-activation job is installed like Codex's. Rows AC-32–AC-34 are new; every other
+> acceptance row is unchanged.
+
 Builds on [0003](0003-plugin-packages-and-delivery.md) (package, emitters, Droid CLI activation) and
 [0007](0007-codex-plugin-sources.md) (Codex layouts as sources). Forge delivers plugins to Codex: a `codex` emitter
 writes the Codex plugin tree, and after a committed `forge sync --global` forge installs it with the Codex CLI.
@@ -61,7 +68,8 @@ enables it in `$CODEX_HOME/config.toml`. There is no project-scope install.
   Codex tree is emitted from the uncompiled package.
 - Writing or merging Codex TOML, setting `bypass_hook_trust` or hook trust state, Codex login, Git marketplaces.
 - Rules, agents, output styles, LSP servers and settings for Codex (none is a Codex plugin component; reported).
-- Codex activation on Windows through npm's `codex.cmd` (§6, "Finding `codex`"); load checks on macOS and Windows.
+- Codex activation on Windows through npm's `codex.cmd` (§6, "Finding `codex`"). (Load checks on macOS and Windows were
+  a non-goal until the v0.11.0 amendment, §8.)
 
 ## Design
 
@@ -312,6 +320,51 @@ Codex, retry) and `### Leave Codex` (uninstall, the downgrade text of §6). READ
 (`plugins, user scope`). This spec's PR adds the note `Amended by 0008: Codex plugins are delivered at user scope under
 $CODEX_HOME.` to 0005 §9 and 0003 §9.
 
+### 8. Load checks on macOS and Windows (v0.11.0)
+
+[#203](https://github.com/crucibledx/forge-cli/issues/203). Until v0.11.0 every load-check job ran on Linux only, so
+nothing proved that a harness on macOS or Windows loads what forge installed there.
+
+**Lanes.** Each entry of `pluginLoadCheckJobs` in `scripts/validation-lanes.ts` (Claude Code and Droid per scope with
+`cover-all`, the `crucible-loop`, `native-codex` and `cli-activation` jobs, and Codex's `codex-target` job) runs on
+`ubuntu-latest`, `macos-15-intel` and `windows-latest`, the images the native lanes use: 30 rows, one per job and OS.
+Linux rows keep their names; the others append the OS, as in `plugin-load-check (droid, user scope, cli-activation,
+windows)`. Every row runs the same script, checks and fail-closed rules, within the 10-minute lane budget, and must
+finish in the mode (harness or fallback) its Linux row prints. `check:contracts` requires exactly one row per job and
+OS. No row is skipped on any OS; dropping one needs a further amendment.
+
+**Installs.** Same registry and pins as on Linux: `registry.npmjs.org` (Bun's default; the repository configures no
+other registry), at the exact versions in `scripts/harness-cli.ts`.
+
+| Package | How | Per-OS package fetched with it, same exact version |
+|---|---|---|
+| `@anthropic-ai/claude-code@2.1.332` | `bunx`, sandbox-local Bun cache | `@anthropic-ai/claude-code-<os>-<arch>`; its postinstall copies the native binary into place |
+| `droid@1.27.0` (the job's `droid plugin list`) | `bunx`, sandbox-local Bun cache | `@factory/cli-<os>-<arch>` (`-baseline` on x64 without AVX2) |
+| `droid@1.27.0` (the `droid` forge runs in `cli-activation`) | `bun add --exact` into a job-local directory whose `node_modules/.bin` goes first on PATH | the same `@factory/cli-*` package |
+| `@openai/codex@0.179.0` | `bun add --exact`, as B3 | `@openai/codex@0.179.0-<os>-<arch>` (an npm alias in the package) |
+
+The `cli-activation` job used to put a `/bin/sh` wrapper around `bunx droid@1.27.0` on PATH. Windows cannot run it, and
+forge refuses a `.cmd` wrapper (the §6 rule for `codex` holds for `droid` too), so on every OS the job installs `droid`
+like Codex. On Windows Bun's `node_modules/.bin` entries are `.exe` launchers, which forge runs without a shell; they
+start the packages' JavaScript entry points with the runner's Node.js, as the Linux launchers do.
+
+No new host. For these versions the install scripts download nothing (Claude Code's copies a file; Droid's links its
+native binary in place of its JavaScript launcher, keeps the launcher on Windows, and on Windows x64 asks PowerShell
+whether the CPU has AVX2), and the job's own steps download nothing else. The harness CLIs' startup traffic stays
+unmonitored and credential-free, as on Linux.
+
+**OS notes.** The Windows Codex row proves Codex installs forge's tree when `codex` resolves to an executable; npm's
+`codex.cmd` stays out of scope (Non-goals; #202). Claude Code on Windows needs Git for Windows, which the hosted image
+has. Shell-form hooks in `cover-all` run through `sh -c` where `sh` exists; the check requires only the generated rule
+hook, which is argument-form and runs with Node.js on every OS. On macOS Claude Code may look for a login in the
+keychain; the hosted runner has none, and the closed `ANTHROPIC_BASE_URL` port and the zero-cost check apply unchanged.
+
+**Cost.** The repository is public, so hosted-runner minutes are free; the cost is queue time. On `main` (2026-12-23)
+each Linux load-check job took 10–17 s and the native macOS and Windows lanes about 2.5 min, mostly setup and build.
+Every job passes locally on macOS (arm64) with the unchanged script in 6–30 s per fixture. The amendment adds 10 macOS
+and 10 Windows jobs. GitHub runs at most 5 macOS jobs at once on Free and Team plans, so the 11 macOS jobs run in about
+three waves; that is expected to finish before the e2e lane (about 6.5 min), leaving the gate's start time unchanged.
+
 ## Rollout
 
 Milestone v0.10.0, five PRs under ~1,500 changed lines each; none changes a schema. Diagram: crucibledx/assets
@@ -327,10 +380,13 @@ companion PR, linked at its head commit until it merges, then at `main`.
   them). Rows AC-10–AC-13, AC-29.
 - **B2: wiring.** Sync, dry run, uninstall, `plugin add|remove|update`, status, leftovers, safety rows, the rest of §7.
   Rows AC-14–AC-21, AC-23, AC-24, AC-30, AC-31.
-- **B3: load check.** `codex` job (Linux, like every current load-check lane): `CODEX_VERSION = '0.179.0'` and
+- **B3: load check.** `codex` job (Linux, like every load-check lane until §8): `CODEX_VERSION = '0.179.0'` and
   `codexCli` in `scripts/harness-cli.ts`; `@openai/codex@0.179.0` installed exactly with `bun add --exact` into a
   job-local directory whose `node_modules/.bin` goes on PATH; the `docs/safety-contract.md` network exception names
   it; matrix entry in `ci.yml` and `scripts/validation-lanes.ts`. Row AC-22.
+- **C1: load checks on macOS and Windows (v0.11.0).** §8: macOS and Windows rows for every load-check job, the
+  `cli-activation` job's `droid` installed with `bun add --exact`, Windows executable paths in `scripts/harness-cli.ts`,
+  the `check:contracts` matrix rule and the safety-contract network exception. One PR. Rows AC-32–AC-34.
 
 Release note: "Enable the `codex` harness in `~/.crucible/forge.config.yaml` and forge delivers your user-scope plugins
 to Codex: it writes a Codex plugin tree and installs it with the codex CLI after `forge sync --global`. Review plugin
@@ -387,6 +443,9 @@ and cache the way the probe recorded.
 | AC-29 | B1 | The Droid activation passes its existing tests unchanged after moving onto `resolveHarnessCli` and `runHarnessCli` | test | existing `droid-cli` and activation suites |
 | AC-30 | B2 | Leftovers per §6: with `plugins:` empty and the cache deleted, a record or a Codex marketplace entry at the root still makes `forge sync --global` run the X3 teardown | e2e | sync e2e with the fake CLI |
 | AC-31 | B2 | `forge init` per §1 and §6: the global picker shows Codex with the `installNote` when `~/.codex/` exists; `--yes --global` prints `Codex: <installNote>`; in a project, Codex is not preselected and a `.codex/` folder prints §1's hint | cli snapshot | init snapshots with a sandbox HOME |
+| AC-32 | C1 | Matrix per §8: `ci.yml` has exactly one plugin-load-check row per `pluginLoadCheckJobs` entry and OS (`ubuntu-latest`, `macos-15-intel`, `windows-latest`), with Linux row names unchanged and the OS appended to the others; `check:contracts` fails for a matrix that drops, duplicates or moves any of them | test | `check:contracts`; its unit tests with each mutated matrix |
+| AC-33 | C1 | Every load-check row on `macos-15-intel` and `windows-latest` passes, its harness CLIs report the pinned `--version`, and it prints the same mode (harness or fallback) as its Linux row | e2e | the PR's CI job logs, one per row |
+| AC-34 | C1 | Installs per §8: Claude Code and Droid listing commands run through `bunx` at the exact versions with a sandbox cache; Codex and the `cli-activation` job's `droid` are installed with `bun add --exact` into job-local directories and resolved by forge on PATH without a shell on every OS (on Windows the `.exe` launcher); `docs/safety-contract.md`'s network exception names the registry host, each package and the per-OS packages; `check:contracts` passes | test + doc | `harness-cli.ts` and load-check unit tests for the commands and `.bin` paths per platform; safety-contract text |
 
 ## Sources
 

@@ -203,12 +203,14 @@ batch with incomplete cleanup remains blocked2.
 
 The twelve required modules are quality, business, e2e, human-dx, agent-cli, security, performance, native-macos,
 native-windows, build, harness-smoke and plugin-load-check. `scripts/validation-lanes.ts` defines their commands,
-scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as one matrix job per entry in `pluginLoadCheckJobs`:
-one per v0.8 plugin harness (Claude Code, Droid) and scope (user, project), plus the crucible-loop and Droid
-CLI-activation fixture jobs; the gate's
+scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as one matrix job per entry in
+`pluginLoadCheckJobs` and OS (`ubuntu-latest`, `macos-15-intel`, `windows-latest`; spec 0008 §8): one per v0.8 plugin
+harness (Claude Code, Droid) and scope (user, project), plus the crucible-loop, native-codex, Droid CLI-activation and
+Codex fixture jobs; the gate's
 `needs.lanes.result` covers every job, so a failed job fails `Deterministic gate`, and `check:contracts` rejects a
 matrix that drops, duplicates or moves one.
-The macOS lane uses the standard native `macos-15-intel` image. GitHub canceled the earlier ARM `macos-latest`
+The macOS lane and the macOS load-check jobs use the standard native `macos-15-intel` image. GitHub canceled the
+earlier ARM `macos-latest`
 job without assigning a runner after15 minutes of capacity retries. This image change retains the same checks,
 deadlines and fail-closed gate; it is not cross-compilation or an ARM execution claim.
 Suite membership lives in `scripts/registry/suites.ts`, not package-script argument lists. Unit files stay co-located
@@ -237,12 +239,16 @@ validation. It is never parsed from redacted/truncated diagnostics: public packa
 structured input is not added to command artifacts. Invalid, incomplete and oversized responses remain blocked.
 Known high/critical findings still take precedence over lifecycle warnings or an unavailable exit code.
 
-The plugin load check's network exception is npm registry downloads of the pinned harness CLIs
-(`@anthropic-ai/claude-code` and `droid` at exact versions through `bunx`, into a sandbox-local cache, and
-`@openai/codex@0.179.0` installed with `bun add --exact` into a job-local directory whose `node_modules/.bin` goes on
-`PATH`, spec 0008 AC-22); the plugin under test is a local fixture, and the job's own steps download nothing else. The harness CLIs' own startup traffic is
-not monitored; it carries no credentials. Lane jobs receive none: `check:contracts` rejects any `secrets` or
-`github.token` reference in CI and any lane env beyond `LOAD_CHECK_HARNESS` and `LOAD_CHECK_SCOPE`, and the checkout
+The plugin load check's network exception is npm registry downloads (`registry.npmjs.org`, Bun's default registry) of
+the pinned harness CLIs, on each OS the jobs run on: `@anthropic-ai/claude-code` and `droid` at exact versions through
+`bunx`, into a sandbox-local cache; `@openai/codex@0.179.0`, and in the CLI-activation job the `droid` forge runs, at
+exact versions installed with `bun add --exact` into job-local directories whose `node_modules/.bin` goes on `PATH`
+(spec 0008 AC-22 and §8); and the per-OS native packages those declare at the same exact versions
+(`@anthropic-ai/claude-code-<os>-<arch>`, `@factory/cli-<os>-<arch>`, `@openai/codex@<version>-<os>-<arch>`). Their
+install scripts download nothing. The plugin under test is a local fixture, and the job's own steps download nothing
+else. The harness CLIs' own startup traffic is not monitored; it carries no credentials. Lane jobs receive none:
+`check:contracts` rejects any `secrets` or `github.token` reference in CI and any lane env beyond
+`LOAD_CHECK_HARNESS`, `LOAD_CHECK_SCOPE` and `LOAD_CHECK_FIXTURE`, and the checkout
 does not persist its token. Claude Code runs with nonessential traffic disabled and its API base URL set to a closed
 local port, so no model request leaves the machine even where a login exists; every credential-less session must
 report zero cost, zero API time and no model usage, or the job fails.
