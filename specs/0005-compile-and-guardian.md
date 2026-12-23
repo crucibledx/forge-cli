@@ -12,6 +12,13 @@ created: 2026-11-26
 
 # 0005: Compile and guardian
 
+> **Amendment (v0.11.0, [#135](https://github.com/crucibledx/forge-cli/issues/135); approved by merging its PR).** By
+> default no compile pass rewrites delivered description text: an over-cap description, in every listing, is delivered
+> byte for byte with a `description-over-cap` warning, and agent descriptions past the agent budget no longer shrink.
+> `compile.minify: true` turns both edits back on (§2, §3, AC-11, AC-14). Droid's skill description cap is 200, not 199
+> (§2, §4). The reasons and the source check are in
+> [§11](#11-amendment-rationale-v0110). Every other acceptance row is unchanged.
+
 Forge v0.9. Builds on [0002](0002-harness-model-and-rename.md), [0003](0003-plugin-packages-and-delivery.md) and
 [0004](0004-plugin-load-check.md). 0003 §10 set the boundary: compile changes what forge delivers to each harness,
 never the source packages, and the lock's per-harness `outputs` and `variants` record the result. v0.9 compiles for
@@ -60,8 +67,9 @@ place that can normalize them, remove duplicate noise, fill the listing delibera
 
 ## Goals (v0.9)
 
-- Compile every plugin forge delivers to Droid and Claude Code: normalize, dedupe, minify, and, where the harness
-  needs it, fit the listing to a budget by user-controlled priority and defer the rest.
+- Compile every plugin forge delivers to Droid and Claude Code: normalize, dedupe, report over-cap descriptions
+  (shortening them only on request), and, where the harness needs it, fit the listing to a budget by user-controlled
+  priority and defer the rest.
 - Never delete by default: a deferred skill stays installed and findable through the guardian, and stays
   user-invocable where the harness honors the flag (the report says when it does not).
 - Ship the guardian (a `UserPromptSubmit` hook and a stdio MCP server) as a generated plugin when skills are deferred.
@@ -124,8 +132,9 @@ compile:
   defer: [big-plugin/**]                   # always deferred
   profile: false                # false | rank | prune | {mode: rank|prune, include: [tags], exclude: [tags]}
   guardian: {hook: auto, mcp: auto, min_score: 6}   # each auto | on | off; `guardian: off` turns both off
+  minify: false                 # true: shorten over-cap descriptions and shrink agents past the budget (§3)
   harnesses:                    # overrides of the §4 harness data
-    droid: {skills: 9500, agents: 9000, skill_description: 199, agent_description: 500}
+    droid: {skills: 9500, agents: 9000, skill_description: 200, agent_description: 500}
     claude-code: {skills: off, skill_description: 1536}   # a number for skills turns its budget pass on
 ```
 
@@ -146,8 +155,8 @@ compile:
 | normalize | Applies the harness's normalize table (harness data). Droid: a skill without `name` gets its directory name; a skill or agent without `description` gets the first non-empty body line (Claude Code's documented fallback); a Claude model alias becomes `inherit`; Claude tool names map to Droid's, and an agent whose mapped list would be empty is `invalid`, because an empty list could widen access. Claude Code: a missing `description` only warns. Every edit is a diagnostic | edits bodies; adds `model:` (rule 8); widens an agent's tools |
 | dedupe | Same kind and identical normalized content (every frontmatter key except `name`, the body, and every bundled file by hash) across plugins: the first by priority stays, repeating skills become `deferred` ("duplicate of `<id>`", not indexed) unless `keep` matches them, in which case they stay listed with a warning; identical Claude rule files are emitted once; duplicate agents and commands are reported and still emitted (plugins namespace them); description word-Jaccard ≥ 0.5 warns | renames anything |
 | profile | §6, only when `profile` is set | runs by default |
-| minify | A description (Claude Code: `description` plus `when_to_use`) over the harness cap keeps its first sentence plus its first "Use when/for …" sentence, cut at a word boundary with `…` if still over (rules 1, 7, 8) | touches bodies, or text under the cap |
-| budget | Only for listings whose harness data sets a budget. Walks components in priority order, first-fit: an entry that does not fit is deferred and smaller later ones may still fit. `keep` may exceed the budget, with a warning. Commands count where the harness lists them and defer like skills where the flag applies; otherwise they are a fixed cost with a warning. Agents have no documented hide flag: past the agent budget their descriptions shrink evenly to a 120-character floor, then a warning names the overflow | removes an agent |
+| minify | A description (Claude Code: `description` plus `when_to_use`) over the harness cap, counted as the harness counts it (§4), gets one `description-over-cap` warning naming its length, the cap and what the harness shows, and is delivered byte for byte. Only with `compile.minify: true` it keeps its first sentence plus its first "Use when/for …" sentence, cut at a word boundary with `…` if still over (rules 1, 7, 8), and the warning says it was shortened | touches bodies, or text under the cap; edits a description without `compile.minify: true` |
+| budget | Only for listings whose harness data sets a budget. Walks components in priority order, first-fit: an entry that does not fit is deferred and smaller later ones may still fit. `keep` may exceed the budget, with a warning. Commands count where the harness lists them and defer like skills where the flag applies; otherwise they are a fixed cost with a warning. Agents have no documented hide flag: past the agent budget a warning names the overflow; only with `compile.minify: true` their descriptions first shrink evenly to a 120-character floor | removes an agent; shrinks an agent description without `compile.minify: true` |
 | guardian | Builds the guardian package (§5) when `hook` or `mcp` is `on`, or `auto` and a skill is `deferred` (not as a duplicate) or `pruned`. A part set to `off` is left out of the package (`hooks.json` or `mcp.json`). A skill in the store (`store`-deferred or pruned) has no other destination, so the package is built for its store whenever one exists, even with both parts `off` | drops a stored skill |
 
 **Triggers.** A skill may declare `metadata.triggers`, a comma-separated string ("pytest failure, flaky test,
@@ -164,7 +173,7 @@ domain data overridable under `compile.harnesses`.
 
 | Harness | Listing | Entry cost | Budget default | Description cap | Strategy |
 |---|---|---|---|---|---|
-| Droid | skills (and commands if listed) | `name + 3 + description` | 9,500, or off if the spike finds native discovery | 199 | `flag`, or `store` if the spike finds the flag ignored on plugin skills |
+| Droid | skills (and commands if listed) | `name + 3 + description` | 9,500, or off if the spike finds native discovery | 200, counted after collapsing whitespace runs to one space and trimming, in code points (Droid 1.27.0 shows such a description whole and a longer one as its first 199 code points and `…`, §11) | `flag`, or `store` if the spike finds the flag ignored on plugin skills |
 | Droid | droids | `name + 25 + description` | 9,000 | 500 | — |
 | Claude Code | skills and commands | `plugin:name + 4 + description + when_to_use` | off (Claude ranks overflow by usage and scales with the window) | 1,536 (Claude's own cap; 1,024 for cross-harness parity is an override) | `flag` |
 | Claude Code | subagents | `plugin:name + 4 + description` | 40,000 (Claude warns near 15,000 tokens) | 1,536 | — |
@@ -366,6 +375,27 @@ that spec revision. Both default to the `store` strategy, because neither hide f
 - `forge uninstall` (project scope, 0003) also removes the project guardian and compile manifests; removing every
   user-scope plugin and syncing removes the user guardian.
 
+### 11. Amendment rationale (v0.11.0)
+
+[#135](https://github.com/crucibledx/forge-cli/issues/135), decided by Nazar on 2026-12-23: on the plugin path forge
+warns about over-cap descriptions by default and never rewrites plugin bytes for them; shortening is an opt-in compile
+step. The amendment applies that to every listing and to both description edits compile made by default (minify, and
+the agent budget shrink), so one switch, `compile.minify`, covers every description rewrite. Normalize's other edits
+(a filled `name` or `description`, mapped tools and models) are unchanged: they make a component loadable, not shorter.
+
+**Droid's cap, source check (2026-12-23).** The cap was marked unverified in harness data. Checked against the pinned
+Droid 1.27.0 (`DROID_VERSION`): the npm package `@factory/cli-darwin-arm64@1.27.0` (tarball sha256
+`564f2e7946f7f3f3931baba3534265bafdccc839d6f232186530a4473e3a1c49`) was unpacked into a temporary directory, and the
+JavaScript embedded in its binary was read (`src/skills/skillListingRenderer.ts`). A listing entry is
+`<name>: <description>`; the description is first normalized (whitespace runs become one space, then trimmed), kept
+whole when it has at most 200 code points, and otherwise cut to its first 199 code points plus `…`. Droid's own skill
+validator warns above 200 characters. No session was run (a sandbox without a login renders no listing), so this is a
+source check, not a runtime one. A 200-character description therefore reaches the model whole, and 199 shortened
+text that fit.
+
+**Version.** Default output changes for every plugin with an over-cap description, so the implementing PR bumps
+`COMPILER_VERSION` (10 → 11) and existing locks recompile once with the "compiler version changed" line.
+
 ## Rollout
 
 Unfiled issues, each one PR under ~1,500 changed lines, in dependency order. All need v0.8 (#53–#57). Each issue adds
@@ -412,10 +442,10 @@ Rows tagged with a strategy run for the strategy the issue 4 spike records for D
 | AC-8 | 2 | `forge compile` reports the foreign-listing cost, and compiled output is identical with and without foreign skills present | e2e | seeded `~/.factory/skills` and `.claude/skills` |
 | AC-9 | 3 | Normalize per harness: Droid fills a missing `name` and a missing `description` from the first body line, maps model aliases and tool names, and marks an agent with no mapped tools `invalid`; Claude Code only warns on a missing `description`; no `model:` is added; no agent gains tools; every edit is a diagnostic; frontmatter edits are targeted | test | golden per harness on `compile-corpus` |
 | AC-10 | 3 | Identical skills across plugins leave one `listed` and the rest `deferred` naming the kept id and absent from the index, except `keep` matches, which all stay listed with a warning; skills differing only in a bundled file or a frontmatter key such as `allowed-tools` are not duplicates; identical rule files are emitted once; duplicate agents and commands are reported and emitted; near-duplicates only warn; nothing is renamed | test | dedupe unit tests |
-| AC-11 | 4 | Over-cap descriptions (Claude Code: with `when_to_use`, default cap 1,536) become first plus trigger sentence within the cap at a word boundary; under-cap text and every body are byte-unchanged; a `compile.harnesses` override changes caps and budgets, and a number turns the Claude Code budget pass on | test | minify and override unit tests; body-hash equality |
+| AC-11 | 4 | By default every over-cap description (Claude Code: with `when_to_use`, default cap 1,536; Droid skills: cap 200, counted per §4) is byte-unchanged and gets one `description-over-cap` warning naming its length and cap, and `forge compile --check` still exits 0; with `compile.minify: true` it becomes first plus trigger sentence within the cap at a word boundary; under-cap text and every body are byte-unchanged; a `compile.harnesses` override changes caps and budgets, and a number turns the Claude Code budget pass on | test | minify and override unit tests; body-hash equality |
 | AC-12 | 4 | With a budget set, listed entries fit it unless `keep` alone exceeds it (warning); the listed set is first-fit in the full §2 priority order, including the dependents and name tie-breaks; with no budget nothing is deferred for budget; non-`invalid`, non-`pruned` components are all present (`flag`) or in the store (`store`) | test | budget property tests over generated corpora, per strategy |
 | AC-13 | 4 | `flag`: over-budget and `defer`-matched skills carry `disable-model-invocation: true` in their plugin. `store`: they are absent from their plugin and present in the guardian store and index, with reason `store`, and the upgrade message, sync line and `--explain` say they are not user-invocable and name `compile.keep` | test + cli snapshot | golden per strategy; report snapshots |
-| AC-14 | 4 | Agent descriptions over the agent budget shrink evenly to no less than 120 characters, a warning names any remaining overflow, and no agent is removed | test | budget unit tests |
+| AC-14 | 4 | By default agent descriptions over the agent budget are byte-unchanged and a warning names the overflow; with `compile.minify: true` they shrink evenly to no less than 120 characters and a warning names any remaining overflow; no agent is removed | test | budget unit tests |
 | AC-15 | 4 | String `metadata.triggers` is used; other types warn and are ignored; triggers never enter emitted descriptions; `keep`/`defer` glob whole ids, keep wins over defer with a warning, and unmatched entries warn; reduced-feature warnings name each feature; the priority hint prints when skills are deferred and `priority` is empty | test + cli snapshot | config and parser tests; report snapshot |
 | AC-16 | 5 | The guardian exists only per the §3 rule, omits `hooks.json` or `mcp.json` when that part is `off`, and still carries the store when stored skills exist with both parts `off`; its tree matches golden output with the `${PLUGIN_ROOT}` mapping, the quoted hook root and the Windows `cmd /c` wrapper, has no absolute path or per-user value, canonical `index.json`, is locked as `generated` with a `contentHash` and changes the variant; `plugin remove`/`update` refuse it with `GeneratedPlugin`; project and user guardians coexist under distinct names | test + e2e | golden snapshots per OS; path grep; lock tests; two-scope e2e |
 | AC-17 | 5 | The hook prints at most three matches above `max(min_score, 0.6 × top)` with the harness tool id, prefers explicit mentions, prints nothing without a match or with `CRUCIBLE_GUARDIAN=off`, finds the project root from a subdirectory `cwd`, and on bad input, a missing index or an unknown index schema prints nothing and exits 0 (with events on, a `guardian.failed` record carries the command-line harness and scope), on every OS lane | test | spawn the built binary with stdin fixtures |
