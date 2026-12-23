@@ -57,6 +57,8 @@ export interface LockPluginsInput {
   deliver: Readonly<Partial<Record<string, PluginDeliver>>>
   /** Harnesses whose plugin capability excludes this scope: targeted, they are skipped as `user-scope-only`. */
   outOfScope?: readonly string[]
+  /** Plugins whose git `ref` resolves again (`forge plugin update`); a ref that moved relocks to its new commit. */
+  refresh?: ReadonlySet<string>
   /**
    * Compile units (spec 0005 §1): one compile per (harness, scope) over everything delivered to that harness,
    * before emission. Harnesses outside `support` emit v0.8 bytes. `compile.enabled: false` is the identity.
@@ -241,7 +243,10 @@ async function acquireOne(config: PluginConfig, input: LockPluginsInput): Promis
   let {action, reason} = decideLockAction(config, previous)
   let acquired: AcquiredPlugin
   if (action !== LOCK_ACTIONS.LOCKED || !previous) acquired = await acquirePluginSource(config, input.context)
-  else if (previous.source.type === 'git') acquired = await acquireLocked(config, previous, input)
+  else if (previous.source.type === 'git' && input.refresh?.has(config.name)) {
+    acquired = await acquirePluginSource(config, input.context)
+    if (acquired.resolved !== previous.resolved) [action, reason] = [LOCK_ACTIONS.RELOCK, 'ref moved']
+  } else if (previous.source.type === 'git') acquired = await acquireLocked(config, previous, input)
   else {
     acquired = await acquirePluginSource(config, input.context)
     if (hashPluginFiles(acquired.files) !== previous.contentHash)

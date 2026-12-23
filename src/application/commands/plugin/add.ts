@@ -25,8 +25,8 @@ export async function runPluginAdd(name: string, options: PluginAddOptions): Pro
       command: 'plugin add',
       plugin: name,
       confirm: M.add.confirm(name, configDisplayPath()),
-      done: M.add.done(name, configDisplayPath()),
-      edit: () => {
+      done: () => M.add.done(name, configDisplayPath()),
+      edit: async () => {
         const plugin = pluginEntry(name, options, io.resolveProjectRoot())
         return {
           config: (config) => withPlugin(config, plugin),

@@ -4,6 +4,8 @@ import {runPluginAdd} from './add'
 import {runPlugin, runPluginValidate} from './handler'
 import {runPluginList} from './list'
 import {PLUGIN_MESSAGES as M} from './messages'
+import {runPluginRemove} from './remove'
+import {runPluginUpdate} from './update'
 
 const changeOptions = [
   {flags: '--dry-run', description: M.dryRunOption, defaultValue: false},
@@ -35,6 +37,18 @@ export const pluginCommand: CommandDefinition = {
       description: M.list.description,
       options: [{flags: '--json', description: M.jsonOption, defaultValue: false}],
       action: runPluginList,
+    },
+    {
+      name: 'remove <name>',
+      description: M.remove.description,
+      options: changeOptions,
+      action: runPluginRemove,
+    },
+    {
+      name: 'update [name]',
+      description: M.update.description,
+      options: [{flags: '--force', description: M.forceOption, defaultValue: false}, ...changeOptions],
+      action: runPluginUpdate,
     },
     {
       name: 'validate [path]',

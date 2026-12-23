@@ -216,6 +216,15 @@ deletes the rule files whatever `keep_local` says.
 A forge-owned key you edited by hand belongs to you: sync blocks with a drift error unless you pass `--force` (the
 plan lists what `--force` overrode), and `forge uninstall` keeps the key and warns, naming it.
 
+From the command line, `forge plugin update [name]` resolves the git `ref` of the named plugin (with no name: of every
+plugin in the config) again and relocks each one whose ref moved to its new SHA, which a plain sync never does; a
+`local` plugin relocks when its content changed, as on sync. It prints `<name> is up to date` when nothing moved, and
+in `--json` lists the relocked plugins in `updated`. `forge plugin remove <name>` deletes the entry and syncs, with
+the effects above. Both work like `forge plugin add`: plan, confirmation (`--yes`, `--dry-run`, `--json`), cancel
+exits 1, one transaction with the config edit, and on `--global` the Droid and Codex activation steps. `update` takes
+`--force`; `remove` does not need it. A name not in the config fails with `PluginNotFound`, and a plugin forge
+generates (the guardian) with `GeneratedPlugin`.
+
 ## Native plugin sources
 
 Forge also reads plugins written for Droid or Claude Code in their own layout, from `local` and `git` sources
