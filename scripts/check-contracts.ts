@@ -12,6 +12,7 @@ import {
   LANE_BUDGET_MS,
   laneJobEnv,
   pluginLoadCheckJobs,
+  pluginLoadCheckRunners,
   validationLanes,
 } from './validation-lanes'
 
@@ -143,19 +144,23 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
   type MatrixRow = {lane: string; os?: string; harness?: string; scope?: string; fixture?: string; checks?: string[]}
   const matrix: MatrixRow[] = ci.jobs?.lanes?.strategy?.matrix?.include ?? []
   const rowsOf = (id: string) => matrix.filter((row) => row.lane === id)
-  // The load check is one lane with one matrix row per job (harness, scope, fixture); every other lane is one row.
-  const rowCount = (id: string) => (id === 'plugin-load-check' ? pluginLoadCheckJobs.length : 1)
+  // The load check is one lane with one matrix row per job (harness, scope, fixture) and runner; every other lane is
+  // one row.
+  const rowCount = (id: string) =>
+    id === 'plugin-load-check' ? pluginLoadCheckJobs.length * pluginLoadCheckRunners.length : 1
   require(matrix.length === required.reduce((sum, id) => sum + rowCount(id), 0) &&
     required.every((id) => rowsOf(id).length === rowCount(id)) &&
-    pluginLoadCheckJobs.every(
-      (job) =>
-        rowsOf('plugin-load-check').filter(
-          (row) =>
-            row.harness === job.harness &&
-            row.scope === job.scope &&
-            row.fixture === ('fixture' in job ? job.fixture : undefined) &&
-            row.os === 'ubuntu-latest',
-        ).length === 1,
+    pluginLoadCheckJobs.every((job) =>
+      pluginLoadCheckRunners.every(
+        (os) =>
+          rowsOf('plugin-load-check').filter(
+            (row) =>
+              row.harness === job.harness &&
+              row.scope === job.scope &&
+              row.fixture === ('fixture' in job ? job.fixture : undefined) &&
+              row.os === os,
+          ).length === 1,
+      ),
     ), 'Workflow matrix differs from registry')
   require(matrix.find((row: {lane: string}) => row.lane === 'native-windows')?.os === 'windows-latest' &&
     matrix.find((row: {lane: string}) => row.lane === 'native-macos')?.os ===

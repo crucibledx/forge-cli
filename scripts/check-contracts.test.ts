@@ -1,7 +1,7 @@
 import {expect, it} from 'bun:test'
 
 import {contractInputs, validateContracts} from './check-contracts'
-import {validationLanes} from './validation-lanes'
+import {pluginLoadCheckJobs, validationLanes} from './validation-lanes'
 
 it.each(validationLanes.flatMap((lane) => lane.checks.map((check) => [lane.id, check.id])))(
   'AC-25 mandatory %s/%s cannot disappear from the execution registry',
@@ -151,10 +151,16 @@ const workflowDrift: Record<string, [string, (ci: ReturnType<typeof contractInpu
     },
   ],
 }
-type MatrixRow = {lane: string; os: string; harness?: string; scope?: string}
-const loadCheckRow = (ci: ReturnType<typeof contractInputs>['ci'], harness: string, scope: string): MatrixRow =>
+type MatrixRow = {lane: string; os: string; harness?: string; scope?: string; fixture?: string}
+const loadCheckRow = (
+  ci: ReturnType<typeof contractInputs>['ci'],
+  harness: string,
+  scope: string,
+  os = 'ubuntu-latest',
+): MatrixRow =>
   ci.jobs.lanes.strategy.matrix.include.find(
-    (row: MatrixRow) => row.lane === 'plugin-load-check' && row.harness === harness && row.scope === scope,
+    (row: MatrixRow) =>
+      row.lane === 'plugin-load-check' && row.harness === harness && row.scope === scope && row.os === os,
   )
 const loadCheckDrift: Record<string, [string, (ci: ReturnType<typeof contractInputs>['ci']) => void]> = {
   'load-check-job-missing': [
@@ -219,12 +225,49 @@ const loadCheckDrift: Record<string, [string, (ci: ReturnType<typeof contractInp
     },
   ],
 }
+const runnerDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) => void> = {
+  'macos-row-missing': (ci) => {
+    const include = ci.jobs.lanes.strategy.matrix.include
+    include.splice(include.indexOf(loadCheckRow(ci, 'droid', 'project', 'macos-15-intel')), 1)
+  },
+  'windows-row-moved-to-linux': (ci) => {
+    loadCheckRow(ci, 'claude-code', 'user', 'windows-latest').os = 'ubuntu-latest'
+  },
+  'windows-row-duplicated': (ci) => {
+    loadCheckRow(ci, 'droid', 'project', 'windows-latest').scope = 'user'
+  },
+  'linux-row-moved-to-macos': (ci) => {
+    loadCheckRow(ci, 'droid', 'user').os = 'macos-15-intel'
+  },
+}
 it.each(Object.keys(loadCheckDrift))('0004-AC-1,2 rejects plugin load check drift: %s', (kind) => {
   const original = contractInputs()
   const input = {...original, ci: structuredClone(original.ci)}
   const [message, mutate] = loadCheckDrift[kind]
   mutate(input.ci)
   expect(validateContracts(input)).toContain(message)
+})
+it.each(Object.keys(runnerDrift))('0008-AC-32 rejects load-check runner drift: %s', (kind) => {
+  const original = contractInputs()
+  const input = {...original, ci: structuredClone(original.ci)}
+  runnerDrift[kind](input.ci)
+  expect(validateContracts(input)).toContain('Workflow matrix differs from registry')
+})
+it('0008-AC-32 the workflow runs every load-check job once on each runner', () => {
+  const rows = contractInputs().ci.jobs.lanes.strategy.matrix.include.filter(
+    (row: MatrixRow) => row.lane === 'plugin-load-check',
+  )
+  for (const os of ['ubuntu-latest', 'macos-15-intel', 'windows-latest']) {
+    const jobs = rows
+      .filter((row: MatrixRow) => row.os === os)
+      .map(({harness, scope, fixture}: MatrixRow) => ({
+        harness,
+        scope,
+        ...(fixture ? {fixture} : {}),
+      }))
+    expect(jobs).toEqual([...pluginLoadCheckJobs])
+  }
+  expect(rows).toHaveLength(pluginLoadCheckJobs.length * 3)
 })
 it.each(Object.keys(workflowDrift))('AC-25,27,32 rejects workflow drift: %s', (kind) => {
   const original = contractInputs()

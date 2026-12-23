@@ -1,5 +1,5 @@
 import {existsSync, readdirSync} from 'node:fs'
-import {chmod, cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
+import {cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
 import {delimiter, dirname, join, resolve} from 'node:path'
 
 import {z} from 'zod'
@@ -21,6 +21,8 @@ import {
   diagnostic,
   DROID_VERSION,
   droidCli,
+  droidPackage,
+  installedCli,
   parseEvents,
   run,
   type RunResult,
@@ -61,7 +63,8 @@ import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
  * (spec 0007 AC-12). LOAD_CHECK_FIXTURE=cli-activation sets `plugin_activation: cli` and checks that forge installs
  * cover-all with the real droid CLI (spec 0003 AC-35). LOAD_CHECK_FIXTURE=codex-target installs the pinned Codex CLI
  * and checks that forge installs codex-target, and then native-codex, through it (spec 0008 AC-22).
- * POSIX only (the lane runs on ubuntu-latest): shell-form hooks run through `sh -c`, and Droid's rule hook needs node.
+ * Every job runs on Linux, macOS and Windows (spec 0008 §8). Shell-form hooks run through `sh -c` where `sh` exists;
+ * the generated rule hook, which the check requires, is argument-form and needs node.
  */
 
 /** The harnesses forge delivers to through settings keys; Codex's job has its own flow. */
@@ -387,6 +390,8 @@ interface Context {
   binary: string
   project: string
   home: string
+  /** The sandbox root, outside HOME: CLIs installed with `bun add` go in a directory under it. */
+  root: string
   env: Record<string, string>
   cliEnv: Record<string, string>
   deadline: number
@@ -662,24 +667,6 @@ async function claudeValidate(ctx: Context, tree: string) {
   )
 }
 
-/** A `droid` executable for forge to find on PATH: the pinned CLI, sharing the sandbox's package cache. */
-async function droidOnPath(ctx: Context): Promise<string> {
-  const bin = join(ctx.home, 'bin')
-  const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
-  await Bun.write(
-    join(bin, 'droid'),
-    [
-      '#!/bin/sh',
-      `BUN_INSTALL_CACHE_DIR=${quote(ctx.cliEnv.BUN_INSTALL_CACHE_DIR)}`,
-      'export BUN_INSTALL_CACHE_DIR',
-      `exec ${droidCli.map(quote).join(' ')} "$@"`,
-      '',
-    ].join('\n'),
-  )
-  await chmod(join(bin, 'droid'), 0o755)
-  return bin
-}
-
 /**
  * Spec 0003 AC-35: with `plugin_activation: cli`, a user sync installs the plugin with the real droid CLI, no login
  * needed, so Droid lists it without the logged-in session settings-only delivery waits for; the next sync has nothing
@@ -689,7 +676,10 @@ async function cliActivationIn(ctx: Context): Promise<string> {
   const where = paths(ctx.job, ctx.project, ctx.home)
   const {plugin} = ctx.fixture
   const id = pluginId(plugin)
-  const env = {...ctx.env, PATH: [await droidOnPath(ctx), ctx.env.PATH].filter(Boolean).join(delimiter)}
+  // forge runs this `droid`; the job's own listing keeps using droidCli, like every other Droid job.
+  const bin = await installExact(ctx, 'droid', droidPackage, DROID_VERSION, join(ctx.root, 'droid-cli'))
+  if (!bin) return 'not reached (droid did not install)'
+  const env = {...ctx.env, PATH: [bin, ctx.env.PATH].filter(Boolean).join(delimiter)}
   const sync = (label: string, extra: string[] = []) =>
     exec(ctx, label, [ctx.binary, ...where.sync, ...extra], env, 240000)
   const droidList = (label: string) =>
@@ -754,27 +744,26 @@ interface CodexContext extends Omit<Context, 'job' | 'fixture'> {
   installDir: string
 }
 
-/** `bun add --exact` the pinned Codex into the sandbox; returns its `.bin` directory, or undefined after a failed check. */
-async function installCodex(ctx: CodexContext): Promise<string | undefined> {
-  await Bun.write(join(ctx.installDir, 'package.json'), '{"name": "codex-cli-sandbox", "private": true}\n')
-  const add = await exec(
-    ctx,
-    'install codex',
-    ['bun', 'add', '--exact', codexPackage],
-    ctx.cliEnv,
-    240000,
-    ctx.installDir,
-  )
-  ctx.checks.push(check(`bun add --exact ${codexPackage} succeeds`, succeeded(add), diagnostic(add)))
+/** `bun add --exact` a pinned CLI into `dir`; returns its `.bin` directory, or undefined after a failed check. */
+async function installExact(
+  ctx: Pick<Context, 'project' | 'deadline' | 'transcript' | 'checks' | 'cliEnv'>,
+  name: 'codex' | 'droid',
+  pkg: string,
+  pinned: string,
+  dir: string,
+): Promise<string | undefined> {
+  await Bun.write(join(dir, 'package.json'), `{"name": "${name}-cli-sandbox", "private": true}\n`)
+  const add = await exec(ctx, `install ${name}`, ['bun', 'add', '--exact', pkg], ctx.cliEnv, 240000, dir)
+  ctx.checks.push(check(`bun add --exact ${pkg} succeeds`, succeeded(add), diagnostic(add)))
   if (!succeeded(add)) return undefined
-  const [cli] = codexCli(ctx.installDir)
+  const cli = installedCli(dir, name)
   const version = await exec(ctx, 'harness version', [cli, '--version'], ctx.cliEnv, 60000)
-  const reported = version.stdout.trim().split(/\s/)[1] ?? ''
-  console.log(`harness version: codex ${reported || '(none)'} (pinned ${CODEX_VERSION})`)
-  ctx.checks.push(check(`codex --version is ${CODEX_VERSION}`, succeeded(version) && reported === CODEX_VERSION))
+  // `codex-cli 0.179.0`, `1.27.0`: the version is the last word.
+  const reported = version.stdout.trim().split(/\s/).at(-1) ?? ''
+  console.log(`harness version: ${name} ${reported || '(none)'} (pinned ${pinned})`)
+  ctx.checks.push(check(`${name} --version is ${pinned}`, succeeded(version) && reported === pinned))
   return dirname(cli)
 }
-
 const codexConfig = (sources: Record<string, string>) =>
   [
     'version: "1"',
@@ -803,7 +792,7 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   const codexHome = join(ctx.home, '.codex')
   const root = join(ctx.home, CODEX_ROOT)
   await mkdir(codexHome, {recursive: true})
-  const bin = await installCodex(ctx)
+  const bin = await installExact(ctx, 'codex', codexPackage, CODEX_VERSION, ctx.installDir)
   if (!bin) return 'not reached (codex did not install)'
   const [cli] = codexCli(ctx.installDir)
   const env = {...ctx.env, CODEX_HOME: codexHome, PATH: [bin, ctx.env.PATH].filter(Boolean).join(delimiter)}
@@ -1008,6 +997,7 @@ export async function loadCheck(
       binary,
       project: await realpath(sandbox.project),
       home: await realpath(env.HOME),
+      root: await realpath(sandbox.root),
       env,
       // Package caches stay inside the sandbox, so each run fetches exactly the pinned versions.
       cliEnv: {
