@@ -119,6 +119,7 @@ export async function runSyncWithDependencies(
     let context = await service.buildContext(boundary.root)
     config = context.projectConfig ?? undefined
     if (!config) throw new CommandError(M.errors.noConfig, M.errors.noConfigHint)
+    const configured = Boolean(config.plugins?.length)
     if (hooks.config) {
       config = hooks.config(config)
       context = {...context, projectConfig: config}
@@ -126,8 +127,9 @@ export async function runSyncWithDependencies(
     if (context.ignoredConfigKeys?.length)
       renderer.renderWarning(SHARED_MESSAGES.ignoredConfigKeys(context.ignoredConfigKeys))
     const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
-    // A previous plugin install makes an empty config valid: this run removes what the install left.
-    validateConfig(config, true, await pluginInstallExists(boundary.root, scope))
+    // A previous plugin install makes an empty config valid: this run removes what the install left. So does an
+    // edit that removed the last entry, even one that never installed: the run still has to write the config.
+    validateConfig(config, true, configured || (await pluginInstallExists(boundary.root, scope)))
     validatePluginScopes(config.plugins ?? [], scope)
     const enabled = new Set(config.harnesses.filter((harness) => harness.enabled).map((harness) => harness.id))
     const definitions = [...enabled].map(getHarness)

@@ -101,6 +101,29 @@ describe('forge plugin remove (spec 0003 §7)', () => {
   )
 
   it(
+    '0003-AC-19: removes a hand-written entry that never installed, and one whose first sync failed',
+    async () => {
+      for (const path of ['plugins/hello', 'plugins/missing']) {
+        const dir = getDir()
+        await writeConfig(dir, `${CONFIG}plugins:\n  - name: hello\n    source: {type: local, path: ${path}}\n`)
+        await writeSourceTree(join(dir, 'plugins', 'hello'), {
+          'plugin.json': pluginManifest('hello', '1.0.0'),
+          skills: {hello: {'SKILL.md': '---\nname: hello\ndescription: Say hello.\n---\n\nHello\n'}},
+        })
+        if (path === 'plugins/missing') expect((await runSync(dir)).exitCode).toBe(1)
+        expect(existsSync(join(dir, LOCK))).toBe(false)
+        const result = await plugin(dir, ['remove', 'hello', '--yes', '--json'])
+        expect(json(result.output)).toMatchObject({command: 'plugin remove', applied: true, error: null})
+        expect(result.exitCode).toBe(0)
+        const text = await readFile(configFilePath(dir), 'utf8')
+        expect(text).toContain('# team config, keep this comment')
+        expect(text).not.toContain('name: hello')
+      }
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
     '0005-AC-16: remove and update refuse a generated plugin with GeneratedPlugin',
     async () => {
       const {dir, config} = await setup()
@@ -185,6 +208,23 @@ describe('forge plugin update (spec 0003 §7)', () => {
       const missing = await plugin(dir, ['update', 'nope', '--yes'])
       expect(missing.exitCode).toBe(1)
       expect(missing.output).toContain('Plugin "nope" is not in .crucible/forge.config.yaml (PluginNotFound)')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    '0003-AC-19: a name not in the config fails with PluginNotFound before any source is fetched',
+    async () => {
+      const unavailable = `${CONFIG.replace('sources: []\n', 'sources:\n  - name: gone\n    type: local\n    path: ./missing/\n')}plugins:\n  - name: hello\n    source: {type: local, path: plugins/hello}\n`
+      for (const config of [CONFIG, unavailable]) {
+        const dir = getDir()
+        await writeConfig(dir, config)
+        const result = await plugin(dir, ['update', 'nope', '--yes', '--json'])
+        expect(result.exitCode).toBe(1)
+        expect(json(result.output).error.message).toBe(
+          'Plugin "nope" is not in .crucible/forge.config.yaml (PluginNotFound)',
+        )
+      }
     },
     TIMEOUT_MS,
   )

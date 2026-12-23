@@ -23,11 +23,12 @@ export async function runPluginUpdate(name: string | undefined, options: PluginC
       edit: async () => {
         if (name !== undefined) await refuseGenerated(name, 'update')
         return {
-          refresh: (config) => {
-            if (name === undefined) return new Set((config.plugins ?? []).map((entry) => entry.name))
-            requirePlugin(config, name)
-            return new Set([name])
+          // Checked before validation and acquisition, so a missing name never waits on or fails at a source.
+          config: (config) => {
+            if (name !== undefined) requirePlugin(config, name)
+            return config
           },
+          refresh: (config) => new Set(name === undefined ? (config.plugins ?? []).map((entry) => entry.name) : [name]),
         }
       },
       result: (run) => ({updated: updated(run)}),
