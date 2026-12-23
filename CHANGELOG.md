@@ -5,6 +5,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.10.0] — 2026-12-23
+
+Codex and plugin commands release: forge delivers user plugins to Codex and installs them with the codex CLI, and
+`forge plugin add`, `remove`, `update` and `list` change and show plugins without hand edits to the config. See
+[Plugin delivery](https://github.com/crucibledx/forge-cli/blob/main/docs/plugins.md).
+
+### Added
+
+- **Codex as a delivery target** — the built-in `codex` harness receives user-scope plugins from `forge sync --global`; project plugins are never delivered to Codex (`user-scope-only`). Forge emits each plugin in Codex's `.codex-plugin/` layout: skills, commands and assets are copied byte for byte, agents, rules, output styles, LSP and settings are left out with one line each, every command Codex would skip is reported, and hooks get targeted edits. A plugin already in Codex's layout passes through unchanged apart from its name and version. MCP servers are converted to Codex's `.mcp.json` keys, with every loss reported. The plugins are listed in a Codex-only marketplace root, `~/.crucible/forge/marketplaces/codex/`, which Droid and Claude Code never read. `forge compile --harness codex` says compile is not supported for Codex yet.
+- **Codex activation** — after each committed `forge sync --global` with Codex enabled, forge registers that root and installs, updates and removes the plugins with the codex CLI (`codex plugin marketplace add|remove`, `codex plugin add|remove`). It reads `$CODEX_HOME/config.toml` but never writes it. The dry run lists the commands without running any; a failed or skipped command is a warning and the next sync retries. A plugin disabled in Codex is left disabled. `forge uninstall --global` removes what forge installed and prints any command left to run by hand. `forge status` shows each Codex plugin as installed or disabled, and `forge init --global` offers Codex. Checked against the real Codex 0.179.0.
+- **`forge plugin add`** — `forge plugin add <name> --source local:<path>|git:<url>` (with `--path`, `--ref` and `--scope`) adds the entry to the scope's config, keeping its comments and key order, and locks and installs the plugin in the same transaction as the config edit: a failure, rollback or cancel leaves the config unchanged. Every plugin change command takes `--dry-run`, asks before it writes (`--yes` answers, and is required without a terminal or with `--json`) and prints one JSON result with `--json`. The repo-root `SKILL.md` describes this workflow for agents.
+- **`forge plugin remove` and `forge plugin update`** — `remove <name>` deletes the entry with its settings keys, files, lock entry and every cached version. `update [name]` resolves the git `ref` of one plugin, or of every plugin, again and relocks each ref that moved upstream, which `forge sync` never does. Both refuse the generated compile guardian (`GeneratedPlugin`) and a name that is not in the config (`PluginNotFound`) without writing anything.
+- **`forge plugin list`** — lists the scope's locked plugins with their version, source, per-harness id, version and installed state, drift, and the lock's `variants`; with `--json`, as one JSON result with credentials redacted. It only reads.
+
+### Changed
+
+- **Recompiled plugins** — the compiler version is now 10, so the first sync after upgrading recompiles and relocks the plugins it delivers.
+
+### Fixed
+
+- **Forge-owned settings keys** — `forge sync` and its dry run list each forge-owned settings key they add, replace or remove, under `Forge-owned settings:`, instead of rewriting them silently.
+- **Source lines in sync output** — a dry run with no sources says `No sources configured; would sync plugins only.` instead of printing an empty `Would sync from:`, and the acquisition line reads `Acquired "<src>": N target(s) resolved.` instead of saying targets already in sync were not yet installed.
+- **Files a source drops under `keep_local`** — with `keep_local: true`, a file forge wrote that its source no longer delivers is kept and still tracked, and sync and its dry run now say so: `(removed from source; kept, keep_local is true)`. A file that existed before forge is released from tracking, whatever `keep_local` says, with `(removed from source; kept, it existed before forge)`. `forge status` reports such files as removed from source, also when no sources are configured.
+- **Redacted output** — in captured output and reports, a heading that ends in a credential-like label, such as `Settings keys:`, no longer hides the lines after it at the same indent. Deeper lines and list items under it stay redacted.
 ## [0.9.0] — 2026-12-18
 
 Plugin sources and activation release: forge reads plugins written for Codex, can activate user plugins in Droid

@@ -1,6 +1,6 @@
 {
   "name": "@crucibledx/forge-cli",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "One source of truth for every AI tool your team uses",
   "license": "MIT",
   "type": "module",
