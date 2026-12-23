@@ -1,4 +1,4 @@
-import {existsSync, readdirSync} from 'node:fs'
+import {appendFileSync, existsSync, readdirSync} from 'node:fs'
 import {cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
 import {dirname, join, resolve} from 'node:path'
 
@@ -39,7 +39,7 @@ import {
 } from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
 import {createTestSandbox} from './test-sandbox'
-import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
+import {LOAD_CHECK_SEQUENCE, type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
 
 /**
  * Plugin load check (spec 0004): the compiled forge binary installs the cover-all fixture as a local plugin for one
@@ -1010,6 +1010,7 @@ export async function loadCheck(
   job: PluginLoadCheckJob,
   fixture: Fixture = 'cover-all',
   forceFallback = false,
+  deadline = Infinity,
 ): Promise<LoadCheckReport> {
   const binary = resolve(repositoryRoot, process.platform === 'win32' ? 'dist/forge.exe' : 'dist/forge')
   const report: LoadCheckReport = {job, mode: 'not reached', checks: [], transcript: []}
@@ -1034,7 +1035,7 @@ export async function loadCheck(
         // A closed local port: even if a developer's keychain login were found, no model request leaves the machine.
         ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
       },
-      deadline: performance.now() + JOB_BUDGET_MS,
+      deadline: Math.min(performance.now() + JOB_BUDGET_MS, deadline),
       checks: report.checks,
       transcript: report.transcript,
     }
@@ -1069,29 +1070,109 @@ export function selectJobs(env: Record<string, string | undefined>): PluginLoadC
 
 export const passed = (report: LoadCheckReport) => report.checks.length > 0 && report.checks.every((item) => item.ok)
 
-if (import.meta.main) {
-  const fixture = (process.env.LOAD_CHECK_FIXTURE || 'cover-all') as Fixture
-  let ok = Object.hasOwn(FIXTURES, fixture)
-  if (!ok) console.error(`Unknown LOAD_CHECK_FIXTURE=${fixture}`)
-  let jobs: PluginLoadCheckJob[] = []
-  try {
-    if (ok) jobs = selectJobs(process.env)
-  } catch (error) {
-    console.error((error as Error).message)
-    ok = false
+export interface LoadCheckRun {
+  job: PluginLoadCheckJob
+  fixture: Fixture
+}
+
+/** The job's name as its matrix row shows it, without the OS. */
+export const runName = ({job, fixture}: LoadCheckRun) =>
+  `${job.harness}, ${job.scope} scope${fixture === 'cover-all' ? '' : `, ${fixture}`}`
+
+/**
+ * The runs the CI matrix env selects: `LOAD_CHECK_FIXTURE=all` is every job in `pluginLoadCheckJobs` with its own
+ * fixture (the macOS row, spec 0008 §8); any other fixture is `selectJobs` with that fixture.
+ */
+export function selectRuns(env: Record<string, string | undefined>): LoadCheckRun[] {
+  if (env.LOAD_CHECK_FIXTURE === LOAD_CHECK_SEQUENCE.fixture) {
+    if (env.LOAD_CHECK_HARNESS || env.LOAD_CHECK_SCOPE)
+      throw new Error(`LOAD_CHECK_FIXTURE=${LOAD_CHECK_SEQUENCE.fixture} runs every job; set no harness or scope`)
+    return pluginLoadCheckJobs.map((job) => ({job, fixture: 'fixture' in job ? job.fixture : PLUGIN}))
   }
-  for (const job of jobs) {
-    console.log(`== plugin load check: ${job.harness}, ${job.scope} scope, fixture ${fixture} ==`)
-    const report = await loadCheck(job, fixture, process.env.LOAD_CHECK_FORCE_FALLBACK === '1')
-    // Details of passing checks are noise in the job log; a failure prints its detail and the transcript.
-    for (const item of report.checks) console.log(JSON.stringify(item.ok ? {check: item.check, ok: true} : item))
-    if (passed(report)) {
-      console.log(`PASS ${job.harness}/${job.scope} (mode: ${report.mode})`)
+  const fixture = (env.LOAD_CHECK_FIXTURE || PLUGIN) as Fixture
+  if (!Object.hasOwn(FIXTURES, fixture)) throw new Error(`Unknown LOAD_CHECK_FIXTURE=${fixture}`)
+  return selectJobs(env).map((job) => ({job, fixture}))
+}
+
+/**
+ * No job starts after this, and none runs past it: the macOS row runs every job within the 10-minute lane budget, and
+ * a hung job must still leave every job reported by name before the runner is killed.
+ */
+export const SEQUENCE_BUDGET_MS = 8 * 60 * 1000
+
+const cell = (text: string) => text.replaceAll('|', '\\|')
+
+export interface RunDependencies {
+  check: (run: LoadCheckRun, deadline: number) => Promise<LoadCheckReport>
+  log: (line: string) => void
+  /** Appends Markdown to the job summary; each job's line is written as soon as it finishes. */
+  summary: (markdown: string) => void
+  /** Prints GitHub error annotations for failed jobs. */
+  annotate: boolean
+  now: () => number
+}
+
+/**
+ * Runs each job in turn, each on its own: a failure never stops a later job. Every job is reported by name, in the log
+ * and the summary, and the result is true only if every job passed.
+ */
+export async function runLoadChecks(runs: readonly LoadCheckRun[], deps: RunDependencies): Promise<boolean> {
+  const deadline = deps.now() + SEQUENCE_BUDGET_MS
+  const failed: string[] = []
+  deps.summary('### Plugin load check\n\n| Job | Result | Mode | Seconds |\n| --- | --- | --- | --- |\n')
+  for (const run of runs) {
+    const name = runName(run)
+    if (deps.now() >= deadline) {
+      failed.push(name)
+      deps.log(`FAIL ${name} (not started: the ${SEQUENCE_BUDGET_MS / 60000}-minute sequence budget ran out)`)
+      deps.summary(`| ${name} | FAIL | not started: the sequence budget ran out | 0 |\n`)
       continue
     }
-    ok = false
-    console.log(`FAIL ${job.harness}/${job.scope} (mode: ${report.mode})`)
-    for (const entry of report.transcript) console.log(`--- ${entry.label}\n${entry.text}`)
+    deps.log(`== plugin load check: ${name} ==`)
+    const started = deps.now()
+    const report = await deps.check(run, deadline).catch((error): LoadCheckReport => ({
+      job: run.job,
+      mode: 'not reached',
+      checks: [check('load check ran', false, String(error).slice(-TRANSCRIPT_CHARS))],
+      transcript: [],
+    }))
+    const seconds = Math.round((deps.now() - started) / 1000)
+    // Details of passing checks are noise in the job log; a failure prints its detail and the transcript.
+    for (const item of report.checks) deps.log(JSON.stringify(item.ok ? {check: item.check, ok: true} : item))
+    const ok = passed(report)
+    deps.log(`${ok ? 'PASS' : 'FAIL'} ${name} (mode: ${report.mode})`)
+    deps.summary(`| ${name} | ${ok ? 'PASS' : 'FAIL'} | ${cell(report.mode)} | ${seconds} |\n`)
+    if (ok) continue
+    failed.push(name)
+    for (const entry of report.transcript) deps.log(`--- ${entry.label}\n${entry.text}`)
   }
+  if (runs.length > 1) deps.log(`plugin load check: ${runs.length - failed.length} of ${runs.length} jobs passed`)
+  for (const name of failed) {
+    deps.log(`FAIL ${name}`)
+    if (deps.annotate)
+      deps.log(`::error title=plugin-load-check (${name})::${name} failed; see its FAIL line in the log`)
+  }
+  return failed.length === 0
+}
+
+if (import.meta.main) {
+  let runs: LoadCheckRun[] = []
+  try {
+    runs = selectRuns(process.env)
+  } catch (error) {
+    console.error((error as Error).message)
+    process.exit(1)
+  }
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY
+  const forceFallback = process.env.LOAD_CHECK_FORCE_FALLBACK === '1'
+  const ok = await runLoadChecks(runs, {
+    check: ({job, fixture}, deadline) => loadCheck(job, fixture, forceFallback, deadline),
+    log: (line) => console.log(line),
+    summary: (markdown) => {
+      if (summaryFile) appendFileSync(summaryFile, markdown)
+    },
+    annotate: process.env.GITHUB_ACTIONS === 'true',
+    now: () => performance.now(),
+  })
   process.exitCode = ok ? 0 : 1
 }

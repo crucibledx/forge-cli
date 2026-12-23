@@ -18,8 +18,14 @@ import {
   FIXTURES,
   installedCopyChecks,
   layoutChecks,
+  type LoadCheckRun,
   lockedVersion,
+  type RunDependencies,
+  runLoadChecks,
+  runName,
   selectJobs,
+  selectRuns,
+  SEQUENCE_BUDGET_MS,
   sessionChecks,
   settingsChecks,
   settingsOf,
@@ -285,5 +291,113 @@ describe('plugin load check on Windows paths (spec 0008 §8)', () => {
       PATH: '/cli/.bin:/usr/bin',
       Path: 'kept',
     })
+  })
+})
+
+describe('plugin load check sequence on macOS (spec 0008 §8)', () => {
+  const report = (run: LoadCheckRun, ok: boolean) => ({
+    job: run.job,
+    mode: 'harness (test)',
+    checks: [{check: 'loaded', ok}],
+    transcript: ok ? [] : [{label: 'session', text: 'no plugin'}],
+  })
+  const deps = (check: RunDependencies['check'], now: () => number = () => 0) => {
+    const log: string[] = []
+    const summary: string[] = []
+    return {
+      log,
+      summary,
+      deps: {
+        check,
+        now,
+        annotate: true,
+        log: (line) => log.push(line),
+        summary: (md) => summary.push(md),
+      } satisfies RunDependencies,
+    }
+  }
+
+  it('0008-AC-32 LOAD_CHECK_FIXTURE=all selects every job with its own fixture, and nothing else does', () => {
+    const runs = selectRuns({LOAD_CHECK_FIXTURE: 'all'})
+    expect(runs.map(({job}) => job)).toEqual([...pluginLoadCheckJobs])
+    expect(runs.map(runName)).toEqual([
+      'claude-code, user scope',
+      'claude-code, project scope',
+      'droid, user scope',
+      'droid, project scope',
+      'claude-code, project scope, crucible-loop',
+      'droid, project scope, crucible-loop',
+      'claude-code, project scope, native-codex',
+      'droid, project scope, native-codex',
+      'droid, user scope, cli-activation',
+      'codex, user scope, codex-target',
+    ])
+    expect(() => selectRuns({LOAD_CHECK_FIXTURE: 'all', LOAD_CHECK_HARNESS: 'droid'})).toThrow(
+      'set no harness or scope',
+    )
+    expect(() => selectRuns({LOAD_CHECK_FIXTURE: 'every'})).toThrow('Unknown LOAD_CHECK_FIXTURE=every')
+    expect(selectRuns({LOAD_CHECK_FIXTURE: 'cli-activation'})).toEqual([
+      {job: {harness: 'droid', scope: 'user', fixture: 'cli-activation'}, fixture: 'cli-activation'},
+    ])
+  })
+
+  it('0008-AC-32 runs every job after a failure, reports each by name and fails if any failed', async () => {
+    const runs = selectRuns({LOAD_CHECK_FIXTURE: 'all'})
+    const ran: string[] = []
+    const {
+      log,
+      summary,
+      deps: run,
+    } = deps(async (item) => {
+      ran.push(runName(item))
+      if (item.job.harness === 'codex') throw new Error('sandbox setup failed')
+      return report(item, runName(item) !== 'droid, user scope')
+    })
+    expect(await runLoadChecks(runs, run)).toBe(false)
+    expect(ran).toEqual(runs.map(runName))
+    for (const name of runs.map(runName)) {
+      const failed = name === 'droid, user scope' || name.startsWith('codex')
+      expect(log).toContain(
+        `${failed ? 'FAIL' : 'PASS'} ${name} (mode: ${failed && name.startsWith('codex') ? 'not reached' : 'harness (test)'})`,
+      )
+      expect(summary.some((line) => line.startsWith(`| ${name} | ${failed ? 'FAIL' : 'PASS'} |`))).toBe(true)
+    }
+    expect(log).toContain('plugin load check: 8 of 10 jobs passed')
+    expect(log.filter((line) => line.startsWith('::error'))).toEqual([
+      '::error title=plugin-load-check (droid, user scope)::droid, user scope failed; see its FAIL line in the log',
+      '::error title=plugin-load-check (codex, user scope, codex-target)::codex, user scope, codex-target failed; see its FAIL line in the log',
+    ])
+    const passing = deps(async (item) => report(item, true))
+    expect(await runLoadChecks(runs, passing.deps)).toBe(true)
+    expect(passing.log.filter((line) => line.startsWith('::error'))).toEqual([])
+  })
+
+  it('0008-AC-32 starts no job after the sequence budget, and reports the rest as failed by name', async () => {
+    const runs = selectRuns({LOAD_CHECK_FIXTURE: 'all'}).slice(0, 3)
+    let clock = 0
+    const deadlines: number[] = []
+    const {
+      log,
+      summary,
+      deps: run,
+    } = deps(
+      async (item, deadline) => {
+        deadlines.push(deadline)
+        clock += SEQUENCE_BUDGET_MS
+        return report(item, true)
+      },
+      () => clock,
+    )
+    expect(await runLoadChecks(runs, run)).toBe(false)
+    expect(deadlines).toEqual([SEQUENCE_BUDGET_MS])
+    expect(log).toContain('FAIL claude-code, project scope (not started: the 8-minute sequence budget ran out)')
+    expect(log).toContain('FAIL droid, user scope (not started: the 8-minute sequence budget ran out)')
+    expect(summary.filter((line) => line.includes('not started'))).toHaveLength(2)
+  })
+  it('escapes a pipe in a mode so the job summary table keeps its columns', async () => {
+    const [run] = selectRuns({})
+    const {summary, deps: d} = deps(async (item) => ({...report(item, true), mode: 'fallback (a | b)'}))
+    expect(await runLoadChecks([run], d)).toBe(true)
+    expect(summary.at(-1)).toBe('| claude-code, user scope | PASS | fallback (a \\| b) | 0 |\n')
   })
 })

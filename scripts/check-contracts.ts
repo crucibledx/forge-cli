@@ -13,6 +13,7 @@ import {
   INTEL_SMOKE_JOB,
   LANE_BUDGET_MS,
   laneJobEnv,
+  LOAD_CHECK_SEQUENCE,
   pluginLoadCheckJobs,
   pluginLoadCheckRunners,
   validationLanes,
@@ -146,14 +147,15 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
   type MatrixRow = {lane: string; os?: string; harness?: string; scope?: string; fixture?: string; checks?: string[]}
   const matrix: MatrixRow[] = ci.jobs?.lanes?.strategy?.matrix?.include ?? []
   const rowsOf = (id: string) => matrix.filter((row) => row.lane === id)
-  // The load check is one lane with one matrix row per job (harness, scope, fixture) and runner; every other lane is
-  // one row.
-  const rowCount = (id: string) =>
-    id === 'plugin-load-check' ? pluginLoadCheckJobs.length * pluginLoadCheckRunners.length : 1
+  // The load check is one lane with one matrix row per job (harness, scope, fixture) and runner, except on the sequence
+  // runner, where one row runs every job; every other lane is one row.
+  const rowRunners = pluginLoadCheckRunners.filter((os) => os !== LOAD_CHECK_SEQUENCE.os)
+  const rowCount = (id: string) => (id === 'plugin-load-check' ? pluginLoadCheckJobs.length * rowRunners.length + 1 : 1)
+  const sequenceRows = rowsOf('plugin-load-check').filter((row) => row.os === LOAD_CHECK_SEQUENCE.os)
   require(matrix.length === required.reduce((sum, id) => sum + rowCount(id), 0) &&
     required.every((id) => rowsOf(id).length === rowCount(id)) &&
     pluginLoadCheckJobs.every((job) =>
-      pluginLoadCheckRunners.every(
+      rowRunners.every(
         (os) =>
           rowsOf('plugin-load-check').filter(
             (row) =>
@@ -163,6 +165,10 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
               row.os === os,
           ).length === 1,
       ),
+    ) &&
+    sequenceRows.length === 1 &&
+    sequenceRows.every(
+      (row) => row.fixture === LOAD_CHECK_SEQUENCE.fixture && row.harness === undefined && row.scope === undefined,
     ), 'Workflow matrix differs from registry')
   require(matrix.find((row: {lane: string}) => row.lane === 'native-windows')?.os === 'windows-latest' &&
     matrix.find((row: {lane: string}) => row.lane === 'native-macos')?.os ===

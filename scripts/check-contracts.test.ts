@@ -225,10 +225,26 @@ const loadCheckDrift: Record<string, [string, (ci: ReturnType<typeof contractInp
     },
   ],
 }
+const sequenceRow = (ci: ReturnType<typeof contractInputs>['ci']): MatrixRow =>
+  ci.jobs.lanes.strategy.matrix.include.find(
+    (row: MatrixRow) => row.lane === 'plugin-load-check' && row.os === 'macos-15',
+  )
 const runnerDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) => void> = {
   'macos-row-missing': (ci) => {
     const include = ci.jobs.lanes.strategy.matrix.include
-    include.splice(include.indexOf(loadCheckRow(ci, 'droid', 'project', 'macos-15')), 1)
+    include.splice(include.indexOf(sequenceRow(ci)), 1)
+  },
+  'macos-row-duplicated': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.push(structuredClone(sequenceRow(ci)))
+  },
+  'macos-row-runs-one-job': (ci) => {
+    Object.assign(sequenceRow(ci), {harness: 'droid', scope: 'user', fixture: 'cli-activation'})
+  },
+  'macos-row-runs-cover-all-only': (ci) => {
+    delete sequenceRow(ci).fixture
+  },
+  'macos-row-per-job-added': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.push({...structuredClone(loadCheckRow(ci, 'droid', 'user')), os: 'macos-15'})
   },
   'windows-row-moved-to-linux': (ci) => {
     loadCheckRow(ci, 'claude-code', 'user', 'windows-latest').os = 'ubuntu-latest'
@@ -253,11 +269,11 @@ it.each(Object.keys(runnerDrift))('0008-AC-32 rejects load-check runner drift: %
   runnerDrift[kind](input.ci)
   expect(validateContracts(input)).toContain('Workflow matrix differs from registry')
 })
-it('0008-AC-32 the workflow runs every load-check job once on each runner', () => {
+it('0008-AC-32 the workflow runs every load-check job once per Linux and Windows row and once in the macOS row', () => {
   const rows = contractInputs().ci.jobs.lanes.strategy.matrix.include.filter(
     (row: MatrixRow) => row.lane === 'plugin-load-check',
   )
-  for (const os of ['ubuntu-latest', 'macos-15', 'windows-latest']) {
+  for (const os of ['ubuntu-latest', 'windows-latest']) {
     const jobs = rows
       .filter((row: MatrixRow) => row.os === os)
       .map(({harness, scope, fixture}: MatrixRow) => ({
@@ -267,7 +283,10 @@ it('0008-AC-32 the workflow runs every load-check job once on each runner', () =
       }))
     expect(jobs).toEqual([...pluginLoadCheckJobs])
   }
-  expect(rows).toHaveLength(pluginLoadCheckJobs.length * 3)
+  expect(rows.filter((row: MatrixRow) => row.os === 'macos-15')).toEqual([
+    {lane: 'plugin-load-check', os: 'macos-15', fixture: 'all', checks: ['build', 'test:plugin-load-check']},
+  ])
+  expect(rows).toHaveLength(pluginLoadCheckJobs.length * 2 + 1)
 })
 it.each(Object.keys(workflowDrift))('AC-25,27,32 rejects workflow drift: %s', (kind) => {
   const original = contractInputs()

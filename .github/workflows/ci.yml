@@ -15,8 +15,8 @@ permissions:
 
 jobs:
   lanes:
-    # Linux load-check rows keep their names; macOS and Windows rows append the OS (spec 0008 §8).
-    name: ${{ matrix.harness && format('{0} ({1}, {2} scope{3}{4})', matrix.lane, matrix.harness, matrix.scope, matrix.fixture && format(', {0}', matrix.fixture) || '', matrix.os == 'macos-15' && ', macos' || matrix.os == 'windows-latest' && ', windows' || '') || matrix.lane }}
+    # Linux load-check rows keep their names and Windows rows append the OS; one macOS row runs every job (spec 0008 §8).
+    name: ${{ matrix.fixture == 'all' && format('{0} (all jobs, macos)', matrix.lane) || matrix.harness && format('{0} ({1}, {2} scope{3}{4})', matrix.lane, matrix.harness, matrix.scope, matrix.fixture && format(', {0}', matrix.fixture) || '', matrix.os == 'windows-latest' && ', windows' || '') || matrix.lane }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     # Selects the plugin-load-check job; empty for every other lane. No lane receives secrets or auth env.
@@ -122,77 +122,7 @@ jobs:
           - {
               lane: plugin-load-check,
               os: macos-15,
-              harness: claude-code,
-              scope: user,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: claude-code,
-              scope: project,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: droid,
-              scope: user,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: droid,
-              scope: project,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: claude-code,
-              scope: project,
-              fixture: crucible-loop,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: droid,
-              scope: project,
-              fixture: crucible-loop,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: claude-code,
-              scope: project,
-              fixture: native-codex,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: droid,
-              scope: project,
-              fixture: native-codex,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: droid,
-              scope: user,
-              fixture: cli-activation,
-              checks: ['build', 'test:plugin-load-check'],
-            }
-          - {
-              lane: plugin-load-check,
-              os: macos-15,
-              harness: codex,
-              scope: user,
-              fixture: codex-target,
+              fixture: all,
               checks: ['build', 'test:plugin-load-check'],
             }
           - {

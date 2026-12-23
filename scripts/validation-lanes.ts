@@ -205,8 +205,8 @@ export const validationLanes: readonly ValidationLane[] = [
  * One plugin-load-check job per v0.8 plugin harness and scope with the cover-all fixture (spec 0004), one per
  * harness with the crucible-loop fixture (spec 0006 AC-14) and with the native-codex fixture (spec 0007 AC-12), and
  * one Droid user-scope job for CLI activation (spec 0003 AC-35) and one Codex user-scope job where the real codex CLI
- * installs the codex-target fixture (spec 0008 AC-22). Each runs once per runner in `pluginLoadCheckRunners`, as its
- * own CI matrix row (spec 0008 §8).
+ * installs the codex-target fixture (spec 0008 AC-22). Each runs once per runner in `pluginLoadCheckRunners`: as its
+ * own CI matrix row, except on the `LOAD_CHECK_SEQUENCE` runner (spec 0008 §8).
  */
 export const pluginLoadCheckJobs = [
   {harness: 'claude-code', scope: 'user'},
@@ -223,6 +223,11 @@ export const pluginLoadCheckJobs = [
 export type PluginLoadCheckJob = (typeof pluginLoadCheckJobs)[number]
 /** The hosted runners every plugin-load-check job runs on: the native lanes' images plus Linux. */
 export const pluginLoadCheckRunners = ['ubuntu-latest', 'macos-15', 'windows-latest'] as const
+/**
+ * On macOS one matrix row runs every load-check job in sequence (`LOAD_CHECK_FIXTURE=all`): GitHub cannot reliably
+ * provide a `macos-15` runner per job (spec 0008 §8).
+ */
+export const LOAD_CHECK_SEQUENCE = {os: 'macos-15', fixture: 'all'} as const
 /** The runners lanes may use. Intel macOS is not one: only the advisory smoke job runs there (spec 0008 §8). */
 export const ciRunners = pluginLoadCheckRunners
 /** The one job on hosted Intel macOS, outside the lanes matrix and the gate. */
