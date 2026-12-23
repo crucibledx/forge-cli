@@ -746,6 +746,46 @@ it.each(['password:', 'password=', 'client_secret:', 'api_keys:'])(
     }
   },
 )
+it.each([
+  '  Forge-owned settings keys:\n  ✓  .factory/settings.json enabledPlugins  (key added)\n  Plugins (project scope)\n',
+  'Settings keys:\nPlugins\n',
+  'root:\n  - Settings keys:\n    Plugins\n  public=yes\n',
+])('AC-15,30 a heading that ends in a credential-like key label keeps its sibling lines public: %j', (input) => {
+  expect(redact(input)).toBe(input)
+  expect(redact(`header\n${input}`)).toBe(`header\n${input}`)
+  // Cut at every line start, as a transcript reading whole lines does.
+  for (let cut = 0; cut < input.length; cut = input.indexOf('\n', cut) + 1 || input.length) {
+    const output = redact(input.slice(cut), {credentialPrefixes: redactionContext(input.slice(0, cut))})
+    expect({cut, output}).toEqual({cut, output: input.slice(cut)})
+  }
+})
+it.each([
+  'Settings keys:\n  MULTI_FIRST_Q\n  MULTI_SECOND_Q\nvisible=yes',
+  '  Settings keys:\n    MULTI_FIRST_Q\n  visible=yes',
+  '  Settings keys:\n  - MULTI_FIRST_Q\n  - MULTI_SECOND_Q\n  visible=yes',
+  'root:\n  Forge-owned settings keys:\n      MULTI_FIRST_Q\n      MULTI_SECOND_Q\n  visible=yes',
+  '  Settings keys: MULTI_FIRST_Q MULTI_SECOND_Q\n  visible=yes',
+  '  data: {api_keys:\n  MULTI_FIRST_Q}\n',
+  '  note: Settings keys:\n  MULTI_FIRST_Q\n',
+])(
+  'AC-15,30 values under a heading that ends in a credential-like key label stay private at every cut: %j',
+  (input) => {
+    const whole = redact(input)
+    for (const secret of ['MULTI_FIRST_Q', 'MULTI_SECOND_Q']) expect(whole).not.toContain(secret)
+    if (input.includes('visible=yes')) expect(whole).toContain('visible=yes')
+    for (let cut = 0; cut <= input.length; cut++) {
+      const contexts = redactionContext(input.slice(0, cut))
+      const output = redact(input.slice(cut), {credentialPrefixes: contexts})
+      for (const secret of ['MULTI_FIRST_Q', 'MULTI_SECOND_Q']) {
+        const start = input.indexOf(secret)
+        if (start < 0 || cut >= start + secret.length) continue
+        const surviving = secret.slice(Math.max(0, cut - start))
+        expect({cut, surviving, leaked: output.includes(surviving)}).toEqual({cut, surviving, leaked: false})
+        expect(contexts.join('')).not.toContain(secret)
+      }
+    }
+  },
+)
 it('AC-15,30 an indentless sequence ends before a public non-sequence dash word', () => {
   const input = 'api_keys:\n- MULTI_FIRST_Q\n-not-a-sequence\nvisible=yes'
   for (let cut = 0; cut <= input.length; cut++) {

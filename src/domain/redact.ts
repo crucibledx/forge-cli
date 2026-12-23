@@ -140,16 +140,17 @@ function lineKey(text: string, index: number) {
   const start = Math.max(text.lastIndexOf('\n', index - 1), text.lastIndexOf('\r', index - 1)) + 1
   const key = start + /^[ \t]*(?:-[ \t]+)*/.exec(text.slice(start))![0].length
   const ends = [text.indexOf('\n', index), text.indexOf('\r', index)].filter((end) => end >= 0)
-  return {key, indent: key - start, end: ends.length ? Math.min(...ends) : -1}
+  return {start, key, indent: key - start, end: ends.length ? Math.min(...ends) : -1}
 }
 
-function* credentialAssignments(text: string) {
+/** `lineOrigin`: the first offset of `text` where a line start is a real one, not a chunk or replay boundary. */
+function* credentialAssignments(text: string, lineOrigin: number) {
   const end = Math.max(text.lastIndexOf('='), text.lastIndexOf(':')) + 1
   const input = text.slice(0, end)
   assignmentStart.lastIndex = queryStart.lastIndex = 0
   const names = input.matchAll(queryStart)
   let query = names.next().value
-  let line = {key: 0, indent: 0, end: -1}
+  let line = {start: 0, key: 0, indent: 0, end: -1}
   let previousEnd = 0
   for (const match of input.matchAll(assignmentStart)) {
     const gapStart = previousEnd
@@ -162,12 +163,20 @@ function* credentialAssignments(text: string) {
         line = lineKey(text, match.index)
         if (line.end < 0) line.end = text.length
       }
+      const quoted = match[3] === undefined
+      const scalar = match[0].endsWith(':')
+      // A YAML key after plain words ("Settings keys:") is one key at its line's indent, so a sibling line at that
+      // indent ends its value. Other syntax before it, or a line whose start was not seen, leaves the indent unknown.
+      const plain =
+        scalar && !quoted && line.start >= lineOrigin && /^[^{}[\],"'`=:#]*$/.test(text.slice(line.key, match.index))
       yield {
         index: match.index,
         length: match[0].length,
-        quoted: match[3] === undefined,
-        scalar: match[0].endsWith(':'),
-        indent: match.index === line.key ? line.indent : 0,
+        quoted,
+        scalar,
+        plain,
+        lineStart: line.start,
+        indent: match.index === line.key || plain ? line.indent : 0,
         encoded: match[4] !== undefined,
         flow: match[3] === undefined && match[0].endsWith(':') && /[,{]\s*$/.test(text.slice(gapStart, match.index)),
       }
@@ -787,7 +796,9 @@ export function redactionSpans(text: string, options: RedactionOptions = {}): Re
       add(value.start - credentialPrefix.length, value.end - credentialPrefix.length)
     }
     covered = -1
-    for (const match of credentialAssignments(credentialText)) {
+    // A KEY state that follows an observed line break replays its line from the first token.
+    const lineStarts = !options.credentialPrefixes?.length || (state?.kind === VALUE_KINDS.KEY && state.column === 0)
+    for (const match of credentialAssignments(credentialText, lineStarts ? 0 : credentialPrefix.length + 1)) {
       if (match.index < covered) continue
       if (continuedEnd > 0 && match.index - credentialPrefix.length < continuedEnd) continue
       // An evicted query prefix still owns its value's delimiter rules. An
@@ -800,7 +811,8 @@ export function redactionSpans(text: string, options: RedactionOptions = {}): Re
         true,
         false,
         match.quoted ? CREDENTIAL_WHITESPACE.QUOTED : CREDENTIAL_WHITESPACE.ASSIGNMENT,
-        state?.kind === VALUE_KINDS.KEY && match.index === firstCredentialLine.key
+        state?.kind === VALUE_KINDS.KEY &&
+          (match.index === firstCredentialLine.key || (match.plain && match.lineStart === 0))
           ? state.indent + match.indent
           : match.index - credentialPrefix.length === firstLine.key
             ? Math.max(firstIndent, match.indent)
@@ -863,7 +875,8 @@ export function redact(text: string, options: RedactionOptions = {}): string {
   }
   return maskRedactionSpans(text, spans).text
 }
-function discardedContext(discarded: string): string[] {
+/** `anchored`: `discarded` starts at the start of the stream, so its first line start is a real one. */
+function discardedContext(discarded: string, anchored: boolean): string[] {
   discarded = escapedAmpersands(discarded)
   const contexts = new Set<string>()
   const escaped = escapedValueState(discarded)
@@ -911,11 +924,14 @@ function discardedContext(discarded: string): string[] {
   }
   covered = -1
   const firstLineKey = lineKey(discarded, 0).key
-  for (const match of credentialAssignments(discarded)) {
+  const lineStarts = anchored || (state?.kind === VALUE_KINDS.KEY && state.column === 0)
+  for (const match of credentialAssignments(discarded, lineStarts ? 0 : 1)) {
     if (match.index < covered) continue
     if (pendingQuery !== undefined && match.index >= pendingQuery) continue
     const indent =
-      state?.kind === VALUE_KINDS.KEY && match.index === firstLineKey ? state.indent + match.indent : match.indent
+      state?.kind === VALUE_KINDS.KEY && (match.index === firstLineKey || (match.plain && match.lineStart === 0))
+        ? state.indent + match.indent
+        : match.indent
     const value = credentialValue(
       discarded,
       match.index + match.length,
@@ -996,14 +1012,18 @@ function discardedContext(discarded: string): string[] {
 }
 
 /** Advance concurrent recognizers without retaining duplicate origins of the same current-line syntax. */
-export function redactionContext(discarded: string, prefixes: readonly string[] = []): string[] {
+export function redactionContext(
+  discarded: string,
+  prefixes: readonly string[] = [],
+  anchored = !prefixes.length,
+): string[] {
   const containers = prefixes.map(containerState).filter((state) => state !== undefined)
   if (containers.length) {
     const values = containers.map((state) => containerValue(discarded, 0, state))
     const continuing = values.flatMap(({continuation}) => (continuation ? [continuation] : []))
     // Do not invent fresh key origins inside a credential container's discarded body.
     if (continuing.length) return [...new Set(continuing)]
-    return redactionContext(discarded.slice(Math.max(...values.map(({end}) => end))))
+    return redactionContext(discarded.slice(Math.max(...values.map(({end}) => end))), [], false)
   }
   discarded = completedAmpersand(discarded, prefixes)
   const contexts = new Set<string>()
@@ -1012,7 +1032,7 @@ export function redactionContext(discarded: string, prefixes: readonly string[] 
   for (const prefix of credentialOrigins(prefixes)) {
     // Do not reinterpret a split encoded quote as a fresh, ordinary key delimiter.
     const boundary = escapedBoundary && !prefix.endsWith('\\') && !escapedValueState(prefix) ? '\\' : ''
-    for (const context of discardedContext(prefix + boundary + discarded)) {
+    for (const context of discardedContext(prefix + boundary + discarded, anchored && !prefix)) {
       const state = valueState(context)
       if (state?.kind !== VALUE_KINDS.KEY) {
         contexts.add(context)
