@@ -50,7 +50,8 @@ parallel verification harness, and reuses the pinned harness CLI install from th
 ### 1. The job
 
 One matrix entry per harness and scope (`user`, `project`) on `ubuntu-latest`, in a disposable `HOME` and project
-folder:
+folder (amended by [0008 §8](0008-codex-delivery-target.md#8-load-checks-on-macos-and-windows-v0110): every job also
+runs on `macos-15` and `windows-latest`):
 
 1. Install the harness CLI at the pinned version (the #51 install step) and log `--version`.
 2. Write a forge config with the `cover-all` fixture as a `local` plugin source and run `forge sync --yes`. It must
