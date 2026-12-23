@@ -24,6 +24,8 @@ export interface BudgetOptions {
   keep: (id: string) => boolean
   /** The `compile.defer` pattern an id matches, if any. */
   defer: (id: string) => string | undefined
+  /** `compile.minify`: agent descriptions past the agent budget shrink; otherwise only a warning names the overflow. */
+  minify: boolean
 }
 
 export interface BudgetResult {
@@ -177,7 +179,8 @@ function shrinkAgents(
  * The defer and budget passes (spec 0005 §3). `compile.defer` matches leave the listing unless `keep` also matches
  * them. Then, for each listing whose harness data sets a budget, first-fit in priority order: `keep` matches are
  * always listed, an entry that does not fit is deferred and a smaller later one may still fit. A listing without a
- * hide flag (agents) instead has its descriptions shrunk evenly. Every listing gets its usage recorded.
+ * hide flag (agents) only warns about its overflow, or with `minify` has its descriptions shrunk evenly first. Every
+ * listing gets its usage recorded.
  */
 export function budget(input: readonly UnitComponent[], options: BudgetOptions): BudgetResult {
   const {harness, limits, strategy} = options
@@ -229,9 +232,20 @@ export function budget(input: readonly UnitComponent[], options: BudgetOptions):
         .map(([id, entry]) => ({id, ...entry}))
         .sort((a, b) => options.order(a.id, b.id))
     const kinds = Object.values(LISTING_DATA[harness]![listing].kinds)
-    if (limit !== null && kinds.every((rules) => !rules.hide))
-      shrinkAgents(harness, units, members(), label, limit, diagnostics)
-    else if (limit !== null) {
+    if (limit !== null && kinds.every((rules) => !rules.hide)) {
+      if (options.minify) shrinkAgents(harness, units, members(), label, limit, diagnostics)
+      else {
+        const used = members().reduce((sum, entry) => sum + entry.cost, 0)
+        if (used > limit)
+          diagnostics.push(
+            warning(
+              D.BUDGET_OVERFLOW,
+              `the ${label} listing needs ${fmt(used)} characters, over its ${fmt(limit)} budget by ${fmt(used - limit)}; ` +
+                'descriptions are delivered unchanged, set compile.minify: true to shrink them',
+            ),
+          )
+      }
+    } else if (limit !== null) {
       const all = members()
       const kept = all.filter((entry) => options.keep(entry.id))
       // Entries that cannot leave the listing are always listed, so their cost is reserved before first fit.

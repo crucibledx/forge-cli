@@ -213,7 +213,7 @@ describe('planPlugins compile discipline (spec 0005 §5)', () => {
   })
 
   it('AC-18 (spec 0006), 0007 AC-10: recompiles a lock entry from the previous compiler and says so', async () => {
-    expect(COMPILER_VERSION).toBe(10)
+    expect(COMPILER_VERSION).toBe(11)
     await writeHello()
     await commit(await plan())
     const lock = await readLock()

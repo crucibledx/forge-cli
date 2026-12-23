@@ -62,14 +62,77 @@ const store = (harness: PluginHarnessId): CompileHarnessData => ({
 })
 const budgetOf = (harness: PluginHarnessId, override: CompileHarnessOverride) => ({harnesses: {[harness]: override}})
 
-describe('AC-11 minify (spec 0005 §3)', () => {
+describe('AC-11 over-cap descriptions by default (spec 0005 §3, §4)', () => {
+  const over = `Format SQL files. ${'Handles dialects. '.repeat(20)}Use when a query is hard to read.`
+
+  it('delivers every over-cap description byte for byte with one description-over-cap warning', () => {
+    const packages = [
+      pkg('p', [
+        describedSkill('sql', over),
+        single('agent', 'rev', `name: rev\ndescription: Review code. ${'Checks style and naming. '.repeat(30)}`),
+        single('command', 'go', `description: ${'Go on. '.repeat(300)}`),
+      ]),
+    ]
+    for (const harness of ['droid', 'claude-code'] as const) {
+      const result = run(packages, {}, harness)
+      expect(result.packages[0].changed).toBe(false)
+      for (const id of result.components.map((entry) => entry.id))
+        expect(codes(result, id).filter((code) => code === D.DESCRIPTION_MINIFIED)).toEqual([])
+    }
+    const droid = run(packages)
+    expect(codes(droid, 'p/skill/sql')).toEqual([D.DESCRIPTION_OVER_CAP])
+    expect(row(droid, 'p/skill/sql').diagnostics[0]).toEqual({
+      code: D.DESCRIPTION_OVER_CAP,
+      severity: 'warning',
+      message:
+        `description is ${len(over)} characters, over the 200-character cap (Droid shows its first 199 characters ` +
+        'and `…`); delivered unchanged, set compile.minify: true to shorten it',
+    })
+    expect(codes(droid, 'p/agent/rev')).toEqual([D.DESCRIPTION_OVER_CAP])
+    const claude = run(packages, {}, 'claude-code')
+    expect(codes(claude, 'p/command/go')).toEqual([D.DESCRIPTION_OVER_CAP])
+    expect(row(claude, 'p/command/go').diagnostics[0].message).toContain(
+      'over the 1,536-character cap (Claude Code cuts the combined text to its first 1,536 characters)',
+    )
+    expect(codes(claude, 'p/skill/sql')).toEqual([])
+  })
+
+  it('counts a Droid skill description as Droid does: whitespace runs collapsed, trimmed, in code points, cap 200', () => {
+    const quoted = (text: string) => JSON.stringify(text)
+    const packages = [
+      pkg('p', [
+        describedSkill('exact', 'x'.repeat(200)),
+        describedSkill('over', 'x'.repeat(201)),
+        describedSkill('wide', 'é'.repeat(200)),
+        // 300 raw characters, 200 once trimmed and with its whitespace run as one space.
+        describedSkill('spaced', quoted(`  ${'x'.repeat(100)}${' '.repeat(97)}${'x'.repeat(99)}\t `)),
+      ]),
+    ]
+    const result = run(packages)
+    expect(codes(result, 'p/skill/exact')).toEqual([])
+    expect(codes(result, 'p/skill/wide')).toEqual([])
+    expect(codes(result, 'p/skill/spaced')).toEqual([])
+    expect(codes(result, 'p/skill/over')).toEqual([D.DESCRIPTION_OVER_CAP])
+    expect(row(result, 'p/skill/over').diagnostics[0].message).toStartWith('description is 201 characters')
+    // Whitespace is collapsed only for Droid skills: Claude Code counts it all.
+    const claude = run(packages, budgetOf('claude-code', {skill_description: 200}), 'claude-code')
+    expect(codes(claude, 'p/skill/spaced')).toEqual([D.DESCRIPTION_OVER_CAP])
+    // minify keeps the same count, so a description Droid shows whole is never shortened.
+    const minified = run(packages, {minify: true})
+    expect(codes(minified, 'p/skill/exact')).toEqual([])
+    expect(codes(minified, 'p/skill/spaced')).toEqual([])
+    expect(codes(minified, 'p/skill/over')).toEqual([D.DESCRIPTION_MINIFIED])
+  })
+})
+
+describe('AC-11 minify with compile.minify: true (spec 0005 §3)', () => {
   it('keeps the first sentence plus the first "Use when" sentence, within the cap', () => {
     const long = `Format SQL files. ${'It handles many dialects and options. '.repeat(8)}Use when a query is hard to read. Also more.`
-    expect(minifyDescription(long, undefined, 199)).toEqual({
+    expect(minifyDescription(long, undefined, 200)).toEqual({
       description: 'Format SQL files. Use when a query is hard to read.',
       whenToUse: undefined,
     })
-    expect(minifyDescription('Short. Use when needed.', undefined, 199)).toBeNull()
+    expect(minifyDescription('Short. Use when needed.', undefined, 200)).toBeNull()
   })
 
   it('cuts at a word boundary with an ellipsis when the kept sentences are still over the cap', () => {
@@ -92,7 +155,7 @@ describe('AC-11 minify (spec 0005 §3)', () => {
   it('edits only the description key, leaves under-cap text and every body byte-identical, and reports it', () => {
     const long = `Format SQL files. ${'Handles dialects. '.repeat(20)}Use when a query is hard to read.`
     const packages = [pkg('p', [describedSkill('sql', long), describedSkill('short', 'Short.')])]
-    const result = run(packages)
+    const result = run(packages, {minify: true})
     const [sql, short] = emitted(result, 'p')
     expect(frontmatter(sql).description).toBe('Format SQL files. Use when a query is hard to read.')
     expect(splitFrontmatter(primaryFile(sql)!.content).body).toBe(
@@ -101,7 +164,7 @@ describe('AC-11 minify (spec 0005 §3)', () => {
     expect(short).toBe(packages[0].components.droid[1])
     expect(codes(result, 'p/skill/sql')).toEqual([D.DESCRIPTION_MINIFIED])
     // The skill fits Claude Code's larger cap, so nothing changes there.
-    expect(run(packages, {}, 'claude-code').packages[0].changed).toBe(false)
+    expect(run(packages, {minify: true}, 'claude-code').packages[0].changed).toBe(false)
   })
 
   it('minifies an agent against the agent cap, and a Claude Code command against the skills cap', () => {
@@ -112,10 +175,10 @@ describe('AC-11 minify (spec 0005 §3)', () => {
         single('command', 'go', `description: ${'Go on. '.repeat(300)}`),
       ]),
     ]
-    const droid = run(packages)
+    const droid = run(packages, {minify: true})
     expect(frontmatter(emitted(droid, 'p')[0]).description).toBe('Review code.')
     expect(codes(droid, 'p/command/go')).toEqual([])
-    const claude = run(packages, {}, 'claude-code')
+    const claude = run(packages, {minify: true}, 'claude-code')
     expect(codes(claude, 'p/command/go')).toEqual([D.DESCRIPTION_MINIFIED])
     expect(codes(claude, 'p/agent/rev')).toEqual([])
   })
@@ -135,7 +198,7 @@ describe('AC-11 compile.harnesses overrides (spec 0005 §2)', () => {
     expect(droid.strategy).toBe(DROID_SKILLS_DEFAULTS.strategy)
   })
 
-  it('a lower description cap minifies more; a number turns the Claude Code skills budget on', () => {
+  it('a lower description cap warns or minifies more; a number turns the Claude Code skills budget on', () => {
     const packages = [
       pkg('p', [
         describedSkill('a', 'First sentence here. Second sentence here.'),
@@ -143,6 +206,9 @@ describe('AC-11 compile.harnesses overrides (spec 0005 §2)', () => {
       ]),
     ]
     expect(codes(run(packages, budgetOf('droid', {skill_description: 25})), 'p/skill/a')).toEqual([
+      D.DESCRIPTION_OVER_CAP,
+    ])
+    expect(codes(run(packages, {...budgetOf('droid', {skill_description: 25}), minify: true}), 'p/skill/a')).toEqual([
       D.DESCRIPTION_MINIFIED,
     ])
     expect(run(packages, {}, 'claude-code').budget.skills.limit).toBeNull()
@@ -178,7 +244,7 @@ function generate(seed: number): Generated {
   const specs = plugins.map((plugin) =>
     Array.from({length: 1 + pick(8)}, (_, index) => {
       const name = `s${String.fromCharCode(97 + pick(26))}${index}`
-      // Unique, under Droid's 199 cap, so minify and dedupe leave the costs alone.
+      // Unique, under Droid's 200 cap, so minify and dedupe leave the costs alone.
       const description = `Skill ${plugin} ${name} ${'x'.repeat(pick(150))}`.trim()
       skills.push({id: `${plugin}/skill/${name}`, plugin, name, cost: len(name) + 3 + len(description), dependents: 0})
       return {name, description}
@@ -381,10 +447,29 @@ describe('AC-14 agent budget (spec 0005 §3)', () => {
       single('agent', `a${index}`, `name: a${index}\ndescription: ${'word '.repeat(length / 5).trim()}`),
     )
 
-  it('shrinks descriptions evenly to fit, never below the floor, and removes no agent', () => {
+  it('by default leaves every agent description byte for byte and warns with the overflow', () => {
+    // Ten agents: 2 + 25 + 399 = 426 each, 4,260 in all.
+    const packages = [pkg('p', agents(10, 400))]
+    const result = run(packages, budgetOf('droid', {agents: 2_500}))
+    expect(result.packages[0].changed).toBe(false)
+    expect(result.components.every((entry) => entry.diagnostics.length === 0 && entry.status === 'listed')).toBe(true)
+    expect(result.budget.agents.used).toBe(4_260)
+    expect(result.diagnostics).toEqual([
+      {
+        code: D.BUDGET_OVERFLOW,
+        severity: 'warning',
+        message:
+          'the droids listing needs 4,260 characters, over its 2,500 budget by 1,760; descriptions are delivered ' +
+          'unchanged, set compile.minify: true to shrink them',
+      },
+    ])
+    expect(run(packages, budgetOf('droid', {agents: 4_260})).diagnostics).toEqual([])
+  })
+
+  it('with compile.minify: true shrinks descriptions evenly to fit, never below the floor, and removes no agent', () => {
     // Ten agents: 2 + 25 + 399 = 426 each, 4,260 in all.
     const packages = [pkg('p', [...agents(10, 400), single('agent', 'short', 'name: short\ndescription: Brief.')])]
-    const result = run(packages, budgetOf('droid', {agents: 2_500}))
+    const result = run(packages, {...budgetOf('droid', {agents: 2_500}), minify: true})
     const descriptions = emitted(result, 'p').map((component) => frontmatter(component).description as string)
     expect(descriptions).toHaveLength(11)
     expect(descriptions.at(-1)).toBe('Brief.')
@@ -399,7 +484,7 @@ describe('AC-14 agent budget (spec 0005 §3)', () => {
 
   it('stops at the floor and warns with the overflow', () => {
     const packages = [pkg('p', agents(10, 400))]
-    const result = run(packages, budgetOf('droid', {agents: 500}))
+    const result = run(packages, {...budgetOf('droid', {agents: 500}), minify: true})
     for (const component of emitted(result, 'p'))
       expect(len(frontmatter(component).description as string)).toBe(AGENT_DESCRIPTION_FLOOR)
     expect(result.diagnostics).toEqual([
@@ -416,6 +501,7 @@ describe('AC-14 agent budget (spec 0005 §3)', () => {
     expect(shrinkDescription('short', 150)).toBe('short')
     const result = run([pkg('p', [single('agent', 'a', `name: a\ndescription: ${description}`)])], {
       ...budgetOf('droid', {agents: 100}),
+      minify: true,
     })
     const shrunk = frontmatter(emitted(result, 'p')[0]).description as string
     expect(len(shrunk)).toBe(AGENT_DESCRIPTION_FLOOR)
@@ -425,7 +511,7 @@ describe('AC-14 agent budget (spec 0005 §3)', () => {
   it('counts a description it cannot edit at full length and reports the real overflow', () => {
     // `summary` aliases the description, so cutting it would change another key: name 1 + 25 + 200 = 226.
     const agent = single('agent', 'a', `name: a\ndescription: &d ${'x'.repeat(200)}\nsummary: *d`)
-    const result = run([pkg('p', [agent])], budgetOf('droid', {agents: 150}))
+    const result = run([pkg('p', [agent])], {...budgetOf('droid', {agents: 150}), minify: true})
     expect(emitted(result, 'p')[0]).toBe(agent)
     expect(codes(result, 'p/agent/a')).toEqual([D.FRONTMATTER_INVALID])
     expect(result.budget.agents.used).toBe(226)
@@ -454,7 +540,7 @@ describe('AC-15 triggers, keep and defer, reduced features, priority hint (spec 
         skill('bad', 'name: bad\ndescription: Bad.\nmetadata:\n  triggers: [a, b]'),
       ]),
     ]
-    const result = run(packages)
+    const result = run(packages, {minify: true})
     expect(codes(result, 'p/skill/bad')).toEqual([D.TRIGGERS_INVALID])
     expect(frontmatter(emitted(result, 'p')[0]).description).toBe('Run pytest.')
   })

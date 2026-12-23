@@ -2,12 +2,13 @@ import type {PluginHarnessId} from '../plugins/types'
 import {editFrontmatter} from './frontmatter'
 import type {ListingLimits} from './harness-data'
 import {primaryFile, splitFrontmatter} from './link'
-import type {ListingId} from './listing'
+import type {ListingData, ListingId} from './listing'
 import {LISTING_DATA, listingFor} from './listing'
-import type {UnitComponent} from './types'
+import type {CompileDiagnostic, UnitComponent} from './types'
 import {COMPILE_STATUSES, DIAGNOSTIC_CODES as D} from './types'
 
 export const chars = (text: string) => [...text].length
+const fmt = (count: number) => count.toLocaleString('en-US')
 
 /** A "Use when …" or "Use for …" sentence: the part of a description that tells the model when to pick it. */
 const TRIGGER_SENTENCE = /^use\s+(?:(?:this|it)\s+(?:(?:skill|agent|command|droid)\s+)?)?(?:when|for)\b/i
@@ -55,15 +56,22 @@ export function minifyDescription(
   return {description: kept, whenToUse: rest === '…' ? '' : rest}
 }
 
+/** A description's length as the listing measures it against its cap (spec 0005 §4). */
+export function listedChars(text: string, listing: ListingData): number {
+  return chars(listing.collapsesWhitespace ? text.replace(/\s+/g, ' ').trim() : text)
+}
+
 /**
  * The minify pass (spec 0005 §3): every listed component whose listing text exceeds its listing's description cap
- * gets a targeted `description` (and, on Claude Code skills, `when_to_use`) edit. Bodies, text under the cap and
+ * gets one warning. By default it is delivered byte for byte with `description-over-cap`; only with `compile.minify`
+ * does it get a targeted `description` (and, on Claude Code skills, `when_to_use`) edit. Bodies, text under the cap and
  * components already out of the listing are left alone.
  */
 export function minify(
   units: readonly UnitComponent[],
   harness: PluginHarnessId,
   limits: Readonly<Record<ListingId, ListingLimits>>,
+  shorten: boolean,
 ): UnitComponent[] {
   return units.map((unit) => {
     if (!unit.emit || unit.status !== COMPILE_STATUSES.LISTED) return unit
@@ -72,40 +80,40 @@ export function minify(
     if (!listing || !file) return unit
     const {data, invalid} = splitFrontmatter(file.content)
     if (invalid || typeof data.description !== 'string') return unit
-    const withWhenToUse = LISTING_DATA[harness]![listing].whenToUse && typeof data.when_to_use === 'string'
+    const rendering = LISTING_DATA[harness]![listing]
+    const withWhenToUse = rendering.whenToUse && typeof data.when_to_use === 'string'
     const whenToUse = withWhenToUse ? (data.when_to_use as string) : undefined
     const cap = limits[listing].descriptionCap
-    const result = minifyDescription(data.description, whenToUse, cap)
-    if (!result) return unit
+    const measure = (description: string, extra: string | undefined) =>
+      listedChars(description, rendering) + (extra === undefined ? 0 : listedChars(extra, rendering))
+    const before = measure(data.description, whenToUse)
+    if (before <= cap) return unit
+    const what = whenToUse === undefined ? 'description' : 'description and when_to_use'
+    const warn = (code: CompileDiagnostic['code'], message: string, component = unit.component): UnitComponent => ({
+      ...unit,
+      component,
+      diagnostics: [...unit.diagnostics, {code, severity: 'warning', message}],
+    })
+    if (!shorten)
+      return warn(
+        D.DESCRIPTION_OVER_CAP,
+        `${what} is ${fmt(before)} characters, over the ${fmt(cap)}-character cap (${rendering.overCap}); ` +
+          'delivered unchanged, set compile.minify: true to shorten it',
+      )
+    const result = minifyDescription(data.description, whenToUse, cap)!
     const edits: Record<string, string> = {description: result.description}
     if (result.whenToUse !== undefined) edits.when_to_use = result.whenToUse
     const component = editFrontmatter(unit.component, file, edits)
-    const before = chars(data.description) + (whenToUse === undefined ? 0 : chars(whenToUse))
-    const after = chars(result.description) + (result.whenToUse === undefined ? 0 : chars(result.whenToUse))
     if (!component)
-      return {
-        ...unit,
-        diagnostics: [
-          ...unit.diagnostics,
-          {
-            code: D.FRONTMATTER_INVALID,
-            severity: 'warning',
-            message: `description is over the ${cap}-character cap, but its frontmatter cannot be edited without changing other bytes; left as is`,
-          },
-        ],
-      }
-    const what = whenToUse === undefined ? 'description' : 'description and when_to_use'
-    return {
-      ...unit,
+      return warn(
+        D.FRONTMATTER_INVALID,
+        `description is over the ${cap}-character cap, but its frontmatter cannot be edited without changing other bytes; left as is`,
+      )
+    const after = measure(result.description, result.whenToUse)
+    return warn(
+      D.DESCRIPTION_MINIFIED,
+      `${what} shortened from ${before} to ${after} characters (cap ${cap})`,
       component,
-      diagnostics: [
-        ...unit.diagnostics,
-        {
-          code: D.DESCRIPTION_MINIFIED,
-          severity: 'warning',
-          message: `${what} shortened from ${before} to ${after} characters (cap ${cap})`,
-        },
-      ],
-    }
+    )
   })
 }

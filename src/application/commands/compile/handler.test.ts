@@ -41,12 +41,12 @@ afterEach(() => {
   setGlobalMode(false)
 })
 
-async function project() {
+async function project(description = 'Say hello.') {
   const root = getDir()
   const plugin = join(root, 'plugin')
   await writeSourceTree(plugin, {
     'plugin.json': pluginManifest('hello', '1.0.0'),
-    skills: {hello: {'SKILL.md': '---\nname: hello\ndescription: Say hello.\n---\n\nHello\n'}},
+    skills: {hello: {'SKILL.md': `---\nname: hello\ndescription: ${description}\n---\n\nHello\n`}},
   })
   const config: ProjectConfig = {
     version: '1',
@@ -116,6 +116,19 @@ describe('forge compile --check (spec 0005 §10)', () => {
     expect(text).toContain('1 error diagnostic(s)')
     expect(text).not.toContain('differs from the lock')
     expect(text).toContain('error link-unresolved hello/skill/hello: broken')
+  })
+
+  it('passes with an over-cap description, which is a warning and leaves the plan unchanged', async () => {
+    const {root, sync, run} = await project(`Say hello. ${'Greets warmly. '.repeat(20)}`)
+    await sync()
+    expect(process.exitCode ?? 0).toBe(0)
+    await run({check: true})
+    expect(process.exitCode ?? 0).toBe(0)
+    expect(out.join('\n')).toContain('Check passed')
+    const manifest = JSON.parse(await readFile(join(root, '.crucible', 'compile', 'droid.json'), 'utf8'))
+    const row = manifest.components.find((entry: {id: string}) => entry.id === 'hello/skill/hello')
+    expect(row.diagnostics.map((entry: {code: string}) => entry.code)).toEqual(['description-over-cap'])
+    expect(out.join('\n')).toContain('warning description-over-cap hello/skill/hello: description is 310 characters')
   })
 })
 

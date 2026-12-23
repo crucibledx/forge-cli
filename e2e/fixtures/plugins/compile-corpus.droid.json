@@ -111,12 +111,12 @@
       "id": "claude-port/skill/release-notes",
       "status": "listed",
       "reasons": [],
-      "cost": 150,
+      "cost": 1905,
       "diagnostics": [
         {
-          "code": "description-minified",
+          "code": "description-over-cap",
           "severity": "warning",
-          "message": "description shortened from 1889 to 134 characters (cap 199)"
+          "message": "description is 1,889 characters, over the 200-character cap (Droid shows its first 199 characters and `…`); delivered unchanged, set compile.minify: true to shorten it"
         }
       ]
     },
@@ -300,7 +300,6 @@
         "agents/helper.md": "---\nname: helper\nmodel: inherit\ndescription: Answers questions about the codebase.\n---\n\nAnswers questions about the codebase.\n",
         "agents/planner.md": "---\nname: planner\ndescription: Plans changes before code is written.\nmodel: inherit\ntools: [Read, Grep, Glob, Create]\n---\n\nRead the code, then write a plan.\n",
         "skills/ci-logs/SKILL.md": "---\nname: ci-logs\ndescription: Explain build failures from CI logs.\n---\nExplain build failures from CI logs.\n",
-        "skills/release-notes/SKILL.md": "---\nname: release-notes\ndescription: Write release notes from merged pull requests, grouping changes by area and calling out breaking changes, migrations and deprecations.\n---\n\nCollect the merged pull requests since the last tag and group them by area.\n",
         "skills/sql-format/SKILL.md": "---\nallowed-tools: Read, Edit\nname: sql-format\ndescription: Format SQL files with the team style.\n---\n\nFormat SQL files with the team style.\n\nRun the formatter, then fix what it cannot.\n"
       },
       "removed": ["agents/notebook.md"]

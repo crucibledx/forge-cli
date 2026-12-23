@@ -35,6 +35,13 @@ export interface ListingData {
    * `--strict-cap`, never by the compile. Null when unmeasured.
    */
   measuredCap: number | null
+  /**
+   * The harness measures a description against its cap after collapsing whitespace runs to one space and trimming
+   * (Droid 1.27.0's skill listing renderer, spec 0005 §11).
+   */
+  collapsesWhitespace: boolean
+  /** What the harness shows of a description over its own cap, for the `description-over-cap` warning. */
+  overCap: string
 }
 
 /** Per compile-capable harness; Codex has no compile target yet (spec 0008 §1). */
@@ -47,6 +54,8 @@ export const LISTING_DATA: Readonly<Partial<Record<PluginHarnessId, Readonly<Rec
       qualified: false,
       whenToUse: false,
       measuredCap: 15_000,
+      collapsesWhitespace: true,
+      overCap: 'Droid shows its first 199 characters and `…`',
     },
     [LISTINGS.AGENTS]: {
       label: 'droids',
@@ -55,6 +64,8 @@ export const LISTING_DATA: Readonly<Partial<Record<PluginHarnessId, Readonly<Rec
       qualified: false,
       whenToUse: false,
       measuredCap: null,
+      collapsesWhitespace: false,
+      overCap: 'what Droid shows of a longer description is unmeasured',
     },
   },
   [PLUGIN_HARNESSES.CLAUDE_CODE]: {
@@ -68,6 +79,8 @@ export const LISTING_DATA: Readonly<Partial<Record<PluginHarnessId, Readonly<Rec
       qualified: true,
       whenToUse: true,
       measuredCap: null,
+      collapsesWhitespace: false,
+      overCap: 'Claude Code cuts the combined text to its first 1,536 characters',
     },
     [LISTINGS.AGENTS]: {
       label: 'subagents',
@@ -76,6 +89,8 @@ export const LISTING_DATA: Readonly<Partial<Record<PluginHarnessId, Readonly<Rec
       qualified: true,
       whenToUse: false,
       measuredCap: null,
+      collapsesWhitespace: false,
+      overCap: 'what Claude Code shows of a longer description is unmeasured',
     },
   },
 }

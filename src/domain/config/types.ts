@@ -61,6 +61,7 @@ export interface CompileConfigInput {
   defer?: string[]
   profile?: false | CompileProfileMode | {mode: CompileProfileMode; include?: string[]; exclude?: string[]}
   guardian?: 'off' | {hook?: CompileGuardianSwitch; mcp?: CompileGuardianSwitch; min_score?: number}
+  minify?: boolean
   harnesses?: Partial<Record<PluginHarnessId, CompileHarnessOverride>>
 }
 
@@ -80,6 +81,8 @@ export interface CompileConfig {
   defer: string[]
   profile: CompileProfile
   guardian: CompileGuardian
+  /** Shorten over-cap descriptions and shrink agent descriptions past the agent budget (spec 0005 §3). */
+  minify: boolean
   harnesses: Partial<Record<PluginHarnessId, CompileHarnessOverride>>
 }
 
@@ -90,6 +93,7 @@ export const COMPILE_CONFIG_DEFAULTS: CompileConfig = {
   defer: [],
   profile: false,
   guardian: {hook: 'auto', mcp: 'auto', min_score: 6},
+  minify: false,
   harnesses: {},
 }
 
@@ -109,6 +113,7 @@ export function effectiveCompileConfig(raw?: CompileConfigInput): CompileConfig 
     defer: raw.defer ?? COMPILE_CONFIG_DEFAULTS.defer,
     profile: raw.profile ?? COMPILE_CONFIG_DEFAULTS.profile,
     guardian,
+    minify: raw.minify ?? COMPILE_CONFIG_DEFAULTS.minify,
     harnesses: raw.harnesses ?? COMPILE_CONFIG_DEFAULTS.harnesses,
   }
 }

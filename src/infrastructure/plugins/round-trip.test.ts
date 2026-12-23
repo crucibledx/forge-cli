@@ -81,7 +81,10 @@ const DROID_AGENT = file(
     'tools: [Read, Grep, Glob, LS, Create, Edit, Execute, WebSearch, FetchUrl, TodoWrite, Task, mcp]\n' +
     '---\n\nUse them.\n',
 )
-/** Skills compile must edit for Droid: one with no name or description, one over Droid's 199-character cap. */
+/**
+ * One skill compile must edit for Droid (no name or description), and one over Droid's 200-character cap, which it
+ * delivers unchanged with a warning.
+ */
 const LONG_DESCRIPTION = `Summarize ${'every open change in the workspace, '.repeat(7)}then stop.`
 const EDITED_SKILLS = [
   file('skills/tidy/SKILL.md', '---\nlicense: MIT\n---\n\nTidy the workspace before a commit.\n\nThen commit.\n'),
@@ -192,10 +195,8 @@ describe('AC-9 round trips under default compile settings (spec 0006)', () => {
         name: 'tidy',
         description: 'Tidy the workspace before a commit.',
       })
-      const {description, ...rest} = skills['skills/long/SKILL.md']
-      expect(rest).toEqual({name: 'long', license: 'MIT'})
-      expect([...String(description)].length).toBeLessThanOrEqual(199)
-      expect(LONG_DESCRIPTION.startsWith(String(description).replace(/…$/, ''))).toBe(true)
+      expect(skills['skills/long/SKILL.md']).toEqual({name: 'long', description: LONG_DESCRIPTION, license: 'MIT'})
+      expect([...there.diagnostics, ...back.diagnostics]).toContainEqual(['long', 'description-over-cap'])
 
       const before = frontmatterTools(textOf(input, agent))
       const after = frontmatterTools(textOf(back.installed, backPath(agent.replace(/^(agents|droids)\//, 'agents/'))))

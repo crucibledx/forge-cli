@@ -58,7 +58,12 @@ export function compile(input: {
   const order = priorityOrder(config, links)
   const listed = data
     ? budget(
-        minify(dedupe(normalize(units, data.normalize, harness), {harness, keep, order}), harness, data.listings),
+        minify(
+          dedupe(normalize(units, data.normalize, harness), {harness, keep, order}),
+          harness,
+          data.listings,
+          config.minify,
+        ),
         {
           harness,
           limits: data.listings,
@@ -66,6 +71,7 @@ export function compile(input: {
           order,
           keep,
           defer: deferMatch(config),
+          minify: config.minify,
         },
       )
     : null

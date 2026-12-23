@@ -94,6 +94,7 @@
             "deny-list-ignored",
             "duplicate",
             "near-duplicate",
+            "description-over-cap",
             "description-minified",
             "description-shrunk",
             "budget-overflow",
