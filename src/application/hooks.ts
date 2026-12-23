@@ -40,8 +40,8 @@ export const setLogLevelHook: CommandHook = {
   },
 }
 
-/** Commands that promise to write nothing (spec 0005 §10), so the command log file is not opened for them. */
-const NO_WRITE_COMMANDS = new Set(['compile'])
+/** Commands that promise to write nothing (spec 0005 §10, 0003 §7), so the command log file is not opened for them. */
+const NO_WRITE_COMMANDS = new Set(['compile', 'plugin list'])
 
 export const debugCommandHook: CommandHook = {
   event: 'preAction',

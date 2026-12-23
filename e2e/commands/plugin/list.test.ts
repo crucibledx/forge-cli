@@ -4,7 +4,8 @@
  * 0003-AC-19.
  */
 
-import {mkdir, rm} from 'node:fs/promises'
+import {existsSync} from 'node:fs'
+import {mkdir, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -129,6 +130,32 @@ describe('forge plugin list (spec 0003 §7)', () => {
       expect(listed.exitCode).toBe(0)
       expect(raw).not.toContain(SECRET)
       expect(json(raw).plugins[0].source.url).toBe('https://[redacted]@example.invalid/repo.git')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    '0003-AC-19: list opens no command log, and stdout is only the JSON result when the log path is blocked',
+    async () => {
+      const dir = getDir()
+      await writeConfig(dir, CONFIG)
+      for (const blocked of [false, true]) {
+        const home = join(dir, blocked ? 'blocked-home' : 'home')
+        await mkdir(join(home, '.crucible/forge'), {recursive: true})
+        if (blocked) await writeFile(join(home, '.crucible/forge/logs'), 'storage blocked')
+        let raw = ''
+        const listed = await runCommand(dir, 'plugin', ['list', '--json'], {HOME: home}, (cwd, argv, options) =>
+          runPipe(cwd, argv, {
+            ...options,
+            inspectRaw: (stdout) => {
+              raw = stdout
+            },
+          }),
+        )
+        expect(listed.exitCode).toBe(0)
+        expect(JSON.parse(raw)).toMatchObject({plugins: [], error: null})
+        if (!blocked) expect(existsSync(join(home, '.crucible/forge/logs'))).toBe(false)
+      }
     },
     TIMEOUT_MS,
   )
