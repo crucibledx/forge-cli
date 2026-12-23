@@ -204,15 +204,18 @@ batch with incomplete cleanup remains blocked2.
 The twelve required modules are quality, business, e2e, human-dx, agent-cli, security, performance, native-macos,
 native-windows, build, harness-smoke and plugin-load-check. `scripts/validation-lanes.ts` defines their commands,
 scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs as one matrix job per entry in
-`pluginLoadCheckJobs` and OS (`ubuntu-latest`, `macos-15-intel`, `windows-latest`; spec 0008 §8): one per v0.8 plugin
+`pluginLoadCheckJobs` and OS (`ubuntu-latest`, `macos-15`, `windows-latest`; spec 0008 §8): one per v0.8 plugin
 harness (Claude Code, Droid) and scope (user, project), plus the crucible-loop, native-codex, Droid CLI-activation and
 Codex fixture jobs; the gate's
 `needs.lanes.result` covers every job, so a failed job fails `Deterministic gate`, and `check:contracts` rejects a
 matrix that drops, duplicates or moves one.
-The macOS lane and the macOS load-check jobs use the standard native `macos-15-intel` image. GitHub canceled the
-earlier ARM `macos-latest`
-job without assigning a runner after15 minutes of capacity retries. This image change retains the same checks,
-deadlines and fail-closed gate; it is not cross-compilation or an ARM execution claim.
+The macOS lane and the macOS load-check jobs use GitHub's arm64 `macos-15` image (spec 0008 §8). Since #6 the lane
+had used `macos-15-intel`, only because GitHub canceled an earlier ARM `macos-latest` job without assigning a runner
+after 15 minutes of capacity retries; in v0.11.0 hosted Intel runners stopped being assigned, so it moved back to arm64
+with the same checks, deadlines and fail-closed gate. One job, `macos-intel-smoke`, builds forge and runs
+`test:compiled` on `macos-15-intel` for the shipped `darwin-x64` binary. It is not one of the twelve required modules:
+it sits outside the `lanes` matrix, `Deterministic gate` does not need it, and its timeout is 10 minutes, so a failure
+or a missing Intel runner never blocks a merge. `check:contracts` rejects a gate that needs it and any other Intel job.
 Suite membership lives in `scripts/registry/suites.ts`, not package-script argument lists. Unit files stay co-located
 with their layers; security and platform suites intentionally overlap them. `test:platform` means additional native
 OS checks, not all Linux validation: portable suites plus the independent Linux build already cover Linux.
