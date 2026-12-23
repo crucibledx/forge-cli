@@ -1,6 +1,6 @@
 import {existsSync, readdirSync} from 'node:fs'
 import {cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
-import {delimiter, dirname, join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 
 import {z} from 'zod'
 
@@ -400,6 +400,21 @@ interface Context {
   transcript: {label: string; text: string}[]
 }
 
+/**
+ * `env` with `dir` first on PATH, under the single key `PATH`. Windows variable names are case-insensitive and the
+ * sandbox env also carries the parent's `Path`; left in, the child can read that copy, which lacks `dir`.
+ */
+export function withPath(
+  env: Record<string, string>,
+  dir: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const other = (key: string) => platform === 'win32' && key !== 'PATH' && key.toUpperCase() === 'PATH'
+  const current = env.PATH ?? Object.entries(env).find(([key]) => other(key))?.[1]
+  const rest = Object.fromEntries(Object.entries(env).filter(([key]) => !other(key)))
+  return {...rest, PATH: [dir, current].filter(Boolean).join(platform === 'win32' ? ';' : ':')}
+}
+
 async function exec(
   ctx: Pick<Context, 'project' | 'deadline' | 'transcript'>,
   label: string,
@@ -680,7 +695,7 @@ async function cliActivationIn(ctx: Context): Promise<string> {
   // forge runs this `droid`; the job's own listing keeps using droidCli, like every other Droid job.
   const bin = await installExact(ctx, 'droid', droidPackage, DROID_VERSION, join(ctx.root, 'droid-cli'))
   if (!bin) return 'not reached (droid did not install)'
-  const env = {...ctx.env, PATH: [bin, ctx.env.PATH].filter(Boolean).join(delimiter)}
+  const env = withPath(ctx.env, bin)
   const sync = (label: string, extra: string[] = []) =>
     exec(ctx, label, [ctx.binary, ...where.sync, ...extra], env, 240000)
   const droidList = (label: string) =>
@@ -796,8 +811,8 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   const bin = await installExact(ctx, 'codex', codexPackage, CODEX_VERSION, ctx.installDir)
   if (!bin) return 'not reached (codex did not install)'
   const [cli] = codexCli(ctx.installDir)
-  const env = {...ctx.env, CODEX_HOME: codexHome, PATH: [bin, ctx.env.PATH].filter(Boolean).join(delimiter)}
-  const codexEnv = {...ctx.cliEnv, CODEX_HOME: codexHome, PATH: env.PATH}
+  const env = {...withPath(ctx.env, bin), CODEX_HOME: codexHome}
+  const codexEnv = {...withPath(ctx.cliEnv, bin), CODEX_HOME: codexHome}
   const source = join(ctx.home, 'sources', CODEX_PLUGIN)
   await cp(fixtureDir(CODEX_PLUGIN), source, {recursive: true})
   const sources: Record<string, string> = {[CODEX_PLUGIN]: source}
@@ -1023,11 +1038,9 @@ export async function loadCheck(
       checks: report.checks,
       transcript: report.transcript,
     }
-    // Codex goes under the canonical root, as droid does: with the 8.3 short temp path (RUNNER~1) on PATH, forge found
-    // no codex on Windows.
     report.mode =
       job.harness === 'codex'
-        ? await codexLoadCheckIn({...base, job, installDir: join(base.root, 'codex-cli')})
+        ? await codexLoadCheckIn({...base, job, installDir: join(sandbox.root, 'codex-cli')})
         : await loadCheckIn({...base, job, fixture: FIXTURES[fixture]}, fixture, forceFallback)
   } catch (error) {
     report.checks.push(check('load check setup', false, String(error).slice(-TRANSCRIPT_CHARS)))
