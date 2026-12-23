@@ -4,6 +4,7 @@ import {delimiter, dirname, join, resolve} from 'node:path'
 
 import {z} from 'zod'
 
+import {codexCommandLine} from '../src/application/commands/sync/codex-activation'
 import {SYNC_MESSAGES} from '../src/application/commands/sync/messages'
 import {pluginId, USER_MARKETPLACE} from '../src/domain/plugins/activation'
 import {DROID_ACTIVATION_ROOT} from '../src/infrastructure/plugins/activation-record'
@@ -835,7 +836,7 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
 
   await Bun.write(config, codexConfig(sources))
   const first = await sync('first forge sync')
-  ran('first forge sync', first, `codex plugin marketplace add ${root}`)
+  ran('first forge sync', first, codexMarketplaceAdd(root))
   ran('first forge sync', first, add(CODEX_PLUGIN))
   await agrees('after the first sync', [CODEX_PLUGIN])
   const version = lockedVersion(await readJson(join(forge, 'forge.lock')), CODEX_PLUGIN, 'codex') ?? '(not locked)'
@@ -887,15 +888,26 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   )
   return 'harness (codex plugin list --json and codex mcp list --json, no login)'
 }
+/**
+ * The `.claude.json` that trusts `project`. Claude Code looks a project up by its path with forward slashes on Windows,
+ * so a backslash key alone leaves the folder untrusted and the session loads no project plugin.
+ */
+export function claudeTrust(project: string, platform: NodeJS.Platform = process.platform) {
+  const keys = platform === 'win32' ? new Set([project, project.replaceAll('\\', '/')]) : [project]
+  return {projects: Object.fromEntries([...keys].map((key) => [key, {hasTrustDialogAccepted: true}]))}
+}
+
+/** The line forge reports for registering `root`, quoted the way forge quotes it on `platform`. */
+export const codexMarketplaceAdd = (root: string, platform: NodeJS.Platform = process.platform) =>
+  codexCommandLine({args: ['plugin', 'marketplace', 'add', root]}, platform)
+
 async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolean): Promise<string> {
   const {job} = ctx
   const where = paths(job, ctx.project, ctx.home)
   if (job.harness === 'claude-code' && job.scope === 'project')
-    await writeFile(
-      join(ctx.home, '.claude.json'),
-      JSON.stringify({projects: {[ctx.project]: {hasTrustDialogAccepted: true}}}, null, 2) + '\n',
-      {mode: 0o600},
-    )
+    await writeFile(join(ctx.home, '.claude.json'), JSON.stringify(claudeTrust(ctx.project), null, 2) + '\n', {
+      mode: 0o600,
+    })
   const {plugin} = ctx.fixture
   await harnessVersion(ctx)
   if (fixture === 'cli-activation') return cliActivationIn(ctx)
@@ -1011,9 +1023,11 @@ export async function loadCheck(
       checks: report.checks,
       transcript: report.transcript,
     }
+    // Codex goes under the canonical root, as droid does: with the 8.3 short temp path (RUNNER~1) on PATH, forge found
+    // no codex on Windows.
     report.mode =
       job.harness === 'codex'
-        ? await codexLoadCheckIn({...base, job, installDir: join(sandbox.root, 'codex-cli')})
+        ? await codexLoadCheckIn({...base, job, installDir: join(base.root, 'codex-cli')})
         : await loadCheckIn({...base, job, fixture: FIXTURES[fixture]}, fixture, forceFallback)
   } catch (error) {
     report.checks.push(check('load check setup', false, String(error).slice(-TRANSCRIPT_CHARS)))

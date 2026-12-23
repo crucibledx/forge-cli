@@ -8,6 +8,8 @@ import {
   catalogDropped,
   claudeInitAgents,
   claudeInitPlugins,
+  claudeTrust,
+  codexMarketplaceAdd,
   CRUCIBLE_LOOP_IF_RULES,
   crucibleLoopHookChecks,
   droidListed,
@@ -245,5 +247,29 @@ describe('plugin load check (spec 0004)', () => {
       [true, 'missing: none; differing: none'],
       [false, 'missing: n/native-codex/1.3.0/hooks/hooks.json; differing: none'],
     ])
+  })
+})
+
+describe('plugin load check on Windows paths (spec 0008 §8)', () => {
+  it('trusts the project under the forward-slash key Claude Code looks up on Windows', () => {
+    expect(claudeTrust('C:\\Users\\runner\\project', 'win32')).toEqual({
+      projects: {
+        'C:\\Users\\runner\\project': {hasTrustDialogAccepted: true},
+        'C:/Users/runner/project': {hasTrustDialogAccepted: true},
+      },
+    })
+    expect(claudeTrust('/home/runner/project', 'linux')).toEqual({
+      projects: {'/home/runner/project': {hasTrustDialogAccepted: true}},
+    })
+  })
+
+  it('expects the marketplace add line quoted the way forge prints a Windows path', () => {
+    const root = "C:\\Users\\o'neil\\.crucible\\forge\\marketplaces\\codex"
+    expect(codexMarketplaceAdd(root, 'win32')).toBe(
+      "codex plugin marketplace add 'C:\\Users\\o''neil\\.crucible\\forge\\marketplaces\\codex'",
+    )
+    expect(codexMarketplaceAdd('/home/u/.crucible/forge/marketplaces/codex', 'linux')).toBe(
+      'codex plugin marketplace add /home/u/.crucible/forge/marketplaces/codex',
+    )
   })
 })
