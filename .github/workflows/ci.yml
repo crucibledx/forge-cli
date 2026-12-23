@@ -16,7 +16,7 @@ permissions:
 jobs:
   lanes:
     # Linux load-check rows keep their names; macOS and Windows rows append the OS (spec 0008 §8).
-    name: ${{ matrix.harness && format('{0} ({1}, {2} scope{3}{4})', matrix.lane, matrix.harness, matrix.scope, matrix.fixture && format(', {0}', matrix.fixture) || '', matrix.os == 'macos-15-intel' && ', macos' || matrix.os == 'windows-latest' && ', windows' || '') || matrix.lane }}
+    name: ${{ matrix.harness && format('{0} ({1}, {2} scope{3}{4})', matrix.lane, matrix.harness, matrix.scope, matrix.fixture && format(', {0}', matrix.fixture) || '', matrix.os == 'macos-15' && ', macos' || matrix.os == 'windows-latest' && ', windows' || '') || matrix.lane }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     # Selects the plugin-load-check job; empty for every other lane. No lane receives secrets or auth env.
@@ -39,7 +39,7 @@ jobs:
           - {lane: agent-cli, os: ubuntu-latest, checks: ['test:agent']}
           - {lane: security, os: ubuntu-latest, checks: ['test:security', 'check:security-audit']}
           - {lane: performance, os: ubuntu-latest, checks: ['test:performance']}
-          - {lane: native-macos, os: macos-15-intel, checks: ['build', 'test:platform', 'test:compiled']}
+          - {lane: native-macos, os: macos-15, checks: ['build', 'test:platform', 'test:compiled']}
           - {lane: native-windows, os: windows-latest, checks: ['build', 'test:platform', 'test:compiled']}
           - {lane: build, os: ubuntu-latest, checks: ['build', 'test:compiled']}
           - {lane: harness-smoke, os: ubuntu-latest, checks: ['build', 'test:harness-smoke']}
@@ -121,35 +121,35 @@ jobs:
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: claude-code,
               scope: user,
               checks: ['build', 'test:plugin-load-check'],
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: claude-code,
               scope: project,
               checks: ['build', 'test:plugin-load-check'],
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: droid,
               scope: user,
               checks: ['build', 'test:plugin-load-check'],
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: droid,
               scope: project,
               checks: ['build', 'test:plugin-load-check'],
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: claude-code,
               scope: project,
               fixture: crucible-loop,
@@ -157,7 +157,7 @@ jobs:
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: droid,
               scope: project,
               fixture: crucible-loop,
@@ -165,7 +165,7 @@ jobs:
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: claude-code,
               scope: project,
               fixture: native-codex,
@@ -173,7 +173,7 @@ jobs:
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: droid,
               scope: project,
               fixture: native-codex,
@@ -181,7 +181,7 @@ jobs:
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: droid,
               scope: user,
               fixture: cli-activation,
@@ -189,7 +189,7 @@ jobs:
             }
           - {
               lane: plugin-load-check,
-              os: macos-15-intel,
+              os: macos-15,
               harness: codex,
               scope: user,
               fixture: codex-target,
@@ -296,6 +296,25 @@ jobs:
         if: always() && steps.install.outcome == 'success' && matrix.checks[3]
         run: bun run ${{ matrix.checks[3] }}
 
+  # Advisory, never required: hosted Intel macOS runners are being wound down, so this job is outside the lanes matrix
+  # and the gate does not need it; a failure or a missing runner never blocks a merge. It covers the darwin-x64 binary
+  # forge ships (spec 0008 §8).
+  macos-intel-smoke:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - name: build
+        run: bun run build
+      - name: test:compiled
+        run: bun run test:compiled
   # The required check. needs.lanes.result is success only if every matrix lane succeeded in this run attempt,
   # including lanes carried over by "Re-run failed jobs"; failed, cancelled or skipped lanes fail it.
   gate:

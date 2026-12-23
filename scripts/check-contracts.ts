@@ -9,6 +9,8 @@ import {SAFETY_LAYERS, safetyLedger} from './safety-ledger'
 import {
   acceptanceIds,
   businessRuleIds,
+  ciRunners,
+  INTEL_SMOKE_JOB,
   LANE_BUDGET_MS,
   laneJobEnv,
   pluginLoadCheckJobs,
@@ -164,7 +166,26 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
     ), 'Workflow matrix differs from registry')
   require(matrix.find((row: {lane: string}) => row.lane === 'native-windows')?.os === 'windows-latest' &&
     matrix.find((row: {lane: string}) => row.lane === 'native-macos')?.os ===
-      'macos-15-intel', 'Native jobs must use the selected native hosted runners (no cross-compilation)')
+      'macos-15', 'Native jobs must use the selected native hosted runners (no cross-compilation)')
+  // Hosted Intel macOS runners are being wound down: one advisory smoke job may use one, and no required job may.
+  type Job = {'runs-on'?: string; 'timeout-minutes'?: number; steps?: Record<string, unknown>[]}
+  const jobs = (ci.jobs ?? {}) as Record<string, Job>
+  const smoke = jobs[INTEL_SMOKE_JOB]
+  const smokeRuns = (smoke?.steps ?? []).map((step) => step.run)
+  require(smoke?.['runs-on'] === 'macos-15-intel' &&
+    (smoke['timeout-minutes'] ?? 0) > 0 &&
+    (smoke['timeout-minutes'] ?? 0) <= 10 &&
+    ['bun install --frozen-lockfile', 'bun run build', 'bun run test:compiled'].every((run) =>
+      smokeRuns.includes(run),
+    ) &&
+    (smoke.steps ?? [])
+      .filter((step) => String(step.uses).startsWith('actions/checkout@'))
+      .every((step) => (step.with as Record<string, unknown>)?.ref === '${{ github.sha }}') &&
+    ![ci.jobs?.gate?.needs ?? []].flat().includes(INTEL_SMOKE_JOB) &&
+    matrix.every((row) => (ciRunners as readonly string[]).includes(String(row.os))) &&
+    Object.entries(jobs).every(
+      ([id, job]) => id === 'lanes' || id === INTEL_SMOKE_JOB || job['runs-on'] === 'ubuntu-latest',
+    ), 'Intel macOS must be one advisory, timeboxed smoke job that the gate does not need')
   require(LANE_BUDGET_MS > 0 &&
     LANE_BUDGET_MS <= 600000 &&
     ci.jobs?.lanes?.['timeout-minutes'] * 60000 === LANE_BUDGET_MS &&

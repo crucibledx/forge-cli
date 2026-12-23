@@ -222,7 +222,11 @@ export const pluginLoadCheckJobs = [
 ] as const
 export type PluginLoadCheckJob = (typeof pluginLoadCheckJobs)[number]
 /** The hosted runners every plugin-load-check job runs on: the native lanes' images plus Linux. */
-export const pluginLoadCheckRunners = ['ubuntu-latest', 'macos-15-intel', 'windows-latest'] as const
+export const pluginLoadCheckRunners = ['ubuntu-latest', 'macos-15', 'windows-latest'] as const
+/** The runners lanes may use. Intel macOS is not one: only the advisory smoke job runs there (spec 0008 §8). */
+export const ciRunners = pluginLoadCheckRunners
+/** The one job on hosted Intel macOS, outside the lanes matrix and the gate. */
+export const INTEL_SMOKE_JOB = 'macos-intel-smoke'
 /** The only environment a lane job declares: the load-check selectors. No credentials, no auth tokens. */
 export const laneJobEnv = {
   LOAD_CHECK_HARNESS: '${{ matrix.harness }}',
