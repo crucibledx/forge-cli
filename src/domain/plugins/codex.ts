@@ -497,6 +497,9 @@ const slugify = (value: string) =>
     .toLowerCase()
     .replace(/^-+|-+$/g, '') || 'migrated'
 
+/** The skill Codex migrates a command into, `.codex-plugin/migrated-command-skills/<name>/`. */
+export const codexMigratedSkillName = (command: string) => slugify(`source-command-${command}`)
+
 /** Codex's `has_unsupported_command_template_features`. */
 const usesTemplateFeatures = (body: string) =>
   body.includes('$ARGUMENTS') ||
@@ -532,7 +535,7 @@ export function codexCommandSkips(commands: readonly PluginComponent[]): Array<{
   for (const command of commands) {
     if (command.kind !== K.COMMAND) continue
     const {description, body} = parseCommand(decoder.decode(command.files[0].content))
-    const slug = slugify(`source-command-${command.name}`)
+    const slug = codexMigratedSkillName(command.name)
     if (command.name === 'README') reasons.set(command.name, CODEX_COMMAND_SKIPS.README)
     else if (!description) reasons.set(command.name, CODEX_COMMAND_SKIPS.NO_DESCRIPTION)
     else if ([...slug].length > MAX_SKILL_NAME) reasons.set(command.name, CODEX_COMMAND_SKIPS.LONG_NAME)

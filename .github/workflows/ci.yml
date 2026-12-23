@@ -110,6 +110,14 @@ jobs:
               fixture: cli-activation,
               checks: ['build', 'test:plugin-load-check'],
             }
+          - {
+              lane: plugin-load-check,
+              os: ubuntu-latest,
+              harness: codex,
+              scope: user,
+              fixture: codex-target,
+              checks: ['build', 'test:plugin-load-check'],
+            }
     steps:
       - uses: actions/checkout@v4
         with:
