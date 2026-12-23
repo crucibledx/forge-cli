@@ -19,6 +19,11 @@ created: 2026-12-03
 > removed (§4, §5, §9, AC-6, AC-14). Both ship as part 3 (Rollout); the reasons and catalog counts are in
 > [Amendment rationale](#amendment-rationale-v090). Every other acceptance row is unchanged.
 
+> **Amendment (v0.11.0, [#135](https://github.com/crucibledx/forge-cli/issues/135); approved by merging its PR).**
+> Compile no longer shortens over-cap descriptions by default: they are delivered byte for byte with a
+> `description-over-cap` warning, and `compile.minify: true` shortens them (0005 §3 and §11, as amended). Droid's skill
+> description cap is 200 (§5, §9). Every acceptance row is unchanged.
+
 > **Superseded in part by [0007](0007-codex-plugin-sources.md) (v0.9.0, #138).** Codex layouts are read: the
 > `.codex-plugin/plugin.json` row of §1, `NativeLayoutUnsupported` (§2), §6, the Codex clause of AC-1 and AC-16
 > follow 0007, and part 3's manifest-less row also requires no `.codex-plugin/` directory.
@@ -399,8 +404,9 @@ regexes stay `approximated` (§4).
 
 With `compile.enabled: false` nothing is mapped and each Droid-dialect agent and hook delivered to Claude Code gets
 `approximated: tool names not mapped (compile is disabled)`. Under the defaults compile also applies its usual edits
-(Droid skill descriptions over 199 characters are shortened, missing `name`/`description` filled); each is in the
-compile manifest. 0005's rows keep holding for components without a dialect.
+(missing `name`/`description` filled; Droid skill descriptions over 200 characters are shortened only with
+`compile.minify: true`, 0005 as amended for #135); each is in the compile manifest. 0005's rows keep holding for
+components without a dialect.
 
 **`COMPILER_VERSION`** (`version.ts`, "bump when compile or emit bytes change"): part 1 bumps 4 → 5 (dialect skip,
 emitter rewrites), part 2 bumps 5 → 6 (dialect tables), and part 3 bumps it once more for §4's `commandRegex`
@@ -444,7 +450,7 @@ restart, the #129 install check, `claude plugin validate` on the Claude Code tre
 
 | Feature | Droid | Claude Code | What forge does |
 |---|---|---|---|
-| Skill descriptions over 199 chars | Compile shortens them (default) | Unchanged | Listed in the compile manifest; `compile.enabled: false` keeps them |
+| Skill descriptions over 200 chars | Shows the first 199 characters and `…` | Unchanged | Delivered unchanged with a `description-over-cap` warning in the compile manifest; `compile.minify: true` shortens them, each edit listed there |
 | `commandRegex` | Filters `Execute` calls | Handler `if`: one rule, tested per subcommand | Simple patterns become `if` rules, one handler copy per alternative, `approximated`; one that does not compile drops the group (Droid ignores it); others removed with a warning line. A Claude Code version that ignores `if` would run every copy on each Bash call |
 | Manifest without `version` | — | Versioned by commit SHA | Synthesized from the content hash: `0.0.0+content-<h>`, Claude Code `0.0.0-content-<h>`; each edit moves the plugin's path, so open sessions need `/reload-plugins` or a restart |
 | Handler `if` | Not supported | Filters the call | `approximated` for Droid |
