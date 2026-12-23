@@ -1,6 +1,6 @@
 ---
 name: forge-cli
-description: Install and manage harness plugins and shared skills with the forge CLI. Use when asked to add a plugin to Claude Code, Droid or Codex, check a plugin package before installing it, or see what forge installed and whether it drifted.
+description: Install and manage harness plugins and shared skills with the forge CLI. Use when asked to add, update or remove a plugin for Claude Code, Droid or Codex, check a plugin package before installing it, or see what forge installed and whether it drifted.
 ---
 
 # Forge: plugins for every harness
@@ -28,17 +28,21 @@ Run every command non-interactively: pass `--yes` to apply a change and `--json`
    warning that a plugin is declared but not installed means the harness still has to load it: restart the harness,
    or trust the folder in Claude Code.
 5. Later, `forge status` shows drift and `forge sync` (with `--global` for user scope) reinstalls the locked versions.
+   A git branch moving upstream changes nothing until you run `forge plugin update <name> --yes --json` (no name:
+   every plugin), which relocks each moved `ref` to its new SHA and lists those plugins in `updated`.
+6. To uninstall one plugin: `forge plugin remove <name> --yes --json`. Forge deletes its entry, settings keys, files
+   and every cached version.
 
 ## Rules
 
-- `forge plugin add` refuses a name already in the config (`PluginExists`). Edit that entry instead, then run
-  `forge sync`.
+- `forge plugin add` refuses a name already in the config (`PluginExists`); `remove` and `update` refuse a name
+  that is not there (`PluginNotFound`) and a plugin forge generates, such as the guardian (`GeneratedPlugin`).
 - `--force` overwrites forge-owned files and settings keys that were changed outside forge. Use it only when the user
   asks; `--yes` never implies it.
 - Without `--yes`, a change asks for confirmation; with no terminal, or with `--json`, it refuses instead. Cancelling
   exits non-zero and writes nothing.
-- With `plugin_activation: cli` on the user config's `droid` entry, or with Codex enabled, a `--global` add ends by
-  running the harness CLI to install the plugin. Its failures are warnings: the add stands and the next
+- With `plugin_activation: cli` on the user config's `droid` entry, or with Codex enabled, a `--global` add, update or remove ends by
+  running the harness CLI to install, update or remove the plugin. Its failures are warnings: the add stands and the next
   `forge sync --global` retries.
 
 See `docs/plugins.md` for the package format and what each harness receives.

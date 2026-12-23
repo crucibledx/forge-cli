@@ -66,12 +66,14 @@ interface SyncDependencies {
   transaction?: TransactionIO
 }
 
-/** How a command that edits the config before syncing (`forge plugin add`) shapes the run. */
+/** How a `forge plugin` command that edits the config, or re-resolves plugins, before syncing shapes the run. */
 export interface SyncHooks {
   /** The config the run plans from, edited in memory; throws to refuse the edit before anything is read. */
   config?: (config: ProjectConfig) => ProjectConfig
   /** The config file bytes the transaction writes, edited the same way, before `lastSync` is set. */
   configBytes?: (current: Uint8Array | null, config: ProjectConfig) => Uint8Array
+  /** The plugins whose git `ref` resolves again, from the edited config (`forge plugin update`). */
+  refresh?: (config: ProjectConfig) => ReadonlySet<string>
   /** Asked after the plan is shown and before the first write; false cancels the run. */
   confirm?: () => Promise<boolean>
   /** Receives the redacted failure the run renders. */
@@ -117,6 +119,7 @@ export async function runSyncWithDependencies(
     let context = await service.buildContext(boundary.root)
     config = context.projectConfig ?? undefined
     if (!config) throw new CommandError(M.errors.noConfig, M.errors.noConfigHint)
+    const configured = Boolean(config.plugins?.length)
     if (hooks.config) {
       config = hooks.config(config)
       context = {...context, projectConfig: config}
@@ -124,8 +127,9 @@ export async function runSyncWithDependencies(
     if (context.ignoredConfigKeys?.length)
       renderer.renderWarning(SHARED_MESSAGES.ignoredConfigKeys(context.ignoredConfigKeys))
     const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
-    // A previous plugin install makes an empty config valid: this run removes what the install left.
-    validateConfig(config, true, await pluginInstallExists(boundary.root, scope))
+    // A previous plugin install makes an empty config valid: this run removes what the install left. So does an
+    // edit that removed the last entry, even one that never installed: the run still has to write the config.
+    validateConfig(config, true, configured || (await pluginInstallExists(boundary.root, scope)))
     validatePluginScopes(config.plugins ?? [], scope)
     const enabled = new Set(config.harnesses.filter((harness) => harness.enabled).map((harness) => harness.id))
     const definitions = [...enabled].map(getHarness)
@@ -150,6 +154,7 @@ export async function runSyncWithDependencies(
       enabled,
       compile: config.compile,
       activation: pluginActivation(config),
+      refresh: hooks.refresh?.(config),
     })
     refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]

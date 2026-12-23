@@ -240,6 +240,8 @@ export async function planPlugins(input: {
   activation?: PluginActivation
   /** Codex's home, whose `config.toml` says whether Codex registered the Codex-only root; defaults to `$CODEX_HOME`. */
   codexHome?: string
+  /** Plugins whose git `ref` resolves again (`forge plugin update`). */
+  refresh?: ReadonlySet<string>
 }): Promise<PluginPlan> {
   const {root, scope} = input
   const codexEnabled = scope === PLUGIN_SCOPES.USER && input.enabled.has(PLUGIN_HARNESSES.CODEX)
@@ -298,6 +300,7 @@ export async function planPlugins(input: {
     retain: retainedHarnesses,
     deliver,
     outOfScope,
+    refresh: input.refresh,
     compile: {
       scope,
       config: compileConfig,

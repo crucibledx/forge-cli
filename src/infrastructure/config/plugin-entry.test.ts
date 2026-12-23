@@ -4,7 +4,7 @@ import {parse} from 'yaml'
 import type {ProjectConfig} from '@domain/config/types'
 import type {PluginConfig} from '@domain/plugins'
 
-import {configWithPlugin} from './plugin-entry'
+import {configWithoutPlugin, configWithPlugin} from './plugin-entry'
 
 const plugin: PluginConfig = {
   name: 'hello',
@@ -77,5 +77,39 @@ describe('configWithPlugin', () => {
       plugin,
     )
     expect(parse(missing.toString()).plugins).toEqual([plugin])
+  })
+})
+
+describe('configWithoutPlugin', () => {
+  const text = [
+    '# my config',
+    'version: "1"',
+    'sources: []',
+    'plugins:',
+    '  # pinned',
+    '  - name: other',
+    '    source: {type: local, path: ./other} # stays',
+    '  - name: hello',
+    '    source: {type: local, path: ./hello}',
+    '',
+  ].join('\n')
+  const without = (source: string, name: string) => {
+    const parsed = parse(source) as ProjectConfig
+    const config = {...parsed, plugins: parsed.plugins?.filter((entry) => entry.name !== name)}
+    return configWithoutPlugin(Buffer.from(source), config, name).toString()
+  }
+
+  it('deletes only the named entry and keeps comments', () => {
+    const edited = without(text, 'hello')
+    expect(edited).toContain('# my config')
+    expect(edited).toContain('# pinned')
+    expect(edited).toContain('# stays')
+    expect(parse(edited).plugins).toEqual([{name: 'other', source: {type: 'local', path: './other'}}])
+  })
+
+  it('leaves an empty list, not a null key, when the last entry goes', () => {
+    const edited = without(without(text, 'hello'), 'other')
+    expect(edited).toContain('# my config')
+    expect(parse(edited).plugins).toEqual([])
   })
 })
