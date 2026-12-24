@@ -124,10 +124,12 @@ it('AC-19 a POSIX sandbox env is unchanged: bin first on PATH, other allowlisted
     Path: '/opt/bin',
   })
 })
-it('AC-19 the real sandbox env has one PATH key with the sandbox bin first', () => {
+it('AC-19 the real sandbox env has the sandbox bin first on PATH, under one PATH key on Windows', () => {
   const sandbox = createTestSandbox('path-key-', dir())
   try {
-    expect(pathKeys(sandbox.env)).toEqual(['PATH'])
+    if (process.platform === 'win32') expect(pathKeys(sandbox.env)).toEqual(['PATH'])
+    // On POSIX `Path` is an ordinary variable: an inherited one stays as it was.
+    else expect(Object.hasOwn(sandbox.env, 'Path') ? sandbox.env.Path : undefined).toBe(process.env.Path)
     expect(sandbox.env.PATH.startsWith(join(sandbox.root, 'bin') + delimiter)).toBe(true)
   } finally {
     sandbox.dispose()
