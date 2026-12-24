@@ -13,7 +13,7 @@ import {
   INTEL_SMOKE_JOB,
   LANE_BUDGET_MS,
   laneJobEnv,
-  LOAD_CHECK_SEQUENCE,
+  MACOS_SEQUENCE,
   pluginLoadCheckJobs,
   pluginLoadCheckRunners,
   validationLanes,
@@ -144,14 +144,36 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
     !ci.on.pull_request['paths-ignore'], 'Every PR must run every module without path skips')
   require(ci.jobs?.lanes?.strategy?.['fail-fast'] === false &&
     !ci.jobs.lanes.needs, 'Modules must be independent with fail-fast disabled')
-  type MatrixRow = {lane: string; os?: string; harness?: string; scope?: string; fixture?: string; checks?: string[]}
+  type MatrixRow = {
+    lane: string
+    os?: string
+    harness?: string
+    scope?: string
+    fixture?: string
+    timeout?: number
+    checks?: string[]
+  }
   const matrix: MatrixRow[] = ci.jobs?.lanes?.strategy?.matrix?.include ?? []
   const rowsOf = (id: string) => matrix.filter((row) => row.lane === id)
-  // The load check is one lane with one matrix row per job (harness, scope, fixture) and runner, except on the sequence
-  // runner, where one row runs every job; every other lane is one row.
-  const rowRunners = pluginLoadCheckRunners.filter((os) => os !== LOAD_CHECK_SEQUENCE.os)
-  const rowCount = (id: string) => (id === 'plugin-load-check' ? pluginLoadCheckJobs.length * rowRunners.length + 1 : 1)
-  const sequenceRows = rowsOf('plugin-load-check').filter((row) => row.os === LOAD_CHECK_SEQUENCE.os)
+  // The load check is one lane with one matrix row per job (harness, scope, fixture) and runner; every other lane is one
+  // row. On macOS the native-macos row also runs every load-check job, so a PR needs one macOS runner.
+  const rowRunners = pluginLoadCheckRunners.filter((os) => os !== MACOS_SEQUENCE.os)
+  const rowCount = (id: string) => (id === 'plugin-load-check' ? pluginLoadCheckJobs.length * rowRunners.length : 1)
+  const macosRows = matrix.filter((row) => row.os === MACOS_SEQUENCE.os)
+  const sequenceChecks = [...new Set([...requiredChecks[MACOS_SEQUENCE.lane], ...requiredChecks['plugin-load-check']])]
+  require(macosRows.length === 1 &&
+    macosRows.every(
+      (row) =>
+        row.lane === MACOS_SEQUENCE.lane &&
+        row.fixture === MACOS_SEQUENCE.fixture &&
+        row.harness === undefined &&
+        row.scope === undefined &&
+        row.timeout === MACOS_SEQUENCE.timeoutMinutes &&
+        JSON.stringify(row.checks) === JSON.stringify(sequenceChecks),
+    ) &&
+    matrix.every(
+      (row) => row.os === MACOS_SEQUENCE.os || row.timeout === undefined,
+    ), 'One macOS job must run native-macos and then every load-check job, under its own timeout')
   require(matrix.length === required.reduce((sum, id) => sum + rowCount(id), 0) &&
     required.every((id) => rowsOf(id).length === rowCount(id)) &&
     pluginLoadCheckJobs.every((job) =>
@@ -165,10 +187,6 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
               row.os === os,
           ).length === 1,
       ),
-    ) &&
-    sequenceRows.length === 1 &&
-    sequenceRows.every(
-      (row) => row.fixture === LOAD_CHECK_SEQUENCE.fixture && row.harness === undefined && row.scope === undefined,
     ), 'Workflow matrix differs from registry')
   require(matrix.find((row: {lane: string}) => row.lane === 'native-windows')?.os === 'windows-latest' &&
     matrix.find((row: {lane: string}) => row.lane === 'native-macos')?.os ===
@@ -194,15 +212,20 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
     ), 'Intel macOS must be one advisory, timeboxed smoke job that the gate does not need')
   require(LANE_BUDGET_MS > 0 &&
     LANE_BUDGET_MS <= 600000 &&
-    ci.jobs?.lanes?.['timeout-minutes'] * 60000 === LANE_BUDGET_MS &&
+    // Only the macOS row, which runs two lanes' checks, sets its own timeout; capped so it stays a feedback budget.
+    ci.jobs?.lanes?.['timeout-minutes'] === `\${{ matrix.timeout || ${LANE_BUDGET_MS / 60000} }}` &&
+    MACOS_SEQUENCE.timeoutMinutes <= 15 &&
     ci.jobs?.gate?.['timeout-minutes'] <= 5, 'Feedback execution budgets missing')
-  require(input.lanes.every(
-    (lane) =>
-      rowsOf(lane.id).length > 0 &&
-      rowsOf(lane.id).every(
-        (row) => JSON.stringify(row.checks) === JSON.stringify(lane.checks.map((check) => check.command[2])),
-      ),
-  ), 'Workflow matrix checks differ from registry')
+  const registryChecks = (id: string) =>
+    input.lanes.find((lane) => lane.id === id)?.checks.map((check) => check.command[2]) ?? []
+  const rowChecks = (row: MatrixRow) =>
+    row.os === MACOS_SEQUENCE.os
+      ? [...new Set([...registryChecks(row.lane), ...registryChecks('plugin-load-check')])]
+      : registryChecks(row.lane)
+  require(input.lanes.every((lane) => rowsOf(lane.id).length > 0) &&
+    matrix.every(
+      (row) => JSON.stringify(row.checks) === JSON.stringify(rowChecks(row)),
+    ), 'Workflow matrix checks differ from registry')
   const lanes = ci.jobs?.lanes as {env?: Record<string, string>; steps?: Record<string, unknown>[]} | undefined
   const steps = lanes?.steps ?? []
   // Lanes run without credentials: no secret or token reference anywhere, and no env beyond the load-check selectors.

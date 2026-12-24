@@ -39,7 +39,7 @@ import {
 } from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
 import {createTestSandbox} from './test-sandbox'
-import {LOAD_CHECK_SEQUENCE, type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
+import {MACOS_SEQUENCE, type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
 
 /**
  * Plugin load check (spec 0004): the compiled forge binary installs the cover-all fixture as a local plugin for one
@@ -1084,9 +1084,9 @@ export const runName = ({job, fixture}: LoadCheckRun) =>
  * fixture (the macOS row, spec 0008 §8); any other fixture is `selectJobs` with that fixture.
  */
 export function selectRuns(env: Record<string, string | undefined>): LoadCheckRun[] {
-  if (env.LOAD_CHECK_FIXTURE === LOAD_CHECK_SEQUENCE.fixture) {
+  if (env.LOAD_CHECK_FIXTURE === MACOS_SEQUENCE.fixture) {
     if (env.LOAD_CHECK_HARNESS || env.LOAD_CHECK_SCOPE)
-      throw new Error(`LOAD_CHECK_FIXTURE=${LOAD_CHECK_SEQUENCE.fixture} runs every job; set no harness or scope`)
+      throw new Error(`LOAD_CHECK_FIXTURE=${MACOS_SEQUENCE.fixture} runs every job; set no harness or scope`)
     return pluginLoadCheckJobs.map((job) => ({job, fixture: 'fixture' in job ? job.fixture : PLUGIN}))
   }
   const fixture = (env.LOAD_CHECK_FIXTURE || PLUGIN) as Fixture
