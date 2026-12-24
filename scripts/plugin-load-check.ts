@@ -38,7 +38,7 @@ import {
   migratedSkillChecks,
 } from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
-import {createTestSandbox} from './test-sandbox'
+import {createTestSandbox, withPath} from './test-sandbox'
 import {MACOS_SEQUENCE, type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
 
 /**
@@ -398,21 +398,6 @@ interface Context {
   deadline: number
   checks: Check[]
   transcript: {label: string; text: string}[]
-}
-
-/**
- * `env` with `dir` first on PATH, under the single key `PATH`. Windows variable names are case-insensitive and the
- * sandbox env also carries the parent's `Path`; left in, the child can read that copy, which lacks `dir`.
- */
-export function withPath(
-  env: Record<string, string>,
-  dir: string,
-  platform: NodeJS.Platform = process.platform,
-): Record<string, string> {
-  const other = (key: string) => platform === 'win32' && key !== 'PATH' && key.toUpperCase() === 'PATH'
-  const current = env.PATH ?? Object.entries(env).find(([key]) => other(key))?.[1]
-  const rest = Object.fromEntries(Object.entries(env).filter(([key]) => !other(key)))
-  return {...rest, PATH: [dir, current].filter(Boolean).join(platform === 'win32' ? ';' : ':')}
 }
 
 async function exec(

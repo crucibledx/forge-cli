@@ -29,7 +29,6 @@ import {
   sessionChecks,
   settingsChecks,
   settingsOf,
-  withPath,
 } from './plugin-load-check'
 import {pluginLoadCheckJobs} from './validation-lanes'
 
@@ -278,19 +277,6 @@ describe('plugin load check on Windows paths (spec 0008 §8)', () => {
     expect(codexMarketplaceAdd('/home/u/.crucible/forge/marketplaces/codex', 'linux')).toBe(
       'codex plugin marketplace add /home/u/.crucible/forge/marketplaces/codex',
     )
-  })
-
-  it('puts a CLI first on PATH under one key, so a Windows child cannot read the stale Path', () => {
-    const env = {PATH: 'C:\\sandbox\\bin;C:\\Windows', Path: 'C:\\Windows', HOME: 'C:\\home'}
-    expect(withPath(env, 'C:\\cli\\.bin', 'win32')).toEqual({
-      PATH: 'C:\\cli\\.bin;C:\\sandbox\\bin;C:\\Windows',
-      HOME: 'C:\\home',
-    })
-    expect(withPath({Path: 'C:\\Windows'}, 'C:\\cli\\.bin', 'win32')).toEqual({PATH: 'C:\\cli\\.bin;C:\\Windows'})
-    expect(withPath({PATH: '/usr/bin', Path: 'kept'}, '/cli/.bin', 'linux')).toEqual({
-      PATH: '/cli/.bin:/usr/bin',
-      Path: 'kept',
-    })
   })
 })
 
