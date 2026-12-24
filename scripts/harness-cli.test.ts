@@ -1,6 +1,8 @@
+import {join} from 'node:path'
+
 import {expect, it} from 'bun:test'
 
-import {claudeMadeNoModelCall} from './harness-cli'
+import {claudeMadeNoModelCall, installedCli} from './harness-cli'
 
 const synthetic = {type: 'assistant', message: {model: '<synthetic>'}}
 const result = {type: 'result', total_cost_usd: 0, duration_api_ms: 0, modelUsage: {}}
@@ -14,4 +16,14 @@ it.each([
   ['a run with no result event', [synthetic], false],
 ])('0004-AC-2 the no-model guard judges %s', (_, events, ok) => {
   expect(claudeMadeNoModelCall(events).ok).toBe(ok)
+})
+
+it.each([
+  ['linux', 'codex'],
+  ['darwin', 'codex'],
+  ['win32', 'codex.exe'],
+] as const)('0008-AC-34 on %s forge finds the bun-installed CLI as %s, runnable without a shell', (platform, file) => {
+  expect(installedCli('/sandbox/codex-cli', 'codex', platform)).toBe(
+    join('/sandbox/codex-cli', 'node_modules', '.bin', file),
+  )
 })

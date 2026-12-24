@@ -195,7 +195,7 @@ export const validationLanes: readonly ValidationLane[] = [
   {
     id: 'plugin-load-check',
     fixture_scope:
-      'compiled binary installing the local cover-all plugin fixture into a disposable HOME and project, one job per harness (Claude Code, Droid) and scope (user, project), plus one project-scope job per harness for the crucible-loop fixture (Droid layout) and one for the native-codex fixture (Codex layout, its installed MCP and hook files compared), plus one Droid user-scope job with plugin_activation: cli where the real droid CLI installs and uninstalls the plugin, plus one Codex user-scope job where the real codex CLI installs, updates and removes the codex-target fixture with a sandbox CODEX_HOME; the pinned harness CLI lists the plugin or the job prints its fallback mode; npm registry downloads of the pinned CLIs are the only network use; no API keys or model calls',
+      'compiled binary installing the local cover-all plugin fixture into a disposable HOME and project, one job per harness (Claude Code, Droid) and scope (user, project), plus one project-scope job per harness for the crucible-loop fixture (Droid layout) and one for the native-codex fixture (Codex layout, its installed MCP and hook files compared), plus one Droid user-scope job with plugin_activation: cli where the real droid CLI installs and uninstalls the plugin, plus one Codex user-scope job where the real codex CLI installs, updates and removes the codex-target fixture with a sandbox CODEX_HOME; every job runs on Linux, macOS and Windows; the pinned harness CLI lists the plugin or the job prints its fallback mode; npm registry downloads of the pinned CLIs and their per-OS packages are the only network use; no API keys or model calls',
     ac_ids: [],
     br_ids: [],
     checks: [run('build'), run('test:plugin-load-check')],
@@ -205,7 +205,8 @@ export const validationLanes: readonly ValidationLane[] = [
  * One plugin-load-check job per v0.8 plugin harness and scope with the cover-all fixture (spec 0004), one per
  * harness with the crucible-loop fixture (spec 0006 AC-14) and with the native-codex fixture (spec 0007 AC-12), and
  * one Droid user-scope job for CLI activation (spec 0003 AC-35) and one Codex user-scope job where the real codex CLI
- * installs the codex-target fixture (spec 0008 AC-22); each is its own CI matrix row.
+ * installs the codex-target fixture (spec 0008 AC-22). Each runs once per runner in `pluginLoadCheckRunners`: as its
+ * own CI matrix row, except on the `MACOS_SEQUENCE` runner (spec 0008 §8).
  */
 export const pluginLoadCheckJobs = [
   {harness: 'claude-code', scope: 'user'},
@@ -220,6 +221,18 @@ export const pluginLoadCheckJobs = [
   {harness: 'codex', scope: 'user', fixture: 'codex-target'},
 ] as const
 export type PluginLoadCheckJob = (typeof pluginLoadCheckJobs)[number]
+/** The hosted runners every plugin-load-check job runs on: the native lanes' images plus Linux. */
+export const pluginLoadCheckRunners = ['ubuntu-latest', 'macos-15', 'windows-latest'] as const
+/**
+ * The only macOS matrix row: native-macos's checks, then every load-check job in sequence (`LOAD_CHECK_FIXTURE=all`),
+ * under one timeout sized for both. GitHub cannot reliably provide more than one `macos-15` runner per PR (spec 0008
+ * §8).
+ */
+export const MACOS_SEQUENCE = {lane: 'native-macos', os: 'macos-15', fixture: 'all', timeoutMinutes: 15} as const
+/** The runners lanes may use. Intel macOS is not one: only the advisory smoke job runs there (spec 0008 §8). */
+export const ciRunners = pluginLoadCheckRunners
+/** The one job on hosted Intel macOS, outside the lanes matrix and the gate. */
+export const INTEL_SMOKE_JOB = 'macos-intel-smoke'
 /** The only environment a lane job declares: the load-check selectors. No credentials, no auth tokens. */
 export const laneJobEnv = {
   LOAD_CHECK_HARNESS: '${{ matrix.harness }}',

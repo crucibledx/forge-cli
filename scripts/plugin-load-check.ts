@@ -1,9 +1,10 @@
-import {existsSync, readdirSync} from 'node:fs'
-import {chmod, cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
-import {delimiter, dirname, join, resolve} from 'node:path'
+import {appendFileSync, existsSync, readdirSync} from 'node:fs'
+import {cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
+import {dirname, join, resolve} from 'node:path'
 
 import {z} from 'zod'
 
+import {codexCommandLine} from '../src/application/commands/sync/codex-activation'
 import {SYNC_MESSAGES} from '../src/application/commands/sync/messages'
 import {pluginId, USER_MARKETPLACE} from '../src/domain/plugins/activation'
 import {DROID_ACTIVATION_ROOT} from '../src/infrastructure/plugins/activation-record'
@@ -21,6 +22,8 @@ import {
   diagnostic,
   DROID_VERSION,
   droidCli,
+  droidPackage,
+  installedCli,
   parseEvents,
   run,
   type RunResult,
@@ -36,7 +39,7 @@ import {
 } from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
 import {createTestSandbox} from './test-sandbox'
-import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
+import {MACOS_SEQUENCE, type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
 
 /**
  * Plugin load check (spec 0004): the compiled forge binary installs the cover-all fixture as a local plugin for one
@@ -61,7 +64,8 @@ import {type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
  * (spec 0007 AC-12). LOAD_CHECK_FIXTURE=cli-activation sets `plugin_activation: cli` and checks that forge installs
  * cover-all with the real droid CLI (spec 0003 AC-35). LOAD_CHECK_FIXTURE=codex-target installs the pinned Codex CLI
  * and checks that forge installs codex-target, and then native-codex, through it (spec 0008 AC-22).
- * POSIX only (the lane runs on ubuntu-latest): shell-form hooks run through `sh -c`, and Droid's rule hook needs node.
+ * Every job runs on Linux, macOS and Windows (spec 0008 §8). Shell-form hooks run through `sh -c` where `sh` exists;
+ * the generated rule hook, which the check requires, is argument-form and needs node.
  */
 
 /** The harnesses forge delivers to through settings keys; Codex's job has its own flow. */
@@ -387,11 +391,28 @@ interface Context {
   binary: string
   project: string
   home: string
+  /** The sandbox root, outside HOME: CLIs installed with `bun add` go in a directory under it. */
+  root: string
   env: Record<string, string>
   cliEnv: Record<string, string>
   deadline: number
   checks: Check[]
   transcript: {label: string; text: string}[]
+}
+
+/**
+ * `env` with `dir` first on PATH, under the single key `PATH`. Windows variable names are case-insensitive and the
+ * sandbox env also carries the parent's `Path`; left in, the child can read that copy, which lacks `dir`.
+ */
+export function withPath(
+  env: Record<string, string>,
+  dir: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const other = (key: string) => platform === 'win32' && key !== 'PATH' && key.toUpperCase() === 'PATH'
+  const current = env.PATH ?? Object.entries(env).find(([key]) => other(key))?.[1]
+  const rest = Object.fromEntries(Object.entries(env).filter(([key]) => !other(key)))
+  return {...rest, PATH: [dir, current].filter(Boolean).join(platform === 'win32' ? ';' : ':')}
 }
 
 async function exec(
@@ -662,24 +683,6 @@ async function claudeValidate(ctx: Context, tree: string) {
   )
 }
 
-/** A `droid` executable for forge to find on PATH: the pinned CLI, sharing the sandbox's package cache. */
-async function droidOnPath(ctx: Context): Promise<string> {
-  const bin = join(ctx.home, 'bin')
-  const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
-  await Bun.write(
-    join(bin, 'droid'),
-    [
-      '#!/bin/sh',
-      `BUN_INSTALL_CACHE_DIR=${quote(ctx.cliEnv.BUN_INSTALL_CACHE_DIR)}`,
-      'export BUN_INSTALL_CACHE_DIR',
-      `exec ${droidCli.map(quote).join(' ')} "$@"`,
-      '',
-    ].join('\n'),
-  )
-  await chmod(join(bin, 'droid'), 0o755)
-  return bin
-}
-
 /**
  * Spec 0003 AC-35: with `plugin_activation: cli`, a user sync installs the plugin with the real droid CLI, no login
  * needed, so Droid lists it without the logged-in session settings-only delivery waits for; the next sync has nothing
@@ -689,7 +692,10 @@ async function cliActivationIn(ctx: Context): Promise<string> {
   const where = paths(ctx.job, ctx.project, ctx.home)
   const {plugin} = ctx.fixture
   const id = pluginId(plugin)
-  const env = {...ctx.env, PATH: [await droidOnPath(ctx), ctx.env.PATH].filter(Boolean).join(delimiter)}
+  // forge runs this `droid`; the job's own listing keeps using droidCli, like every other Droid job.
+  const bin = await installExact(ctx, 'droid', droidPackage, DROID_VERSION, join(ctx.root, 'droid-cli'))
+  if (!bin) return 'not reached (droid did not install)'
+  const env = withPath(ctx.env, bin)
   const sync = (label: string, extra: string[] = []) =>
     exec(ctx, label, [ctx.binary, ...where.sync, ...extra], env, 240000)
   const droidList = (label: string) =>
@@ -754,27 +760,26 @@ interface CodexContext extends Omit<Context, 'job' | 'fixture'> {
   installDir: string
 }
 
-/** `bun add --exact` the pinned Codex into the sandbox; returns its `.bin` directory, or undefined after a failed check. */
-async function installCodex(ctx: CodexContext): Promise<string | undefined> {
-  await Bun.write(join(ctx.installDir, 'package.json'), '{"name": "codex-cli-sandbox", "private": true}\n')
-  const add = await exec(
-    ctx,
-    'install codex',
-    ['bun', 'add', '--exact', codexPackage],
-    ctx.cliEnv,
-    240000,
-    ctx.installDir,
-  )
-  ctx.checks.push(check(`bun add --exact ${codexPackage} succeeds`, succeeded(add), diagnostic(add)))
+/** `bun add --exact` a pinned CLI into `dir`; returns its `.bin` directory, or undefined after a failed check. */
+async function installExact(
+  ctx: Pick<Context, 'project' | 'deadline' | 'transcript' | 'checks' | 'cliEnv'>,
+  name: 'codex' | 'droid',
+  pkg: string,
+  pinned: string,
+  dir: string,
+): Promise<string | undefined> {
+  await Bun.write(join(dir, 'package.json'), `{"name": "${name}-cli-sandbox", "private": true}\n`)
+  const add = await exec(ctx, `install ${name}`, ['bun', 'add', '--exact', pkg], ctx.cliEnv, 240000, dir)
+  ctx.checks.push(check(`bun add --exact ${pkg} succeeds`, succeeded(add), diagnostic(add)))
   if (!succeeded(add)) return undefined
-  const [cli] = codexCli(ctx.installDir)
+  const cli = installedCli(dir, name)
   const version = await exec(ctx, 'harness version', [cli, '--version'], ctx.cliEnv, 60000)
-  const reported = version.stdout.trim().split(/\s/)[1] ?? ''
-  console.log(`harness version: codex ${reported || '(none)'} (pinned ${CODEX_VERSION})`)
-  ctx.checks.push(check(`codex --version is ${CODEX_VERSION}`, succeeded(version) && reported === CODEX_VERSION))
+  // `codex-cli 0.179.0`, `1.27.0`: the version is the last word.
+  const reported = version.stdout.trim().split(/\s/).at(-1) ?? ''
+  console.log(`harness version: ${name} ${reported || '(none)'} (pinned ${pinned})`)
+  ctx.checks.push(check(`${name} --version is ${pinned}`, succeeded(version) && reported === pinned))
   return dirname(cli)
 }
-
 const codexConfig = (sources: Record<string, string>) =>
   [
     'version: "1"',
@@ -803,11 +808,11 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   const codexHome = join(ctx.home, '.codex')
   const root = join(ctx.home, CODEX_ROOT)
   await mkdir(codexHome, {recursive: true})
-  const bin = await installCodex(ctx)
+  const bin = await installExact(ctx, 'codex', codexPackage, CODEX_VERSION, ctx.installDir)
   if (!bin) return 'not reached (codex did not install)'
   const [cli] = codexCli(ctx.installDir)
-  const env = {...ctx.env, CODEX_HOME: codexHome, PATH: [bin, ctx.env.PATH].filter(Boolean).join(delimiter)}
-  const codexEnv = {...ctx.cliEnv, CODEX_HOME: codexHome, PATH: env.PATH}
+  const env = {...withPath(ctx.env, bin), CODEX_HOME: codexHome}
+  const codexEnv = {...withPath(ctx.cliEnv, bin), CODEX_HOME: codexHome}
   const source = join(ctx.home, 'sources', CODEX_PLUGIN)
   await cp(fixtureDir(CODEX_PLUGIN), source, {recursive: true})
   const sources: Record<string, string> = {[CODEX_PLUGIN]: source}
@@ -846,7 +851,7 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
 
   await Bun.write(config, codexConfig(sources))
   const first = await sync('first forge sync')
-  ran('first forge sync', first, `codex plugin marketplace add ${root}`)
+  ran('first forge sync', first, codexMarketplaceAdd(root))
   ran('first forge sync', first, add(CODEX_PLUGIN))
   await agrees('after the first sync', [CODEX_PLUGIN])
   const version = lockedVersion(await readJson(join(forge, 'forge.lock')), CODEX_PLUGIN, 'codex') ?? '(not locked)'
@@ -898,15 +903,26 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   )
   return 'harness (codex plugin list --json and codex mcp list --json, no login)'
 }
+/**
+ * The `.claude.json` that trusts `project`. Claude Code looks a project up by its path with forward slashes on Windows,
+ * so a backslash key alone leaves the folder untrusted and the session loads no project plugin.
+ */
+export function claudeTrust(project: string, platform: NodeJS.Platform = process.platform) {
+  const keys = platform === 'win32' ? new Set([project, project.replaceAll('\\', '/')]) : [project]
+  return {projects: Object.fromEntries([...keys].map((key) => [key, {hasTrustDialogAccepted: true}]))}
+}
+
+/** The line forge reports for registering `root`, quoted the way forge quotes it on `platform`. */
+export const codexMarketplaceAdd = (root: string, platform: NodeJS.Platform = process.platform) =>
+  codexCommandLine({args: ['plugin', 'marketplace', 'add', root]}, platform)
+
 async function loadCheckIn(ctx: Context, fixture: Fixture, forceFallback: boolean): Promise<string> {
   const {job} = ctx
   const where = paths(job, ctx.project, ctx.home)
   if (job.harness === 'claude-code' && job.scope === 'project')
-    await writeFile(
-      join(ctx.home, '.claude.json'),
-      JSON.stringify({projects: {[ctx.project]: {hasTrustDialogAccepted: true}}}, null, 2) + '\n',
-      {mode: 0o600},
-    )
+    await writeFile(join(ctx.home, '.claude.json'), JSON.stringify(claudeTrust(ctx.project), null, 2) + '\n', {
+      mode: 0o600,
+    })
   const {plugin} = ctx.fixture
   await harnessVersion(ctx)
   if (fixture === 'cli-activation') return cliActivationIn(ctx)
@@ -994,6 +1010,7 @@ export async function loadCheck(
   job: PluginLoadCheckJob,
   fixture: Fixture = 'cover-all',
   forceFallback = false,
+  deadline = Infinity,
 ): Promise<LoadCheckReport> {
   const binary = resolve(repositoryRoot, process.platform === 'win32' ? 'dist/forge.exe' : 'dist/forge')
   const report: LoadCheckReport = {job, mode: 'not reached', checks: [], transcript: []}
@@ -1008,6 +1025,7 @@ export async function loadCheck(
       binary,
       project: await realpath(sandbox.project),
       home: await realpath(env.HOME),
+      root: await realpath(sandbox.root),
       env,
       // Package caches stay inside the sandbox, so each run fetches exactly the pinned versions.
       cliEnv: {
@@ -1017,7 +1035,7 @@ export async function loadCheck(
         // A closed local port: even if a developer's keychain login were found, no model request leaves the machine.
         ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
       },
-      deadline: performance.now() + JOB_BUDGET_MS,
+      deadline: Math.min(performance.now() + JOB_BUDGET_MS, deadline),
       checks: report.checks,
       transcript: report.transcript,
     }
@@ -1052,29 +1070,109 @@ export function selectJobs(env: Record<string, string | undefined>): PluginLoadC
 
 export const passed = (report: LoadCheckReport) => report.checks.length > 0 && report.checks.every((item) => item.ok)
 
-if (import.meta.main) {
-  const fixture = (process.env.LOAD_CHECK_FIXTURE || 'cover-all') as Fixture
-  let ok = Object.hasOwn(FIXTURES, fixture)
-  if (!ok) console.error(`Unknown LOAD_CHECK_FIXTURE=${fixture}`)
-  let jobs: PluginLoadCheckJob[] = []
-  try {
-    if (ok) jobs = selectJobs(process.env)
-  } catch (error) {
-    console.error((error as Error).message)
-    ok = false
+export interface LoadCheckRun {
+  job: PluginLoadCheckJob
+  fixture: Fixture
+}
+
+/** The job's name as its matrix row shows it, without the OS. */
+export const runName = ({job, fixture}: LoadCheckRun) =>
+  `${job.harness}, ${job.scope} scope${fixture === 'cover-all' ? '' : `, ${fixture}`}`
+
+/**
+ * The runs the CI matrix env selects: `LOAD_CHECK_FIXTURE=all` is every job in `pluginLoadCheckJobs` with its own
+ * fixture (the macOS row, spec 0008 §8); any other fixture is `selectJobs` with that fixture.
+ */
+export function selectRuns(env: Record<string, string | undefined>): LoadCheckRun[] {
+  if (env.LOAD_CHECK_FIXTURE === MACOS_SEQUENCE.fixture) {
+    if (env.LOAD_CHECK_HARNESS || env.LOAD_CHECK_SCOPE)
+      throw new Error(`LOAD_CHECK_FIXTURE=${MACOS_SEQUENCE.fixture} runs every job; set no harness or scope`)
+    return pluginLoadCheckJobs.map((job) => ({job, fixture: 'fixture' in job ? job.fixture : PLUGIN}))
   }
-  for (const job of jobs) {
-    console.log(`== plugin load check: ${job.harness}, ${job.scope} scope, fixture ${fixture} ==`)
-    const report = await loadCheck(job, fixture, process.env.LOAD_CHECK_FORCE_FALLBACK === '1')
-    // Details of passing checks are noise in the job log; a failure prints its detail and the transcript.
-    for (const item of report.checks) console.log(JSON.stringify(item.ok ? {check: item.check, ok: true} : item))
-    if (passed(report)) {
-      console.log(`PASS ${job.harness}/${job.scope} (mode: ${report.mode})`)
+  const fixture = (env.LOAD_CHECK_FIXTURE || PLUGIN) as Fixture
+  if (!Object.hasOwn(FIXTURES, fixture)) throw new Error(`Unknown LOAD_CHECK_FIXTURE=${fixture}`)
+  return selectJobs(env).map((job) => ({job, fixture}))
+}
+
+/**
+ * No job starts after this, and none runs past it: the macOS row runs every job within the 10-minute lane budget, and
+ * a hung job must still leave every job reported by name before the runner is killed.
+ */
+export const SEQUENCE_BUDGET_MS = 8 * 60 * 1000
+
+const cell = (text: string) => text.replaceAll('|', '\\|')
+
+export interface RunDependencies {
+  check: (run: LoadCheckRun, deadline: number) => Promise<LoadCheckReport>
+  log: (line: string) => void
+  /** Appends Markdown to the job summary; each job's line is written as soon as it finishes. */
+  summary: (markdown: string) => void
+  /** Prints GitHub error annotations for failed jobs. */
+  annotate: boolean
+  now: () => number
+}
+
+/**
+ * Runs each job in turn, each on its own: a failure never stops a later job. Every job is reported by name, in the log
+ * and the summary, and the result is true only if every job passed.
+ */
+export async function runLoadChecks(runs: readonly LoadCheckRun[], deps: RunDependencies): Promise<boolean> {
+  const deadline = deps.now() + SEQUENCE_BUDGET_MS
+  const failed: string[] = []
+  deps.summary('### Plugin load check\n\n| Job | Result | Mode | Seconds |\n| --- | --- | --- | --- |\n')
+  for (const run of runs) {
+    const name = runName(run)
+    if (deps.now() >= deadline) {
+      failed.push(name)
+      deps.log(`FAIL ${name} (not started: the ${SEQUENCE_BUDGET_MS / 60000}-minute sequence budget ran out)`)
+      deps.summary(`| ${name} | FAIL | not started: the sequence budget ran out | 0 |\n`)
       continue
     }
-    ok = false
-    console.log(`FAIL ${job.harness}/${job.scope} (mode: ${report.mode})`)
-    for (const entry of report.transcript) console.log(`--- ${entry.label}\n${entry.text}`)
+    deps.log(`== plugin load check: ${name} ==`)
+    const started = deps.now()
+    const report = await deps.check(run, deadline).catch((error): LoadCheckReport => ({
+      job: run.job,
+      mode: 'not reached',
+      checks: [check('load check ran', false, String(error).slice(-TRANSCRIPT_CHARS))],
+      transcript: [],
+    }))
+    const seconds = Math.round((deps.now() - started) / 1000)
+    // Details of passing checks are noise in the job log; a failure prints its detail and the transcript.
+    for (const item of report.checks) deps.log(JSON.stringify(item.ok ? {check: item.check, ok: true} : item))
+    const ok = passed(report)
+    deps.log(`${ok ? 'PASS' : 'FAIL'} ${name} (mode: ${report.mode})`)
+    deps.summary(`| ${name} | ${ok ? 'PASS' : 'FAIL'} | ${cell(report.mode)} | ${seconds} |\n`)
+    if (ok) continue
+    failed.push(name)
+    for (const entry of report.transcript) deps.log(`--- ${entry.label}\n${entry.text}`)
   }
+  if (runs.length > 1) deps.log(`plugin load check: ${runs.length - failed.length} of ${runs.length} jobs passed`)
+  for (const name of failed) {
+    deps.log(`FAIL ${name}`)
+    if (deps.annotate)
+      deps.log(`::error title=plugin-load-check (${name})::${name} failed; see its FAIL line in the log`)
+  }
+  return failed.length === 0
+}
+
+if (import.meta.main) {
+  let runs: LoadCheckRun[] = []
+  try {
+    runs = selectRuns(process.env)
+  } catch (error) {
+    console.error((error as Error).message)
+    process.exit(1)
+  }
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY
+  const forceFallback = process.env.LOAD_CHECK_FORCE_FALLBACK === '1'
+  const ok = await runLoadChecks(runs, {
+    check: ({job, fixture}, deadline) => loadCheck(job, fixture, forceFallback, deadline),
+    log: (line) => console.log(line),
+    summary: (markdown) => {
+      if (summaryFile) appendFileSync(summaryFile, markdown)
+    },
+    annotate: process.env.GITHUB_ACTIONS === 'true',
+    now: () => performance.now(),
+  })
   process.exitCode = ok ? 0 : 1
 }

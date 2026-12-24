@@ -1,7 +1,7 @@
 import {expect, it} from 'bun:test'
 
 import {contractInputs, validateContracts} from './check-contracts'
-import {validationLanes} from './validation-lanes'
+import {pluginLoadCheckJobs, validationLanes} from './validation-lanes'
 
 it.each(validationLanes.flatMap((lane) => lane.checks.map((check) => [lane.id, check.id])))(
   'AC-25 mandatory %s/%s cannot disappear from the execution registry',
@@ -151,10 +151,24 @@ const workflowDrift: Record<string, [string, (ci: ReturnType<typeof contractInpu
     },
   ],
 }
-type MatrixRow = {lane: string; os: string; harness?: string; scope?: string}
-const loadCheckRow = (ci: ReturnType<typeof contractInputs>['ci'], harness: string, scope: string): MatrixRow =>
+type MatrixRow = {
+  lane: string
+  os: string
+  harness?: string
+  scope?: string
+  fixture?: string
+  timeout?: number
+  checks?: string[]
+}
+const loadCheckRow = (
+  ci: ReturnType<typeof contractInputs>['ci'],
+  harness: string,
+  scope: string,
+  os = 'ubuntu-latest',
+): MatrixRow =>
   ci.jobs.lanes.strategy.matrix.include.find(
-    (row: MatrixRow) => row.lane === 'plugin-load-check' && row.harness === harness && row.scope === scope,
+    (row: MatrixRow) =>
+      row.lane === 'plugin-load-check' && row.harness === harness && row.scope === scope && row.os === os,
   )
 const loadCheckDrift: Record<string, [string, (ci: ReturnType<typeof contractInputs>['ci']) => void]> = {
   'load-check-job-missing': [
@@ -219,12 +233,118 @@ const loadCheckDrift: Record<string, [string, (ci: ReturnType<typeof contractInp
     },
   ],
 }
+const sequenceRow = (ci: ReturnType<typeof contractInputs>['ci']): MatrixRow =>
+  ci.jobs.lanes.strategy.matrix.include.find((row: MatrixRow) => row.os === 'macos-15')
+const MACOS_RULE = 'One macOS job must run native-macos and then every load-check job, under its own timeout'
+const nativeMacosChecks = ['build', 'test:platform', 'test:compiled']
+const macosDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) => void> = {
+  'macos-row-missing': (ci) => {
+    const include = ci.jobs.lanes.strategy.matrix.include
+    include.splice(include.indexOf(sequenceRow(ci)), 1)
+  },
+  'macos-row-duplicated': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.push(structuredClone(sequenceRow(ci)))
+  },
+  'macos-row-runs-one-job': (ci) => {
+    Object.assign(sequenceRow(ci), {harness: 'droid', scope: 'user', fixture: 'cli-activation'})
+  },
+  'macos-row-runs-cover-all-only': (ci) => {
+    delete sequenceRow(ci).fixture
+  },
+  'macos-row-per-job-added': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.push({...structuredClone(loadCheckRow(ci, 'droid', 'user')), os: 'macos-15'})
+  },
+  'standalone-native-macos-added': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.push({lane: 'native-macos', os: 'macos-15', checks: nativeMacosChecks})
+  },
+  'native-macos-split-back-out': (ci) => {
+    Object.assign(sequenceRow(ci), {lane: 'plugin-load-check', checks: ['build', 'test:plugin-load-check']})
+    ci.jobs.lanes.strategy.matrix.include.push({lane: 'native-macos', os: 'macos-15', checks: nativeMacosChecks})
+  },
+  'native-steps-dropped': (ci) => {
+    sequenceRow(ci).checks = ['build', 'test:plugin-load-check']
+  },
+  'load-check-dropped': (ci) => {
+    sequenceRow(ci).checks = nativeMacosChecks
+  },
+  'load-check-before-native': (ci) => {
+    sequenceRow(ci).checks = ['build', 'test:plugin-load-check', 'test:platform', 'test:compiled']
+  },
+  'macos-row-untimed': (ci) => {
+    delete sequenceRow(ci).timeout
+  },
+  'macos-timeout-raised': (ci) => {
+    sequenceRow(ci).timeout = 30
+  },
+  'timeout-on-another-row': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.find((row: MatrixRow) => row.lane === 'e2e').timeout = 15
+  },
+}
+it.each(Object.keys(macosDrift))(
+  '0008-AC-32 keeps macOS to one job with native-macos folded in: rejects %s',
+  (kind) => {
+    const original = contractInputs()
+    const input = {...original, ci: structuredClone(original.ci)}
+    macosDrift[kind](input.ci)
+    expect(validateContracts(input)).toContain(MACOS_RULE)
+  },
+)
+it.each(['10', '${{ matrix.timeout || 30 }}', '${{ matrix.timeout }}'])(
+  '0008-AC-32 the lane timeout is 10 minutes except where a row sets its own: rejects %s',
+  (timeout) => {
+    const original = contractInputs()
+    const input = {...original, ci: structuredClone(original.ci)}
+    input.ci.jobs.lanes['timeout-minutes'] = timeout
+    expect(validateContracts(input)).toContain('Feedback execution budgets missing')
+  },
+)
+const runnerDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) => void> = {
+  'windows-row-moved-to-linux': (ci) => {
+    loadCheckRow(ci, 'claude-code', 'user', 'windows-latest').os = 'ubuntu-latest'
+  },
+  'windows-row-duplicated': (ci) => {
+    loadCheckRow(ci, 'droid', 'project', 'windows-latest').scope = 'user'
+  },
+  'linux-row-moved-to-macos': (ci) => {
+    loadCheckRow(ci, 'droid', 'user').os = 'macos-15'
+  },
+}
 it.each(Object.keys(loadCheckDrift))('0004-AC-1,2 rejects plugin load check drift: %s', (kind) => {
   const original = contractInputs()
   const input = {...original, ci: structuredClone(original.ci)}
   const [message, mutate] = loadCheckDrift[kind]
   mutate(input.ci)
   expect(validateContracts(input)).toContain(message)
+})
+it.each(Object.keys(runnerDrift))('0008-AC-32 rejects load-check runner drift: %s', (kind) => {
+  const original = contractInputs()
+  const input = {...original, ci: structuredClone(original.ci)}
+  runnerDrift[kind](input.ci)
+  expect(validateContracts(input)).toContain('Workflow matrix differs from registry')
+})
+it('0008-AC-32 the workflow runs every load-check job once per Linux and Windows row and once in the macOS row', () => {
+  const include = contractInputs().ci.jobs.lanes.strategy.matrix.include
+  const rows = include.filter((row: MatrixRow) => row.lane === 'plugin-load-check')
+  for (const os of ['ubuntu-latest', 'windows-latest']) {
+    const jobs = rows
+      .filter((row: MatrixRow) => row.os === os)
+      .map(({harness, scope, fixture}: MatrixRow) => ({
+        harness,
+        scope,
+        ...(fixture ? {fixture} : {}),
+      }))
+    expect(jobs).toEqual([...pluginLoadCheckJobs])
+  }
+  expect(include.filter((row: MatrixRow) => row.os === 'macos-15')).toEqual([
+    {
+      lane: 'native-macos',
+      os: 'macos-15',
+      fixture: 'all',
+      timeout: 15,
+      checks: ['build', 'test:platform', 'test:compiled', 'test:plugin-load-check'],
+    },
+  ])
+  expect(rows).toHaveLength(pluginLoadCheckJobs.length * 2)
 })
 it.each(Object.keys(workflowDrift))('AC-25,27,32 rejects workflow drift: %s', (kind) => {
   const original = contractInputs()
@@ -233,9 +353,45 @@ it.each(Object.keys(workflowDrift))('AC-25,27,32 rejects workflow drift: %s', (k
   mutate(input.ci)
   expect(validateContracts(input)).toContain(message)
 })
+const intelDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) => void> = {
+  'gate-needs-smoke': (ci) => {
+    ci.jobs.gate.needs = ['lanes', 'macos-intel-smoke']
+  },
+  'smoke-missing': (ci) => {
+    delete ci.jobs['macos-intel-smoke']
+  },
+  'smoke-untimed': (ci) => {
+    delete ci.jobs['macos-intel-smoke']['timeout-minutes']
+  },
+  'smoke-timeout-raised': (ci) => {
+    ci.jobs['macos-intel-smoke']['timeout-minutes'] = 30
+  },
+  'smoke-off-intel': (ci) => {
+    ci.jobs['macos-intel-smoke']['runs-on'] = 'macos-15'
+  },
+  'smoke-drops-compiled-check': (ci) => {
+    const smoke = ci.jobs['macos-intel-smoke']
+    smoke.steps = smoke.steps.filter((step: WorkflowStep) => step.run !== 'bun run test:compiled')
+  },
+  'lane-on-intel': (ci) => {
+    ci.jobs.lanes.strategy.matrix.include.find((row: MatrixRow) => row.lane === 'quality').os = 'macos-15-intel'
+  },
+  'second-intel-job': (ci) => {
+    ci.jobs['another-intel'] = structuredClone(ci.jobs['macos-intel-smoke'])
+  },
+}
+it.each(Object.keys(intelDrift))('0008-AC-32 keeps Intel macOS to one advisory smoke job: rejects %s', (kind) => {
+  const original = contractInputs()
+  const input = {...original, ci: structuredClone(original.ci)}
+  intelDrift[kind](input.ci)
+  expect(validateContracts(input)).toContain(
+    'Intel macOS must be one advisory, timeboxed smoke job that the gate does not need',
+  )
+})
 it.each([
   ['native-macos', 'ubuntu-latest'],
   ['native-macos', 'macos-latest'],
+  ['native-macos', 'macos-15-intel'],
   ['native-windows', 'ubuntu-latest'],
 ])('AC-26 rejects runner drift for %s to %s', (lane, os) => {
   const original = contractInputs()
