@@ -37,9 +37,10 @@ describe('findUnmatched', () => {
 })
 
 describe('0009-AC-7 Codex folders', () => {
-  it('lists other .codex/ files, ignores other .agents/ files, and leaves .agents/skills/ out when Codex is off', () => {
-    const paths = ['.codex/config.toml', '.agents/plugins/marketplace.json', '.agents/skills/s/SKILL.md']
-    expect(findUnmatched(paths, new Set(['.agents/skills/s/SKILL.md']), [codex], false)).toEqual(['.codex/config.toml'])
-    expect(findUnmatched(paths, new Set(), [droid], false)).toEqual(['.codex/config.toml'])
+  it('ignores other .agents/ files, lists an unresolved one in .agents/skills/, and leaves it out when Codex is off', () => {
+    const paths = ['.agents/plugins/marketplace.json', '.agents/README.md', '.agents/skills/s/SKILL.md']
+    expect(findUnmatched(paths, new Set(), [codex], false)).toEqual(['.agents/skills/s/SKILL.md'])
+    expect(findUnmatched(paths, new Set(['.agents/skills/s/SKILL.md']), [codex], false)).toEqual([])
+    expect(findUnmatched(paths, new Set(), [droid], false)).toEqual([])
   })
 })

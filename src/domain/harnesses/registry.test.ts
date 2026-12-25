@@ -144,7 +144,7 @@ describe('AC-11 plugin capability', () => {
 })
 
 describe('codex (spec 0008 §1)', () => {
-  it('0008-AC-1 is detected from ~/.codex or $CODEX_HOME and delivers user plugins by CLI', () => {
+  it('0008-AC-1 is detected from ~/.codex, $CODEX_HOME or a project .codex/ and delivers user plugins by CLI', () => {
     expect(getHarness('codex')).toBe(codex)
     expect(codex.name).toBe('Codex')
     expect(codex.detection).toEqual({directories: ['.codex', '~/.codex'], files: [], env: ['CODEX_HOME']})

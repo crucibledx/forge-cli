@@ -15,6 +15,8 @@ const isDelimiter = (line: string) => line.trim() === '---'
 
 /** Codex's `extract_frontmatter`: a `---` first line, at least one line, then a closing `---`. */
 function frontmatterOf(content: string): string | null {
+  // Rust's `str::trim` keeps U+FEFF, which JavaScript's `trim` removes, so Codex finds no frontmatter after a BOM.
+  if (content.startsWith('\uFEFF')) return null
   const lines = content.split(/\r?\n/)
   if (!isDelimiter(lines[0] ?? '')) return null
   const end = lines.findIndex((line, index) => index > 0 && isDelimiter(line))

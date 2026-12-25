@@ -1,11 +1,12 @@
 import {getHarness, resolveHarnessByPath} from '../harnesses'
 import {codexSkillProblem} from '../harnesses/codex/skills'
 import type {HarnessDefinition} from '../harnesses/types'
+import {PLUGIN_HARNESSES} from '../plugins/types'
 import type {SyncState} from './state'
 import type {ResolvedTarget, SyncFileSummary} from './types'
 import {SYNC_FILE_STATUSES as S} from './types'
 
-export const CODEX_ID = 'codex'
+export const CODEX_ID = PLUGIN_HARNESSES.CODEX
 /** Harnesses that also read the `.agents/skills/` folders and document no rule for two skills of one name. */
 const SKILL_FOLDER_READERS = ['cursor', 'copilot']
 const SKILL_FILE = 'SKILL.md'
