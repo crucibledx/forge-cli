@@ -1,4 +1,4 @@
-import {parse} from 'yaml'
+import {isMap, isScalar, parse, parseDocument, Scalar} from 'yaml'
 
 /** Codex's `MAX_NAME_LEN` (`codex-rs/skills/src/parser.rs`, rust-v0.179.0). */
 export const CODEX_SKILL_NAME_MAX = 64
@@ -80,27 +80,39 @@ function repaired(frontmatter: string): string | null {
   return changed ? lines.join('\n') : null
 }
 
-const isScalar = (value: unknown) => ['string', 'number', 'boolean', 'bigint'].includes(typeof value)
-const isMapping = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-/** serde's `Option<String>`: absent or null is None; any other scalar is its text; a list or a map fails. */
-const optionalString = (value: unknown) => value === undefined || value === null || isScalar(value)
+/** serde_yaml reads a struct from a map, or from nothing: a missing value or an empty plain scalar. */
+const isEmptyValue = (node: unknown) =>
+  node === null || (isScalar(node) && node.value === null && node.source === '' && node.type === Scalar.PLAIN)
 
-/** Codex's typed `SkillFrontmatter`: optional string `name` and `description`, and a `metadata` map. */
-function frontmatterFields(text: string): Record<string, unknown> | null {
-  let value: unknown
-  try {
-    value = parse(text)
-  } catch {
-    return null
-  }
-  if (!isMapping(value) || !optionalString(value.name) || !optionalString(value.description)) return null
-  const {metadata} = value
-  if (metadata === undefined || metadata === null) return value
-  return isMapping(metadata) && optionalString(metadata['short-description']) ? value : null
+/**
+ * serde_yaml's `Option<String>`: absent or null is None (''); any other scalar is its source text; a list or a map
+ * fails (undefined).
+ */
+function optionalText(node: unknown): string | undefined {
+  if (node === undefined || node === null) return ''
+  if (!isScalar(node)) return undefined
+  if (node.value === null) return ''
+  return typeof node.value === 'string' ? node.value : (node.source ?? String(node.value))
 }
 
-const singleLine = (value: unknown) => (isScalar(value) ? String(value).split(/\s+/).filter(Boolean).join(' ') : '')
+/** Codex's typed `SkillFrontmatter` (optional string `name` and `description`, a `metadata` struct), or null. */
+function frontmatterFields(text: string): {name: string; description: string} | null {
+  const doc = parseDocument(text)
+  if (doc.errors.length) return null
+  const root = doc.contents
+  if (isEmptyValue(root)) return {name: '', description: ''}
+  if (!isMap(root)) return null
+  const name = optionalText(root.get('name', true))
+  const description = optionalText(root.get('description', true))
+  if (name === undefined || description === undefined) return null
+  const metadata = root.get('metadata', true)
+  if (metadata === undefined || isEmptyValue(metadata)) return {name, description}
+  return isMap(metadata) && optionalText(metadata.get('short-description', true)) !== undefined
+    ? {name, description}
+    : null
+}
+
+const singleLine = (value: string) => value.split(/\s+/).filter(Boolean).join(' ')
 
 /**
  * Why Codex 0.179.0 skips a skill (`parse_skill_frontmatter_metadata`), or null when it loads it. `directory` is the

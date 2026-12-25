@@ -12,6 +12,15 @@ function isGlobal(path: string): boolean {
   return path.startsWith('~/')
 }
 
+/** An unreadable marker (a looping link, a folder without access) is no evidence, like an unreadable directory. */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path, {throwIfNoEntry: false})?.isDirectory() ?? false
+  } catch {
+    return false
+  }
+}
+
 function hasAnyFile(dirPath: string): boolean {
   try {
     for (const entry of readdirSync(dirPath)) {
@@ -67,7 +76,7 @@ function detectHarness(
 
   for (const dir of harness.detection.markerDirectories ?? []) {
     const fullPath = resolvePath(projectRoot, homeDir, dir)
-    if (!statSync(fullPath, {throwIfNoEntry: false})?.isDirectory()) continue
+    if (!isDirectory(fullPath)) continue
     if (isGlobal(dir)) globalEvidence.push(`${dir}/ found`)
     else projectEvidence.push(`${dir}/ found`)
   }

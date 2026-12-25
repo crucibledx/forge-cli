@@ -1,4 +1,4 @@
-import {mkdir, writeFile} from 'node:fs/promises'
+import {mkdir, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -124,6 +124,15 @@ describe('scanForHarnesses', () => {
       scope: 'project',
       evidence: '.codex/ found',
     })
+  })
+
+  it.skipIf(process.platform === 'win32')('0009-AC-8 treats a looping .codex link as no evidence', async () => {
+    const dir = getDir()
+    await symlink(join(dir, '.codex'), join(dir, '.codex'))
+    expect(scanForHarnesses(dir, [codex, cursorDef], join(dir, 'home'), {}).map((r) => r.detected)).toEqual([
+      false,
+      false,
+    ])
   })
 
   it('scope is "project" when detected in both project and global', async () => {
