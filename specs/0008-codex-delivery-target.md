@@ -42,6 +42,12 @@ created: 2026-12-21
 > question, and showed that relative `./` MCP commands with `cwd` behave as on Linux and macOS (Sources). The Windows
 > `codex-target` row installs Codex with npm, so CI runs that path end to end ([§8](#8-load-checks-on-macos-and-windows-v0110)).
 > AC-13, AC-22 and AC-34 are reworded; every other acceptance row is unchanged.
+>
+> **Amendment (v0.11.0, fifth; approved by Nazar in Slack 2026-12-25 12:46Z, move to another arm64 macOS version).**
+> The required macOS row moved from `macos-15` to `macos-26` (arm64) after repeated hosted-runner capacity failures on
+> `macos-15`; `macos-14` was retired by GitHub on 2026-11-02, so `macos-26` is the only other standard hosted arm64
+> label ([§8](#8-load-checks-on-macos-and-windows-v0110), "macOS runner"). Its steps, their order, its 15-minute timeout
+> and `macos-intel-smoke` are unchanged. AC-32 and AC-33 name the new label; every other acceptance row is unchanged.
 
 Builds on [0003](0003-plugin-packages-and-delivery.md) (package, emitters, Droid CLI activation) and
 [0007](0007-codex-plugin-sources.md) (Codex layouts as sources). Forge delivers plugins to Codex: a `codex` emitter
@@ -373,7 +379,7 @@ nothing proved that a harness on macOS or Windows loads what forge installed the
 
 **Lanes.** Each entry of `pluginLoadCheckJobs` in `scripts/validation-lanes.ts` (Claude Code and Droid per scope with
 `cover-all`, the `crucible-loop`, `native-codex` and `cli-activation` jobs, and Codex's `codex-target` job) runs on
-`ubuntu-latest`, `macos-15` and `windows-latest`, the images the native lanes use. On Linux and Windows each job is its
+`ubuntu-latest`, `macos-26` and `windows-latest`, the images the native lanes use. On Linux and Windows each job is its
 own matrix row, 20 rows: Linux rows keep their names and Windows rows append the OS, as in `plugin-load-check (droid,
 user scope, cli-activation, windows)`. On macOS one row, `native-macos + plugin-load-check (all jobs, macos)`, runs
 `native-macos`'s checks, each its own step as in every lane, then all ten jobs in sequence on the same runner
@@ -388,9 +394,13 @@ Linux row prints. `check:contracts` requires exactly one row per job on Linux an
 which runs `native-macos`'s checks and then every job and sets its own timeout. No job is skipped on any OS; dropping
 one needs a further amendment.
 
-**macOS runner.** The macOS row, with the required `native-macos` lane's checks in it, runs on `macos-15`, GitHub's
+**macOS runner.** The macOS row, with the required `native-macos` lane's checks in it, runs on `macos-26`, GitHub's
 arm64 image, named exactly as the harness CLIs are pinned: `macos-latest` would move the required lanes to another macOS
-release whenever GitHub relabels it, with no PR. `native-macos` ran on `macos-15-intel` since #6 only because GitHub
+release whenever GitHub relabels it, with no PR. The row ran on `macos-15` until the fifth amendment. In December 2026
+GitHub repeatedly assigned it no runner: on `main` (c8e9a6e in two of three attempts, ac0c945 in both) and on #236
+and #239 the job ended with "not acquired by Runner of type hosted even after multiple attempts". `macos-14` was retired
+by GitHub on 2026-11-02, so `macos-26` is the only other standard hosted arm64 label. `macos-latest` currently points
+to `macos-26`, so that image may see demand too. `native-macos` ran on `macos-15-intel` since #6 only because GitHub
 had then canceled an ARM `macos-latest` job after 15 minutes without a runner; that was a capacity workaround, not
 `darwin-x64` coverage. In December 2026 hosted Intel runners stopped being assigned: #228's `native-macos` job twice
 ended with "not acquired by Runner of type hosted even after multiple attempts", with no GitHub incident open, so any
@@ -434,7 +444,7 @@ jobs and one macOS job. GitHub runs at most 5 macOS jobs at once on Free and Tea
 short in December 2026: with one macOS row per job, #230's CI had required macOS jobs cancelled before any runner took
 them ("not acquired by Runner of type hosted"), with GitHub's annotation "jobs targeting macOS arm64 runners may
 experience longer queue times", on a rerun too, and a separate `native-macos` job then got no runner either. With
-`native-macos` folded in, a PR needs one macOS runner. The sequence adds about 80 s to `native-macos`'s 2–2.5 min, so
+`native-macos` folded in, a PR needs one macOS runner; since the fifth amendment it is a `macos-26` runner. The sequence adds about 80 s to `native-macos`'s 2–2.5 min, so
 the row is expected to finish before the e2e lane (about 6.5 min), leaving the gate's start time unchanged. The Intel
 smoke job queues separately and is not waited for.
 ## Rollout
@@ -457,7 +467,7 @@ companion PR, linked at its head commit until it merges, then at `main`.
   job-local directory whose `node_modules/.bin` goes on PATH; the `docs/safety-contract.md` network exception names
   it; matrix entry in `ci.yml` and `scripts/validation-lanes.ts`. Row AC-22.
 - **C1: load checks on macOS and Windows (v0.11.0).** §8: Windows rows for every load-check job and the one macOS
-  (`macos-15`) row that runs `native-macos`'s checks and then them all in sequence, the non-required `macos-intel-smoke` job, the `cli-activation` job's `droid`
+  (`macos-26`) row that runs `native-macos`'s checks and then them all in sequence, the non-required `macos-intel-smoke` job, the `cli-activation` job's `droid`
   installed with `bun add --exact`, Windows executable paths in `scripts/harness-cli.ts`, the `check:contracts` rules
   and the safety-contract network exception. One PR. Rows AC-32–AC-34.
 - **D1: npm's `codex.cmd` on Windows (v0.11.0, #202).** §6 "npm's `codex.cmd` on Windows" in `resolveCodex`
@@ -518,8 +528,8 @@ and cache the way the probe recorded.
 | AC-29 | B1 | The Droid activation passes its existing tests unchanged after moving onto `resolveHarnessCli` and `runHarnessCli` | test | existing `droid-cli` and activation suites |
 | AC-30 | B2 | Leftovers per §6: with `plugins:` empty and the cache deleted, a record or a Codex marketplace entry at the root still makes `forge sync --global` run the X3 teardown | e2e | sync e2e with the fake CLI |
 | AC-31 | B2 | `forge init` per §1 and §6: the global picker shows Codex with the `installNote` when `~/.codex/` exists; `--yes --global` prints `Codex: <installNote>`; in a project, Codex is not preselected and a `.codex/` folder prints §1's hint | cli snapshot | init snapshots with a sandbox HOME |
-| AC-32 | C1 | Matrix per §8: `ci.yml` has exactly one plugin-load-check row per `pluginLoadCheckJobs` entry on `ubuntu-latest` and on `windows-latest`, with Linux row names unchanged and `, windows` appended to the others, and exactly one row on `macos-15`, `native-macos + plugin-load-check (all jobs, macos)` with `LOAD_CHECK_FIXTURE=all`, which runs `native-macos`'s checks as separate steps and then every entry in sequence, with a 15-minute timeout while every other lane keeps 10; one `macos-intel-smoke` job runs `build` and `test:compiled` on `macos-15-intel` with `timeout-minutes` at most 10, and is the only Intel job; `check:contracts` fails for a matrix that drops, duplicates or moves any row, for a second or missing macOS row, a separate `native-macos` job, a macOS row missing `native-macos`'s checks, the load check or its timeout, or running a single job, for a gate that needs the smoke job, and for any other Intel job; the sequence selects every entry, runs every job after a failure, reports each by name and fails if any failed | test | `check:contracts`; its unit tests with each mutated matrix; load-check unit tests for the sequence |
-| AC-33 | C1 | Every load-check row on `windows-latest` and every job in the `macos-15` sequence row passes, its harness CLIs report the pinned `--version`, and it prints the same mode (harness or fallback) as its Linux row; the macOS row's job summary lists all ten jobs with their results | e2e | the PR's CI job logs, one per Windows row, and the macOS row's per-job output and job summary |
+| AC-32 | C1 | Matrix per §8: `ci.yml` has exactly one plugin-load-check row per `pluginLoadCheckJobs` entry on `ubuntu-latest` and on `windows-latest`, with Linux row names unchanged and `, windows` appended to the others, and exactly one row on `macos-26`, `native-macos + plugin-load-check (all jobs, macos)` with `LOAD_CHECK_FIXTURE=all`, which runs `native-macos`'s checks as separate steps and then every entry in sequence, with a 15-minute timeout while every other lane keeps 10; one `macos-intel-smoke` job runs `build` and `test:compiled` on `macos-15-intel` with `timeout-minutes` at most 10, and is the only Intel job; `check:contracts` fails for a matrix that drops, duplicates or moves any row, for a second or missing macOS row, a separate `native-macos` job, a macOS row missing `native-macos`'s checks, the load check or its timeout, or running a single job, for a gate that needs the smoke job, and for any other Intel job; the sequence selects every entry, runs every job after a failure, reports each by name and fails if any failed | test | `check:contracts`; its unit tests with each mutated matrix; load-check unit tests for the sequence |
+| AC-33 | C1 | Every load-check row on `windows-latest` and every job in the `macos-26` sequence row passes, its harness CLIs report the pinned `--version`, and it prints the same mode (harness or fallback) as its Linux row; the macOS row's job summary lists all ten jobs with their results | e2e | the PR's CI job logs, one per Windows row, and the macOS row's per-job output and job summary |
 | AC-34 | C1, D1 | Installs per §8: Claude Code and Droid listing commands run through `bunx` at the exact versions with a sandbox cache; the `cli-activation` job's `droid` on every OS, and Codex on Linux and macOS, are installed with `bun add --exact` into job-local directories and resolved by forge on PATH without a shell (on Windows the `.exe` launcher); on Windows Codex is installed with `npm install -g --prefix` into a job-local directory whose `codex.cmd` forge resolves to the bundled `codex.exe`; `docs/safety-contract.md`'s network exception names the registry host, each package, the Windows npm install and the per-OS packages; `check:contracts` passes | test + doc | `harness-cli.ts` and load-check unit tests for the commands and `.bin` paths per platform; safety-contract text |
 
 ## Sources

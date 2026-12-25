@@ -234,7 +234,7 @@ const loadCheckDrift: Record<string, [string, (ci: ReturnType<typeof contractInp
   ],
 }
 const sequenceRow = (ci: ReturnType<typeof contractInputs>['ci']): MatrixRow =>
-  ci.jobs.lanes.strategy.matrix.include.find((row: MatrixRow) => row.os === 'macos-15')
+  ci.jobs.lanes.strategy.matrix.include.find((row: MatrixRow) => row.os === 'macos-26')
 const MACOS_RULE = 'One macOS job must run native-macos and then every load-check job, under its own timeout'
 const nativeMacosChecks = ['build', 'test:platform', 'test:compiled']
 const macosDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) => void> = {
@@ -252,14 +252,14 @@ const macosDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) =
     delete sequenceRow(ci).fixture
   },
   'macos-row-per-job-added': (ci) => {
-    ci.jobs.lanes.strategy.matrix.include.push({...structuredClone(loadCheckRow(ci, 'droid', 'user')), os: 'macos-15'})
+    ci.jobs.lanes.strategy.matrix.include.push({...structuredClone(loadCheckRow(ci, 'droid', 'user')), os: 'macos-26'})
   },
   'standalone-native-macos-added': (ci) => {
-    ci.jobs.lanes.strategy.matrix.include.push({lane: 'native-macos', os: 'macos-15', checks: nativeMacosChecks})
+    ci.jobs.lanes.strategy.matrix.include.push({lane: 'native-macos', os: 'macos-26', checks: nativeMacosChecks})
   },
   'native-macos-split-back-out': (ci) => {
     Object.assign(sequenceRow(ci), {lane: 'plugin-load-check', checks: ['build', 'test:plugin-load-check']})
-    ci.jobs.lanes.strategy.matrix.include.push({lane: 'native-macos', os: 'macos-15', checks: nativeMacosChecks})
+    ci.jobs.lanes.strategy.matrix.include.push({lane: 'native-macos', os: 'macos-26', checks: nativeMacosChecks})
   },
   'native-steps-dropped': (ci) => {
     sequenceRow(ci).checks = ['build', 'test:plugin-load-check']
@@ -280,6 +280,32 @@ const macosDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) =
     ci.jobs.lanes.strategy.matrix.include.find((row: MatrixRow) => row.lane === 'e2e').timeout = 15
   },
 }
+it.each([
+  'macos-15',
+  'macos-14',
+  'macos-latest',
+  'macos-15-intel',
+  'macos-26-intel',
+  'macos-26-large',
+  'macos-26-xlarge',
+  'macos-15-xlarge',
+])('0008-AC-32 pins the required macOS row to macos-26 (arm64): rejects it on %s', (os) => {
+  const original = contractInputs()
+  const input = {...original, ci: structuredClone(original.ci)}
+  sequenceRow(input.ci).os = os
+  const errors = validateContracts(input)
+  expect(errors).toContain(MACOS_RULE)
+  expect(errors).toContain('Native jobs must use the selected native hosted runners (no cross-compilation)')
+})
+it.each(['macos-15', 'macos-latest', 'macos-26-xlarge'])(
+  '0008-AC-32 rejects a second macOS row next to the macos-26 one, on %s',
+  (os) => {
+    const original = contractInputs()
+    const input = {...original, ci: structuredClone(original.ci)}
+    input.ci.jobs.lanes.strategy.matrix.include.push({...structuredClone(sequenceRow(input.ci)), os})
+    expect(validateContracts(input)).toContain(MACOS_RULE)
+  },
+)
 it.each(Object.keys(macosDrift))(
   '0008-AC-32 keeps macOS to one job with native-macos folded in: rejects %s',
   (kind) => {
@@ -306,7 +332,7 @@ const runnerDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) 
     loadCheckRow(ci, 'droid', 'project', 'windows-latest').scope = 'user'
   },
   'linux-row-moved-to-macos': (ci) => {
-    loadCheckRow(ci, 'droid', 'user').os = 'macos-15'
+    loadCheckRow(ci, 'droid', 'user').os = 'macos-26'
   },
 }
 it.each(Object.keys(loadCheckDrift))('0004-AC-1,2 rejects plugin load check drift: %s', (kind) => {
@@ -335,10 +361,10 @@ it('0008-AC-32 the workflow runs every load-check job once per Linux and Windows
       }))
     expect(jobs).toEqual([...pluginLoadCheckJobs])
   }
-  expect(include.filter((row: MatrixRow) => row.os === 'macos-15')).toEqual([
+  expect(include.filter((row: MatrixRow) => row.os === 'macos-26')).toEqual([
     {
       lane: 'native-macos',
-      os: 'macos-15',
+      os: 'macos-26',
       fixture: 'all',
       timeout: 15,
       checks: ['build', 'test:platform', 'test:compiled', 'test:plugin-load-check'],
@@ -367,7 +393,7 @@ const intelDrift: Record<string, (ci: ReturnType<typeof contractInputs>['ci']) =
     ci.jobs['macos-intel-smoke']['timeout-minutes'] = 30
   },
   'smoke-off-intel': (ci) => {
-    ci.jobs['macos-intel-smoke']['runs-on'] = 'macos-15'
+    ci.jobs['macos-intel-smoke']['runs-on'] = 'macos-26'
   },
   'smoke-drops-compiled-check': (ci) => {
     const smoke = ci.jobs['macos-intel-smoke']
@@ -391,6 +417,7 @@ it.each(Object.keys(intelDrift))('0008-AC-32 keeps Intel macOS to one advisory s
 it.each([
   ['native-macos', 'ubuntu-latest'],
   ['native-macos', 'macos-latest'],
+  ['native-macos', 'macos-15'],
   ['native-macos', 'macos-15-intel'],
   ['native-windows', 'ubuntu-latest'],
 ])('AC-26 rejects runner drift for %s to %s', (lane, os) => {

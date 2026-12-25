@@ -211,14 +211,15 @@ batch with incomplete cleanup remains blocked2.
 The twelve required modules are quality, business, e2e, human-dx, agent-cli, security, performance, native-macos,
 native-windows, build, harness-smoke and plugin-load-check. `scripts/validation-lanes.ts` defines their commands,
 scopes, deadlines and AC/BR mappings. plugin-load-check (spec 0004) runs every entry in `pluginLoadCheckJobs` on
-`ubuntu-latest`, `macos-15` and `windows-latest` (spec 0008 §8): one per v0.8 plugin harness (Claude Code, Droid) and
+`ubuntu-latest`, `macos-26` and `windows-latest` (spec 0008 §8): one per v0.8 plugin harness (Claude Code, Droid) and
 scope (user, project), plus the crucible-loop, native-codex, Droid CLI-activation and Codex fixture jobs. On Linux and
 Windows each entry is its own matrix job; on macOS one matrix job runs native-macos's checks and then every entry in
 sequence, reports each by name and fails if any failed, since GitHub could not reliably provide more than one
-`macos-15` runner per PR. Its timeout is 15 minutes; every other lane keeps 10. The gate's
+macOS arm64 runner per PR. Its timeout is 15 minutes; every other lane keeps 10. The gate's
 `needs.lanes.result` covers every job, so a failed job fails `Deterministic gate`, and `check:contracts` rejects a
 matrix that drops, duplicates or moves one.
-That macOS job uses GitHub's arm64 `macos-15` image (spec 0008 §8). Since #6 the native-macos lane
+That macOS job uses GitHub's arm64 `macos-26` image (spec 0008 §8; it moved from `macos-15`, which GitHub
+repeatedly did not assign, and `macos-14` is retired). Since #6 the native-macos lane
 had used `macos-15-intel`, only because GitHub canceled an earlier ARM `macos-latest` job without assigning a runner
 after 15 minutes of capacity retries; in v0.11.0 hosted Intel runners stopped being assigned, so it moved back to arm64
 with the same checks, deadlines and fail-closed gate. One job, `macos-intel-smoke`, builds forge and runs
