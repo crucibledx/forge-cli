@@ -59,12 +59,13 @@ whose hash state records; a key changed outside forge skips its command with a w
 cannot be rolled back: a failure or timeout is a warning, the sync exits 0 and the next sync retries. Droid reformats
 the settings object it touches; state hashes compare canonical values, so that is not drift (`0003-AC-27`,
 `0003-AC-28`, `0003-AC-31`, `0003-AC-34`, `0003-AC-36`). The same runner finds `codex` for spec 0008: PATH first, then
-the recorded executable. On Windows forge never runs a `.cmd`, `.bat` or `.ps1`, or Node.js. For `droid`, a `.cmd` or
-`.bat` counts as missing. For `codex`, forge first reads the `.cmd` and checks that it is npm's Codex shim: the shim
-must name `node_modules\@openai\codex\bin\codex.js` under its own folder. Only then does forge run a `codex.exe`, and
-only one found at codex.js's own lookup locations under that folder (spec 0008 §6, x64 before arm64). It runs that file
-with an argument list and records its path. A later run whose PATH has no `codex` falls back to the recorded file
-while it is still an executable file. Any other `.cmd` or `.bat`, and a verified shim with no bundled `codex.exe`,
+the recorded executable. On Windows forge never runs a `.cmd`, `.bat` or `.ps1`. An executable launcher such as Bun's
+`.exe`, which starts Node.js itself, runs like any other executable. For `droid`, a `.cmd` or `.bat` counts as missing.
+For `codex`, forge first reads the `.cmd` and checks that it is npm's Codex shim: the shim must name
+`node_modules\@openai\codex\bin\codex.js` under its own folder. Only then does forge run a `codex.exe`, and only one
+found at codex.js's own lookup locations under that folder (spec 0008 §6, x64 before arm64), never the shim or
+`codex.js` through Node.js. It runs that file with an argument list and records its path. A later run whose PATH has
+no `codex` falls back to the recorded file while it is still an executable file. Any other `.cmd` or `.bat`, and a verified shim with no bundled `codex.exe`,
 counts as missing and the sync warns (`0008-AC-13`).
 What forge plans for `codex` comes from a read-only look at `$CODEX_HOME/config.toml` and Codex's plugin cache, with
 Windows paths compared without the `\\?\` prefix and case-insensitively (`0008-AC-10`).
