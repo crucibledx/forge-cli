@@ -34,6 +34,14 @@ created: 2026-12-21
 > never assigned that job a runner. Each check is still its own step and fails on its own, and `native-macos` is still
 > one of the twelve required modules. The row's timeout is 15 minutes; every other lane keeps 10
 > ([§8](#8-load-checks-on-macos-and-windows-v0110)). AC-32 is reworded; every other acceptance row is unchanged.
+>
+> **Amendment (v0.11.0, fourth, [#202](https://github.com/crucibledx/forge-cli/issues/202); approved by merging its
+> PR).** Codex activation on Windows also works with npm's `codex.cmd`. Forge checks that the `.cmd` is npm's Codex
+> shim, then runs the `codex.exe` the npm package bundles directly, never the `.cmd` or Node.js
+> ([§6](#6-codex-cli-activation), "npm's `codex.cmd` on Windows"). A Windows probe of Codex 0.179.0 answered the open
+> question, and showed that relative `./` MCP commands with `cwd` behave as on Linux and macOS (Sources). The Windows
+> `codex-target` row installs Codex with npm, so CI runs that path end to end ([§8](#8-load-checks-on-macos-and-windows-v0110)).
+> AC-13, AC-22 and AC-34 are reworded; every other acceptance row is unchanged.
 
 Builds on [0003](0003-plugin-packages-and-delivery.md) (package, emitters, Droid CLI activation) and
 [0007](0007-codex-plugin-sources.md) (Codex layouts as sources). Forge delivers plugins to Codex: a `codex` emitter
@@ -84,8 +92,9 @@ enables it in `$CODEX_HOME/config.toml`. There is no project-scope install.
   Codex tree is emitted from the uncompiled package.
 - Writing or merging Codex TOML, setting `bypass_hook_trust` or hook trust state, Codex login, Git marketplaces.
 - Rules, agents, output styles, LSP servers and settings for Codex (none is a Codex plugin component; reported).
-- Codex activation on Windows through npm's `codex.cmd` (§6, "Finding `codex`"). (Load checks on macOS and Windows were
-  a non-goal until the v0.11.0 amendment, §8.)
+- Running a `.cmd`, `.bat` or `.ps1`, or Node.js, for Codex on Windows: for npm's `codex.cmd` forge runs the bundled
+  `codex.exe` (§6). Following other package managers' shims, such as pnpm's. (Load checks on macOS and Windows were a
+  non-goal until the v0.11.0 amendment, §8.)
 
 ## Design
 
@@ -307,8 +316,27 @@ marketplace remove crucible-forge-user`; the next sync then drops the record.
   plugins, lock or cache, like Droid's `activationLeftovers`.
 - **Finding `codex`.** `resolveHarnessCli`: PATH (PATHEXT-aware), else the record's `codex` if still executable;
   argument list, no shell, stdin closed, forge's environment passed through. On Windows a `.cmd` or `.bat`
-  resolution (npm's `codex.cmd`) counts as missing: `Codex activation needs codex.exe on PATH (found <path>); see
-  docs/plugins.md#enable-codex`.
+  resolution is never run: npm's Codex shim leads to the bundled `codex.exe` (next item), and any other `.cmd` or
+  `.bat` counts as missing: `Codex activation needs codex.exe on PATH (found <path>); see
+  docs/plugins.md#enable-codex`. `droid` keeps 0003 §5's rule: a `.cmd` or `.bat` counts as missing.
+- **npm's `codex.cmd` on Windows.** `npm install -g @openai/codex` writes `<prefix>\codex.cmd`, `codex.ps1` and an
+  `sh` script, each starting `<prefix>\node_modules\@openai\codex\bin\codex.js` with Node.js. `Bun.which('codex')`
+  returns the `.cmd`. Forge follows a `.cmd` resolution, from PATH or the record, only after verifying that it is npm's
+  Codex shim. Forge reads at most 4 KiB of it, and the text must name `node_modules\@openai\codex\bin\codex.js` under
+  the shim's own folder. Current npm writes `%dp0%\…` and older npm `%~dp0\…`; the match is case-insensitive. Forge
+  then takes the first executable file at codex.js's own lookup locations under that folder `<dir>`. It checks `x64`
+  first, then `arm64`: forge ships a windows-x64 binary, which may run emulated on Windows on Arm beside an arm64
+  install. For each, it checks three locations in codex.js's order: `<dir>\node_modules\@openai\codex\node_modules\@openai\codex-win32-<arch>\vendor\<triple>\bin\codex.exe`
+  (npm's global layout), `<dir>\node_modules\@openai\codex-win32-<arch>\vendor\<triple>\bin\codex.exe` (hoisted) and
+  `<dir>\node_modules\@openai\codex\vendor\<triple>\bin\codex.exe` (codex.js's fallback), with `<triple>`
+  `x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`. That file is `codex`: forge runs it as above and the record
+  keeps its path, so a later run with no `codex` on PATH falls back to it. A verified shim with none of these files
+  counts as missing: `Codex activation found npm's codex.cmd (<path>) but not the codex.exe its package bundles;
+  reinstall Codex with npm or put codex.exe on PATH; see docs/plugins.md#enable-codex`. Forge sets none of the
+  `CODEX_MANAGED_*` variables codex.js passes. Every probed command runs without them.
+  Running the `.cmd` itself was rejected. Node's `spawn` refuses a `.cmd` without a shell (`EINVAL`). Bun 1.4.2 runs
+  it through `cmd.exe`, but throws for any argument containing `&`, `|`, `"`, `%` or `^`, so a marketplace root
+  under a home folder such as `C:\Users\R&D` fails outright. It also adds a `cmd.exe` and a Node.js process.
   Minimum 0.179.0, the probed version: `codex --version` prints `codex-cli <semver>`; lower or unparseable skips the
   step with one warning naming the found and minimum versions.
 - **Failures.** A missing or too-old `codex`, a non-zero exit or a timeout cannot roll back the sync: one warning per
@@ -327,8 +355,9 @@ marketplace remove crucible-forge-user`; the next sync then drops the record.
 
 ### 7. Docs
 
-`docs/plugins.md` gains `## Deliver to Codex` with subsections `### Enable Codex` (Windows: activation needs
-`codex.exe` on PATH and is otherwise unsupported), `### What Codex receives` (§2, why the compatibility layout),
+`docs/plugins.md` gains `## Deliver to Codex` with subsections `### Enable Codex` (Windows: `codex.exe` on PATH, or
+npm's `codex.cmd`, whose bundled `codex.exe` forge runs; other `.cmd` shims are unsupported), `### What Codex
+receives` (§2, why the compatibility layout),
 `### Known differences for Codex` (one row per §3 and §4 line text, and a row saying Codex may list plugin skills
 after project skills when its listing budget is exceeded), `### What forge runs` (§6 commands, `CODEX_HOME` shared by
 the Codex CLI, IDE extension and desktop app, hook review again after a hook script changes, disabling a plugin in
@@ -376,20 +405,23 @@ other registry), at the exact versions in `scripts/harness-cli.ts`.
 | `@anthropic-ai/claude-code@2.1.332` | `bunx`, sandbox-local Bun cache | `@anthropic-ai/claude-code-<os>-<arch>`; its postinstall copies the native binary into place |
 | `droid@1.27.0` (the job's `droid plugin list`) | `bunx`, sandbox-local Bun cache | `@factory/cli-<os>-<arch>` (`-baseline` on x64 without AVX2) |
 | `droid@1.27.0` (the `droid` forge runs in `cli-activation`) | `bun add --exact` into a job-local directory whose `node_modules/.bin` goes first on PATH | the same `@factory/cli-*` package |
-| `@openai/codex@0.179.0` | `bun add --exact`, as B3 | `@openai/codex@0.179.0-<os>-<arch>` (an npm alias in the package) |
+| `@openai/codex@0.179.0` | `bun add --exact`, as B3; on Windows `npm install -g --prefix <job-local dir>`, whose folder, holding npm's `codex.cmd`, goes first on PATH | `@openai/codex@0.179.0-<os>-<arch>` (an npm alias in the package) |
 
 The `cli-activation` job used to put a `/bin/sh` wrapper around `bunx droid@1.27.0` on PATH. Windows cannot run it, and
-forge refuses a `.cmd` wrapper (the §6 rule for `codex` holds for `droid` too), so on every OS the job installs `droid`
+forge refuses a `droid` `.cmd` wrapper (0003 §5; §6), so on every OS the job installs `droid`
 like Codex. On Windows Bun's `node_modules/.bin` entries are `.exe` launchers, which forge runs without a shell; they
 start the packages' JavaScript entry points with the runner's Node.js, as the Linux launchers do.
 
-No new host. For these versions the install scripts download nothing (Claude Code's copies a file; Droid's links its
+No new host: the hosted Windows image's npm uses `registry.npmjs.org` too. For these versions the install scripts
+download nothing (the Codex packages have none; Claude Code's copies a file; Droid's links its
 native binary in place of its JavaScript launcher, keeps the launcher on Windows, and on Windows x64 asks PowerShell
 whether the CPU has AVX2), and the job's own steps download nothing else. The harness CLIs' startup traffic stays
 unmonitored and credential-free, as on Linux.
 
-**OS notes.** The Windows Codex row proves Codex installs forge's tree when `codex` resolves to an executable; npm's
-`codex.cmd` stays out of scope (Non-goals; #202). Claude Code on Windows needs Git for Windows, which the hosted image
+**OS notes.** The Windows Codex row installs Codex with npm, so `codex` resolves to npm's `codex.cmd`. It proves end
+to end that forge verifies the shim, runs the bundled `codex.exe` and records it (§6; #202). Bun's `.exe` launcher,
+which that row used before, stays covered on Windows by the `cli-activation` row: the `droid` forge runs there is one.
+Claude Code on Windows needs Git for Windows, which the hosted image
 has. Shell-form hooks in `cover-all` run through `sh -c` where `sh` exists; the check requires only the generated rule
 hook, which is argument-form and runs with Node.js on every OS. On macOS Claude Code may look for a login in the
 keychain; the hosted runner has none, and the closed `ANTHROPIC_BASE_URL` port and the zero-cost check apply unchanged.
@@ -427,6 +459,10 @@ companion PR, linked at its head commit until it merges, then at `main`.
   (`macos-15`) row that runs `native-macos`'s checks and then them all in sequence, the non-required `macos-intel-smoke` job, the `cli-activation` job's `droid`
   installed with `bun add --exact`, Windows executable paths in `scripts/harness-cli.ts`, the `check:contracts` rules
   and the safety-contract network exception. One PR. Rows AC-32–AC-34.
+- **D1: npm's `codex.cmd` on Windows (v0.11.0, #202).** §6 "npm's `codex.cmd` on Windows" in `resolveCodex`
+  (`src/infrastructure/plugins/codex-cli.ts`); the generic `resolveHarnessCli` keeps counting a `.cmd` as missing
+  for `droid`. Both warnings, the §7 Windows text, the Windows `codex-target` row's npm install (§8) and the
+  safety-contract rows. One PR. Rows AC-13, AC-22, AC-34.
 
 Release note: "Enable the `codex` harness in `~/.crucible/forge.config.yaml` and forge delivers your user-scope plugins
 to Codex: it writes a Codex plugin tree and installs it with the codex CLI after `forge sync --global`. Review plugin
@@ -437,8 +473,6 @@ in a plugin now goes to Codex only."
 
 - Rule 9: does Codex's 8,000-character skill listing drop plugin skills with user-scope skills, before project ones?
   Needs a probe with an oversized listing; until then the docs row in §7 warns about it.
-- Windows: npm's `codex.cmd` is not run (no shell). Resolving the npm package's bundled binary needs a Windows probe;
-  until then Windows users put `codex.exe` on PATH. Relative `./` MCP commands with `cwd` are also unprobed there.
 - Carried from 0007: how Codex, Droid and Claude Code name a plugin's MCP server in `mcp_tool` hooks and `mcp__`
   matchers (reported `approximated`); Droid's MCP working directory (0007 AC-12 evidence).
 - Rules for Codex could become a generated `SessionStart` hook, as for Droid, once Codex's hook output for added
@@ -464,7 +498,7 @@ and cache the way the probe recorded.
 | AC-10 | B1 | State read per §6: `$CODEX_HOME` honored (relative against the working directory), else `~/.codex`; a nonexistent `CODEX_HOME` and an unparseable `config.toml` each skip with their warning; entry at the root after symlink resolution, elsewhere for another path or `source_type` git; on Windows a `\\?\` and differently-cased source matches; configured and disabled read from `plugins."<id>"`; installed only with a valid version directory under the cache (none, a file, and `bad version!` read as not installed; `local` and `1.0.0+c.1` as installed); fixtures include the `config.toml` the probe produced, with user comments | test | `codex-state.ts` unit tests over `config.toml` fixtures; Windows lane |
 | AC-11 | B1 | Planner per §6, one case per state-table row X1–X4, U1, U2 and per step row: exact command lists and order; the disabled row gives no command, §6's note, and the warning only when the record hash differs; an empty record gives one `add` per installed enabled plugin; a configured enabled plugin whose cache copy was deleted, with a matching record hash, gives one `add` (recovery); re-planning after step 1 uses the re-read state | test | `codex-activation.ts` unit tests, inputs and expected commands as data |
 | AC-12 | B1 | Order rules per §6: a timeout skips the rest with one warning; a failed step-1 `remove` skips its `add`; failed step 1 skips step 2, not step 3; cleanup only after every step 3 succeeded; record entries set and deleted per command; entries for plugins Codex no longer records dropped; record deleted only when empty with no marketplace entry; a `codexHome` mismatch skips with §6's warning and the copy-paste commands, one `plugin remove` per recorded plugin; a mismatch whose recorded home has no `crucible-forge-user` entry or plugin drops the record and runs the step; an unreadable record warns and reads as empty | test | `mayRun` and record unit tests; atomic-write test |
-| AC-13 | B1 | Finding `codex`: PATH first, record fallback, a `.cmd` on Windows counts as missing with §6's warning and docs anchor, `codex-cli 0.178.9` and garbage versions skip with one warning naming found and minimum; spawned with an argument list, stdin closed, the parent environment | test | `harness-cli.ts` tests with fake executables; Windows lane |
+| AC-13 | B1, D1 | Finding `codex`: PATH first, record fallback; on Windows a `.cmd` or `.bat` that is not npm's Codex shim (another `.cmd`, or one naming another package) counts as missing with §6's first warning and docs anchor; npm's shim, in both the `%dp0%` and `%~dp0` forms, resolves to the bundled `codex.exe` at codex.js's lookup locations in §6's order: x64 before arm64, then for each arch the nested layout, then hoisted, then the vendor fallback; a shim reached through the record resolves the same way; the found `codex.exe` is what runs and the path the record keeps; a shim with none of those files counts as missing with §6's second warning; no `.cmd`, `.bat`, `.ps1` or Node.js process is ever spawned; a `droid` `.cmd` still counts as missing; `codex-cli 0.178.9` and garbage versions skip with one warning naming found and minimum; spawned with an argument list, stdin closed, the parent environment | test | `harness-cli.ts` and `codex-cli.ts` tests with fake executables and temp-dir npm, hoisted and vendor layouts on every OS (platform and arch as parameters); Windows lane |
 | AC-14 | B2 | Sync end to end with the fake CLI: first `forge sync --global` runs `marketplace add <root>` and `plugin add` per plugin; a second unchanged sync runs nothing; a content change without a version bump runs one `plugin add`; adding a plugin runs one `plugin add` and no marketplace command; removing one runs `plugin remove`; removing the last runs `remove`, then the cleanup, and a later sync removes the root; a failing command leaves exit 0, its warning text, and the next sync retries it; the hook-review note appears exactly for the `plugin add` runs of plugins with `hooks/hooks.json`, and not on the unchanged sync | e2e | sandboxed sync e2e with the fake CLI |
 | AC-15 | B2 | Never under `$CODEX_HOME`: before and after each forge invocation in AC-14, AC-17 and AC-18 the test snapshots every path and hash under the sandbox `CODEX_HOME`; every changed path appears in the fake CLI's write log | e2e | snapshot diff in those e2e tests |
 | AC-16 | B2 | Dry run lists the planned Codex commands and the `installNote`, runs no `codex` process (the fake CLI's log stays empty) and changes no file | cli snapshot | `forge sync --global --dry-run` snapshot with the fake CLI |
@@ -473,7 +507,7 @@ and cache the way the probe recorded.
 | AC-19 | B2 | `forge plugin status --global` shows a Codex row per plugin with `installed` and `disabled`; a disabled plugin is not drift and gets §6's note; a configured plugin without a cache copy is drift; the sync report warns for a disabled plugin only when its hash differs; a root catalog entry or copy that differs from the lock is drift; the cache-root catalogs are not checked for Codex | cli snapshot | status snapshots with `config.toml` and root fixtures |
 | AC-20 | B2 | Disabling `codex` (or removing its entry) runs no command and keeps the record and root; re-enabling with no plugin runs the X3 teardown | e2e | sync e2e with the fake CLI |
 | AC-21 | B2 | Safety contract: BR-12 unchanged; BR-13 and BR-14 in `docs/safety-contract.md` and `scripts/safety-ledger.ts` with `0008-AC-*` ids; `bun run check:contracts` passes | test | `check:contracts` |
-| AC-22 | B3 | Load check `LOAD_CHECK_FIXTURE=codex-target`, `LOAD_CHECK_HARNESS=codex` with real Codex 0.179.0, sandbox `HOME` and `CODEX_HOME`, no login: after `forge sync --global`, `codex plugin list --json` shows each plugin installed and enabled from `crucible-forge-user` at the locked version and agrees with §6's state read; every emitted file exists in the installed copy with equal bytes; `codex mcp list --json` shows the fixture's servers with `cwd` inside the installed copy; a second sync adding a plugin and a third changing content without a version bump leave Codex's copies equal to the new trees; removal leaves no `crucible-forge-user` entry or plugin table. the installed copy's `.codex-plugin/migrated-command-skills/` holds exactly the skills for the commands `codexCommandSkips` keeps; deleting the cache copy and syncing again restores it | e2e | load-check matrix case; job log |
+| AC-22 | B3, D1 | Load check `LOAD_CHECK_FIXTURE=codex-target`, `LOAD_CHECK_HARNESS=codex` with real Codex 0.179.0, sandbox `HOME` and `CODEX_HOME`, no login: after `forge sync --global`, `codex plugin list --json` shows each plugin installed and enabled from `crucible-forge-user` at the locked version and agrees with §6's state read; every emitted file exists in the installed copy with equal bytes; `codex mcp list --json` shows the fixture's servers with `cwd` inside the installed copy; a second sync adding a plugin and a third changing content without a version bump leave Codex's copies equal to the new trees; removal leaves no `crucible-forge-user` entry or plugin table. the installed copy's `.codex-plugin/migrated-command-skills/` holds exactly the skills for the commands `codexCommandSkips` keeps; deleting the cache copy and syncing again restores it. On `windows-latest` Codex comes from `npm install -g --prefix` (§8), PATH holds its `codex.cmd` and no `codex.exe`, and the activation record's `codex` is the bundled `codex.exe` under that prefix | e2e | load-check matrix case; job log |
 | AC-23 | B2 | Docs: `docs/plugins.md` has `## Deliver to Codex` with the five §7 subsections, one Known differences row per §3 and §4 line text and the skill-listing row, the downgrade sentence of §6; README's harness table has the Codex row; 0005 §9 and 0003 §9 carry §7's note | doc | heading, row and string checks in the docs test |
 | AC-24 | B2 | The report prints each Codex command's outcome; A1's interim line is gone | cli snapshot | sync report snapshot with the fake CLI |
 | AC-25 | A1 | Native sources to Codex: `native-claude` and `native-droid` give Codex trees with no `.claude-plugin/` or `.factory-plugin/`, the manifest per §2 and their components per §2's table | test | emitter tests over those fixtures |
@@ -485,7 +519,7 @@ and cache the way the probe recorded.
 | AC-31 | B2 | `forge init` per §1 and §6: the global picker shows Codex with the `installNote` when `~/.codex/` exists; `--yes --global` prints `Codex: <installNote>`; in a project, Codex is not preselected and a `.codex/` folder prints §1's hint | cli snapshot | init snapshots with a sandbox HOME |
 | AC-32 | C1 | Matrix per §8: `ci.yml` has exactly one plugin-load-check row per `pluginLoadCheckJobs` entry on `ubuntu-latest` and on `windows-latest`, with Linux row names unchanged and `, windows` appended to the others, and exactly one row on `macos-15`, `native-macos + plugin-load-check (all jobs, macos)` with `LOAD_CHECK_FIXTURE=all`, which runs `native-macos`'s checks as separate steps and then every entry in sequence, with a 15-minute timeout while every other lane keeps 10; one `macos-intel-smoke` job runs `build` and `test:compiled` on `macos-15-intel` with `timeout-minutes` at most 10, and is the only Intel job; `check:contracts` fails for a matrix that drops, duplicates or moves any row, for a second or missing macOS row, a separate `native-macos` job, a macOS row missing `native-macos`'s checks, the load check or its timeout, or running a single job, for a gate that needs the smoke job, and for any other Intel job; the sequence selects every entry, runs every job after a failure, reports each by name and fails if any failed | test | `check:contracts`; its unit tests with each mutated matrix; load-check unit tests for the sequence |
 | AC-33 | C1 | Every load-check row on `windows-latest` and every job in the `macos-15` sequence row passes, its harness CLIs report the pinned `--version`, and it prints the same mode (harness or fallback) as its Linux row; the macOS row's job summary lists all ten jobs with their results | e2e | the PR's CI job logs, one per Windows row, and the macOS row's per-job output and job summary |
-| AC-34 | C1 | Installs per §8: Claude Code and Droid listing commands run through `bunx` at the exact versions with a sandbox cache; Codex and the `cli-activation` job's `droid` are installed with `bun add --exact` into job-local directories and resolved by forge on PATH without a shell on every OS (on Windows the `.exe` launcher); `docs/safety-contract.md`'s network exception names the registry host, each package and the per-OS packages; `check:contracts` passes | test + doc | `harness-cli.ts` and load-check unit tests for the commands and `.bin` paths per platform; safety-contract text |
+| AC-34 | C1, D1 | Installs per §8: Claude Code and Droid listing commands run through `bunx` at the exact versions with a sandbox cache; the `cli-activation` job's `droid` on every OS, and Codex on Linux and macOS, are installed with `bun add --exact` into job-local directories and resolved by forge on PATH without a shell (on Windows the `.exe` launcher); on Windows Codex is installed with `npm install -g --prefix` into a job-local directory whose `codex.cmd` forge resolves to the bundled `codex.exe`; `docs/safety-contract.md`'s network exception names the registry host, each package, the Windows npm install and the per-OS packages; `check:contracts` passes | test + doc | `harness-cli.ts` and load-check unit tests for the commands and `.bin` paths per platform; safety-contract text |
 
 ## Sources
 
@@ -506,6 +540,22 @@ and cache the way the probe recorded.
   `extensions.com.openai`) and a `.codex-plugin/` plugin from one local marketplace whose catalog has
   `interface.displayName`: both installed; only the `.codex-plugin/` plugin's command was migrated to a skill; `codex
   mcp list --json` showed no server from the Agent Plugins `mcp.json`.
+- Windows probe, 2026-12-25 (#202): GitHub `windows-latest` (Windows Server 2025, x64), Bun 1.4.2, npm global prefix
+  `C:\npm\prefix`, `@openai/codex@0.179.0` via `npm install -g` and `bun add -g`, sandbox `CODEX_HOME`, no login.
+  npm wrote `codex.cmd`, `codex.ps1` and `codex` (sh), each running `"%dp0%\node_modules\@openai\codex\bin\codex.js"`
+  or its equivalent with Node.js. The binary was at `<prefix>\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe`,
+  beside `codex-package.json` (`layoutVersion` 1, `entrypoint` `bin/codex.exe`). `bun add -g` hoists the platform package
+  beside `@openai/codex` and installs a `.exe` launcher. With only npm's install on PATH, `Bun.which('codex')` returned
+  the `.cmd`. Run directly, the bundled `codex.exe` ran `--version`, `plugin list`, `plugin marketplace add`,
+  `plugin add` and `mcp list` with no Node.js, no shell and no `CODEX_MANAGED_*` variables. Node's `spawn` refused a
+  `.cmd` (`EINVAL`). `Bun.spawn` ran it through `cmd.exe` but threw `ERR_INVALID_ARG_VALUE` for arguments with `&`,
+  `|`, `"`, `%` or `^`, and no payload ran. MCP: `./x`, `./x` without `.exe`, `.\x.exe`, `./bin/x.exe`, and
+  `cwd: "bin"` with `./x.exe`, all started with cwd set to the installed copy joined with `cwd`, and so did a bare `node`
+  with `./marker.js`. Servers without `cwd` started in Codex's own working directory, as on macOS. Tarball listings: `@openai/codex@<v>-win32-x64` for 0.160.0,
+  0.170.0, 0.179.0, 0.180.0 and 0.181.0-alpha.20, and `-win32-arm64` for 0.179.0, all hold `vendor/<triple>/bin/codex.exe`,
+  `bin/codex-code-mode-host.exe`, `codex-path/rg.exe` and `codex-package.json`. `bin/codex.js` of 0.160.0, 0.170.0,
+  0.179.0 and 0.180.0 finds the binary the same way: `require.resolve('@openai/codex-win32-<arch>/package.json')`, else
+  `@openai/codex/vendor`.
 - `openai/codex` at `def35dc` (rust-v0.179.0): `codex-rs/cli/src/plugin_cmd.rs`, `marketplace_cmd.rs`,
   `core-plugins/src/marketplace.rs` (catalog paths and order), `agent_plugin_manifest.rs` (`com.openai` extension
   keys), `core-plugins/src/loader.rs` (default component paths, plugin MCP), `plugin-materialization/src/store.rs`,
