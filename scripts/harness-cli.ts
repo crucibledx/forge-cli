@@ -50,14 +50,25 @@ export const npmBundledCodex = (prefix: string, arch = process.arch) => {
 }
 
 /**
+ * npm's own entry point, run with `node`: Node.js for Windows installs npm beside `node.exe`. The owned-process runner
+ * starts a native executable without a shell, so the job does not go through `npm.cmd` and cmd.exe.
+ */
+export const npmCli = (node: string) => [node, join(dirname(node), 'node_modules', 'npm', 'bin', 'npm-cli.js')]
+
+/**
  * The Codex install for the codex load-check job (spec 0008 §8). On Windows npm's global layout, so PATH holds npm's
  * `codex.cmd`, which forge must follow to the bundled `codex.exe`; the job runs that `codex.exe` itself. Elsewhere
  * `bun add --exact`.
  */
-export const codexInstall = (installDir: string, platform = process.platform, arch = process.arch): CliInstall =>
+export const codexInstall = (
+  installDir: string,
+  platform = process.platform,
+  arch = process.arch,
+  node = Bun.which('node') ?? 'node',
+): CliInstall =>
   platform === 'win32'
     ? {
-        command: ['npm', 'install', '-g', '--prefix', installDir, codexPackage],
+        command: [...npmCli(node), 'install', '-g', '--prefix', installDir, codexPackage],
         bin: installDir,
         cli: npmBundledCodex(installDir, arch),
       }

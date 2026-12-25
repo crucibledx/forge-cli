@@ -51,8 +51,10 @@ it.each([
 ] as const)(
   '0008-AC-34 on Windows %s the codex job installs Codex with npm into its prefix and runs the bundled codex.exe',
   (arch, platformArch, triple) => {
-    expect(codexInstall('C:/sandbox/codex-cli', 'win32', arch)).toEqual({
-      command: ['npm', 'install', '-g', '--prefix', 'C:/sandbox/codex-cli', '@openai/codex@0.179.0'],
+    const node = join('C:/Program Files/nodejs', 'node.exe')
+    const npm = join('C:/Program Files/nodejs', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    expect(codexInstall('C:/sandbox/codex-cli', 'win32', arch, node)).toEqual({
+      command: [node, npm, 'install', '-g', '--prefix', 'C:/sandbox/codex-cli', '@openai/codex@0.179.0'],
       bin: 'C:/sandbox/codex-cli',
       cli: join(
         'C:/sandbox/codex-cli',
