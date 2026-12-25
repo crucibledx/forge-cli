@@ -112,9 +112,21 @@ interface TargetBlock {
   are retained either way with the existing ownership warning.
 - **Symlinks.** Before planning, forge checks each Codex path it would write through: project `.agents`,
   `.agents/skills`, `.codex`, `.codex/agents` and `AGENTS.md`; `~/.agents`, `~/.agents/skills`, and the resolved
-  `$CODEX_HOME/agents` and `$CODEX_HOME/AGENTS.md`. A symlink or junction drops that resource's targets before
-  confinement sees them, with `Codex: <path> is a symlink; forge does not write through it; <skills|agents|rules> are
-  not delivered` (an `AGENTS.md` linked to `CLAUDE.md` is common). Other harnesses in the run are unaffected.
+  `$CODEX_HOME/agents` and `$CODEX_HOME/AGENTS.md`, with `lstat` only (`findLinkedPaths` in `src/infrastructure/fs/`).
+  A symlink or junction drops that resource's targets before confinement sees them, with `Codex: <path> is a symlink;
+  forge does not write through it; <skills|agents|rules> are not delivered` (an `AGENTS.md` linked to `CLAUDE.md` is
+  common). Other harnesses in the run and the other Codex resources are unaffected.
+- **Tracked entries behind a link.** A link can appear after a sync delivered there. A pure
+  `splitLinkedEntries(state, links)` (`src/domain/sync/`) takes every state entry whose path is a linked path or lies
+  under one (files under a linked folder, the `block.rules` entry of a linked `AGENTS.md`) out of the run before any
+  read: sync's pass over tracked paths that are no longer desired (`sync/handler.ts`), keyed planning, keyed cleanup,
+  status, health and uninstall never read, write or delete them. Sync carries them into the new state unchanged and
+  prints `Codex: forge keeps <n> tracked items behind <path> as they are until it is a real folder (file) again`; the
+  run does not fail. Status and health list each as `<path>: not checked; <link> is a symlink`. Once the link is a real
+  folder or file again, the next sync plans those entries as usual (missing files are recreated, the block is
+  restored). `forge uninstall` does not refuse for them: it leaves them in place, drops them from state and prints
+  `Codex: <path> is a symlink; forge leaves <n> tracked items behind it and no longer tracks them: <paths>`. Any other
+  tracked path through a symlink still refuses as today (BR-07).
 - **Owner resolution.** `resolveHarnessByBlockPath(path, harnesses)` (`src/domain/harnesses/registry.ts`) returns the
   harness whose scope-resolved `blocks` destination equals the path. It replaces `resolveHarnessBySettingsPath` for
   `.md` keyed entries in `sync/handler.ts` keyed planning, `shared/keyed.cleanup.ts` and uninstall, so a root
@@ -209,15 +221,24 @@ Applies to files matching: `src/api/**`
   the block plus one line ending. An existing block has only the bytes from its begin marker to its end marker
   replaced. Otherwise forge appends a line ending, the block and a line ending, so a file ending in a line ending gets
   one blank line before the block, and one without gets none.
-- **Removal.** Forge deletes the block, the line ending right before it (none at the start of the file) and the one
-  right after it, which restores the bytes from before the append. A file that is then zero bytes, or only a BOM, and
-  has no `preexisting` flag is deleted through a new `KEYED_DELETE` mutation (`src/domain/sync/types.ts`), which the
-  transaction backs up and restores like any write.
+- **Separator provenance.** The bytes around the markers belong to forge only if forge inserted them, so the entry
+  records it as `blockSeparators: {before, after}`: `{false, true}` for a created or zero-byte file, `{true, true}`
+  for an append, `{false, false}` for an adopted block (below). Replacing a block in place keeps the recorded value; a
+  restore (markers gone) records the append it performs.
+- **Removal.** Forge deletes the bytes from its begin marker to its end marker, plus each separator recorded as
+  inserted that is still there: the one line ending right after the end marker, and the one right before the begin
+  marker when it is preceded by a line ending or the start of the file, or when nothing follows the removed block. So
+  remove after add restores the original bytes, an adopted block leaves every byte outside its markers
+  (`before\n<block>\nafter\n` becomes `before\n\nafter\n`), and a user edit next to the block never joins two
+  lines. Whether a file left zero bytes, or only a BOM, is deleted is decided from the stored entry's `preexisting`
+  flag, which §5's engine receives: without it the file is deleted through a new `KEYED_DELETE` mutation
+  (`src/domain/sync/types.ts`), which the transaction backs up and restores like any write; with it the file is kept.
 - **Ownership.** The keyed entry has one owned key, `block.rules` (0003's key format; `isOwnedKey` accepts it), whose
   hash is `hashOwnedValue` of the text from the start of the begin marker to the end of the end marker, LF-normalized.
-  `keyedStateEntry` gains an optional `preexisting` argument and carries the flag forward; it is set when the first
-  merge sees an existing file. `sourceName` is the first source in config order that contributes a rule; `forge source
-  remove` leaves the entry to the next sync, which rebuilds the block without that source's rules.
+  `keyedStateEntry` gains an optional `placement: {preexisting, blockSeparators}` argument and writes both onto the
+  entry. `preexisting` is set when the first merge sees an existing file, zero bytes included, and for an adopted
+  block; both carry forward on every later merge. `sourceName` is the first source in config order that contributes a
+  rule; `forge source remove` leaves the entry to the next sync, which rebuilds the block without that source's rules.
 - **Broken markers.** More than one begin marker, an end before its begin, or a missing marker stops the sync with
   `<file>: forge block markers are broken (<detail>); fix or remove them`, and nothing is written.
 - **Drift and force.** Block text that differs from the recorded hash is drift: the sync stops, `--force` overwrites
@@ -238,19 +259,26 @@ Applies to files matching: `src/api/**`
 
 ### 5. Keyed engines, status and uninstall
 
-- **Engine dispatch.** `KeyedEngine` in `src/infrastructure/config/keyed-engine.ts`: `merge({text, owned, desired,
-  drift}) => {content: string | null; deleteFile: boolean; owned; changed; drifted}` and `read(text, owned) =>
-  {key, state: 'equal'|'modified'|'missing'}[]`. It is picked by file extension: `.json` and `.jsonc` wrap today's
-  `keyed-merge.ts` (never `deleteFile`), `.md` uses the block engine. The call sites that switch: `sync/handler.ts`
-  keyed planning, `shared/keyed.cleanup.ts`, and status and health. `sync/key-restore.ts` and
-  `shared/plugin-status.ts` only touch plugin JSON keys and stay as they are. `KeyedFile` keeps its shape; a block is
-  one value at its owned key.
+- **Engine dispatch.** `KeyedEngine` in `src/infrastructure/config/keyed-engine.ts`: `merge({text, owned, placement,
+  desired, drift}) => {content: string | null; deleteFile: boolean; owned; placement; changed; drifted}` and
+  `read(text, owned) => {key, state: 'equal'|'modified'|'missing'}[]`. `placement` is the stored entry's
+  `{preexisting, blockSeparators}`, `undefined` for an untracked file; the result's `placement` is what the new entry
+  records, and every caller passes it to `keyedStateEntry`. The block engine sets `deleteFile` only when the removal
+  leaves zero bytes or only a BOM and the input `placement` has no `preexisting`, so a forge-created and a preexisting
+  file with the same text get opposite results. It is picked by file extension: `.json` and `.jsonc` wrap today's
+  `keyed-merge.ts` (ignore `placement`, return `undefined`, never `deleteFile`), `.md` uses the block engine. The call
+  sites that switch, each passing the stored entry's placement: `sync/handler.ts` keyed planning,
+  `shared/keyed.cleanup.ts` (keyed cleanup and uninstall's `planOwnedKeyRemoval`), and status and health.
+  `sync/key-restore.ts` and `shared/plugin-status.ts` only touch plugin JSON keys and stay as they are. `KeyedFile`
+  keeps its shape; a block is one value at its owned key.
 - **Status and health.** `detectDrift` and `detectFullDrift` (`src/domain/sync/drift.ts`) use the domain block parser
   to report a `.md` keyed entry as a file-level row: `<file>: forge block modified` or `forge block missing`, with
   `forge sync --force restores it` or `forge sync restores it`. `forge health` counts these rows in its drift count.
 - **Plan and report.** Files as today, then `<file>: forge block (create|update|remove|restore)`, then the §1–§4
   lines. `--dry-run` writes nothing (BR-05).
-- **State** stays v3 with no schema change. Downgrading below v0.12.0 is unsupported, as for every state change.
+- **State** stays v3. The entry schema (`src/infrastructure/config/state.ts`) gains one optional, strict field,
+  `blockSeparators: {before: boolean; after: boolean}`, accepted only beside a `block.*` owned key; `preexisting` is
+  already allowed. Downgrading below v0.12.0 is unsupported, as for every state change.
 
 ### 6. Safety contract
 
@@ -322,7 +350,7 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-3 | A1 | The §2 duplicate-listing line prints once at a scope where Cursor or Copilot is enabled with Codex, naming that scope's folder; not for Codex alone or Codex with Droid | cli snapshot | dry-run snapshots per combination and scope |
 | AC-4 | A1 | `$CODEX_HOME` per §1: unset uses `~/.codex`; relative resolves against the working directory; a symlink to a folder inside home uses the real path, tracked home-relative; missing, outside home, equal to home, or inside another harness's folder prints its warning, writes and deletes nothing under it, retains earlier deliveries there, and still delivers skills; the registry is unchanged after a run | test + cli snapshot | `withDestinationVars` and resolution unit tests; dry-run and sync snapshots per case |
 | AC-5 | A1 | `CODEX_HOME` changed between runs: entries under the old home are retained; §1's line names the old home when a `block.rules` entry or the activation record gives it, and only the ownership warnings print otherwise; the new home gets the delivery; no state entry is lost | e2e | sync, change `CODEX_HOME`, sync; with and without each source of the old home |
-| AC-6 | A1 | A symlinked project `.agents` or `.agents/skills`, or `~/.agents` or `~/.agents/skills` (POSIX symlink, Windows junction), drops Codex skills with §1's line while every other harness in the run is delivered | e2e | symlink fixtures; Windows lane for the junction |
+| AC-6 | A1 | A symlinked project `.agents` or `.agents/skills`, or `~/.agents` or `~/.agents/skills` (POSIX symlink, Windows junction), drops Codex skills with §1's line while every other harness in the run is delivered. Sync, then replace a delivered folder with a link: the next sync, `forge status` and `forge health` exit as without the link, read nothing through it (confined reader spy), keep its tracked entries in state byte for byte and print §1's lines; Codex agents and the other harnesses are still delivered; after the link becomes a real folder again the next sync recreates the skills; `forge uninstall` with the link in place succeeds, leaves the linked target's bytes unchanged and prints its line | e2e + test | symlink fixtures; sync-then-link cases at both scopes; `splitLinkedEntries` tests; Windows lane for the junction |
 | AC-7 | A1 | Pre-structured `.agents/skills/**` and `.codex/agents/**` are copied unchanged; other `.codex/**` are listed as unmatched and never written; other `.agents/**` are ignored silently; layout classification and unmatched lists of the existing fixtures and of a 0007 Codex plugin source are unchanged | e2e + test | pre-structured fixture; `layout.ts` and `unmatched.ts` tests |
 | AC-8 | A1 | `forge init` in a project with `.codex/` preselects Codex and prints no 0008 user-config line; `workflows/` stays "not delivered" for Codex | cli snapshot | init and dry-run snapshots |
 | AC-9 | A1 | From a v0.11 state and config with `codex` enabled, the first sync at each scope with Codex loose writes prints §1's upgrade line once, listing only the planned kinds, in dry-run, the report and a scheduled run's log; the next sync does not; a plan with no Codex loose writes never prints it | e2e | v0.11 fixture; two syncs per scope; scheduler fake; all-skipped case |
@@ -331,13 +359,13 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-12 | A2 | Two agents of one scope with one `name`, across subfolders and pre-structured files, give the §3 warning; a pre-structured `.toml` that does not parse or lacks a key warns and is still copied | test + cli snapshot | `checkCodexAgentNames` tests; dry-run snapshot |
 | AC-13 | A2 | Agents land at `.codex/agents/` (project) and `$CODEX_HOME/agents/` (user); `agents/` is no longer "not delivered"; a second sync keeps them without an ownership warning; an agent removed from the source is deleted; `forge uninstall` at both scopes removes skills and agents | e2e | sync both scopes twice, remove a source agent, uninstall |
 | AC-14 | A2 | The trust note prints once in a project plan with a `.codex/agents/` target when `config.toml` has no trusted entry for the project, not when it has one, never at user scope; `config.toml` bytes unchanged | cli snapshot | dry-run snapshots: untrusted, trusted, global |
-| AC-15 | A2 | A symlinked project `.codex` or `.codex/agents`, or `$CODEX_HOME/agents`, drops Codex agents with §1's line; other harnesses are delivered | e2e | symlink fixtures; Windows lane for the junction |
+| AC-15 | A2 | A symlinked project `.codex` or `.codex/agents`, or `$CODEX_HOME/agents`, drops Codex agents with §1's line; other harnesses are delivered; the sync-then-link cases of AC-6 hold for delivered agents | e2e | symlink fixtures; AC-6's sync-then-link cases for agents; Windows lane for the junction |
 | AC-16 | B | With `agents_md: true`, rules become one block per §4 in `$CODEX_HOME/AGENTS.md` (user config) and the project root `AGENTS.md` (project config): source then path order, frontmatter removed, scoped rules with the `Applies to` line and `approximated`; `isOwnedKey('block.rules')` holds | test + e2e | domain `markdown-block.ts` golden tests; e2e both scopes |
-| AC-17 | B | Create, update and remove per §4's placement and removal rules: for files with no final newline, one, two, zero bytes, a BOM, CRLF and mixed endings, text outside the block keeps its bytes and remove after add restores the original bytes exactly | test | byte-equality tests per input shape |
+| AC-17 | B | Create, update and remove per §4's placement and removal rules: for files with no final newline, one, two, zero bytes, a BOM, CRLF and mixed endings, text outside the block keeps its bytes and remove after add restores the original bytes exactly; the recorded `blockSeparators` match §4 for create, zero-byte, append and adopt; removing an adopted block between user paragraphs (`before\n<block>\nafter\n`, LF and CRLF, and at the start and end of the file) deletes only the marker-to-marker bytes; after user text is added before or after an appended or created block, or the blank line before an appended block is deleted, removal joins no two lines and changes no user byte | test | byte-equality tests per input shape and per edit |
 | AC-18 | B | Duplicate, misordered or missing markers, and a rule containing a marker, stop the sync with §4's error and write nothing | test + cli snapshot | one case each; exit code and snapshot |
-| AC-19 | B | An edited block is drift: sync stops, `--force` overwrites and lists it, `backup: true` keeps `.bak`; a block not in state is adopted when equal and is drift otherwise; a block whose markers are gone is restored and reported; `forge status` and `forge health` show §5's rows | e2e | edit, equal and unequal unknown, deleted blocks; status and health output |
-| AC-20 | B | With Codex enabled and no rules left or `agents_md` turned off, and on `forge uninstall` at both scopes, the block and its line endings are removed; a file without `preexisting` left empty is deleted through `KEYED_DELETE` and a preexisting one kept, also after several syncs; uninstall keeps an edited block with a warning and releases it; with Codex disabled the block is retained with the BR-02 warning | e2e + test | each trigger over created and preexisting files; `keyedStateEntry` tests |
-| AC-21 | B | The project-scope 32 KiB warning, the `AGENTS.override.md` and read-twice warnings and Droid's `rules/` line print per §4; a symlinked `AGENTS.md` drops rules with §1's line | cli snapshot | dry-run snapshots per case |
+| AC-19 | B | An edited block is drift: sync stops, `--force` overwrites and lists it, `backup: true` keeps `.bak`; a block not in state is adopted when equal (recorded `preexisting` with no separators, and the file's bytes outside the markers are unchanged by sync and by a later `forge uninstall`) and is drift otherwise; a block whose markers are gone is restored and reported; `forge status` and `forge health` show §5's rows | e2e | edit, equal and unequal unknown, deleted blocks; status and health output |
+| AC-20 | B | With Codex enabled and no rules left or `agents_md` turned off, and on `forge uninstall` at both scopes, the block and its line endings are removed; a file without `preexisting` left empty is deleted through `KEYED_DELETE` and a preexisting one kept, also after several syncs; uninstall keeps an edited block with a warning and releases it; with Codex disabled the block is retained with the BR-02 warning. The block engine given identical `text`, `owned` and `desired` returns `deleteFile` true for a `placement` without `preexisting` and false with it; sync planning, keyed cleanup and uninstall pass the stored entry's placement; the state loader accepts `blockSeparators` only beside a `block.*` owned key | e2e + test | each trigger over created and preexisting files; engine tests with placement as the only difference; call-site tests; `keyedStateEntry` and state loader tests |
+| AC-21 | B | The project-scope 32 KiB warning, the `AGENTS.override.md` and read-twice warnings and Droid's `rules/` line print per §4; a symlinked `AGENTS.md` drops rules with §1's line; the sync-then-link cases of AC-6 hold for a tracked block at both scopes, and the linked file and its target keep their bytes | cli snapshot + e2e | dry-run snapshots per case; AC-6's sync-then-link cases for `AGENTS.md` and `$CODEX_HOME/AGENTS.md` |
 | AC-22 | B | `agents_md` is read (`HARNESS_KEYS_READ`), typed and written by `forge init`/`forge config` only on the `codex` entry of project and user configs; elsewhere §1's config error; without it §1's `rules/` line replaces the generic one; turning it off prints its line | test + cli snapshot | schema, loader and writer tests; dry-run snapshots |
 | AC-23 | B | The block entry records the first contributing source; the same rule path in two sources follows `first-wins`, `last-wins` and `error`; after `forge source remove` the next sync drops that source's rules from the block | e2e + test | multi-source fixture |
 | AC-24 | B | `KeyedEngine` dispatch: `.json` keyed behavior unchanged (existing keyed tests pass unmodified); `.md` entries use the block engine in sync planning, keyed cleanup, status and health | test | dispatch tests per call site; existing suites |
