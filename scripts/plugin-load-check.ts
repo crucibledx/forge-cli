@@ -1,6 +1,6 @@
 import {appendFileSync, existsSync, readdirSync} from 'node:fs'
 import {cp, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
-import {dirname, join, resolve} from 'node:path'
+import {join, resolve} from 'node:path'
 
 import {z} from 'zod'
 
@@ -8,22 +8,26 @@ import {codexCommandLine} from '../src/application/commands/sync/codex-activatio
 import {SYNC_MESSAGES} from '../src/application/commands/sync/messages'
 import {pluginId, USER_MARKETPLACE} from '../src/domain/plugins/activation'
 import {DROID_ACTIVATION_ROOT} from '../src/infrastructure/plugins/activation-record'
-import {CODEX_STATE_READS, readCodexState} from '../src/infrastructure/plugins/codex-state'
+import {
+  CODEX_ACTIVATION_RECORD_PATH,
+  CODEX_STATE_READS,
+  readCodexState,
+} from '../src/infrastructure/plugins/codex-state'
 import {readDroidInstalledPlugins} from '../src/infrastructure/plugins/install-check'
 import {CODEX_ROOT} from '../src/infrastructure/plugins/marketplace'
 import {
+  bunInstall,
   CLAUDE_VERSION,
   claudeCli,
   claudeMadeNoModelCall,
+  type CliInstall,
   CODEX_VERSION,
-  codexCli,
-  codexPackage,
+  codexInstall,
   completed,
   diagnostic,
   DROID_VERSION,
   droidCli,
   droidPackage,
-  installedCli,
   parseEvents,
   run,
   type RunResult,
@@ -36,6 +40,7 @@ import {
   codexMcpChecks,
   codexRemovedChecks,
   migratedSkillChecks,
+  npmCodexChecks,
 } from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
 import {createTestSandbox, withPath} from './test-sandbox'
@@ -678,7 +683,8 @@ async function cliActivationIn(ctx: Context): Promise<string> {
   const {plugin} = ctx.fixture
   const id = pluginId(plugin)
   // forge runs this `droid`; the job's own listing keeps using droidCli, like every other Droid job.
-  const bin = await installExact(ctx, 'droid', droidPackage, DROID_VERSION, join(ctx.root, 'droid-cli'))
+  const droidDir = join(ctx.root, 'droid-cli')
+  const bin = await installExact(ctx, 'droid', DROID_VERSION, droidDir, bunInstall(droidDir, 'droid', droidPackage))
   if (!bin) return 'not reached (droid did not install)'
   const env = withPath(ctx.env, bin)
   const sync = (label: string, extra: string[] = []) =>
@@ -745,25 +751,24 @@ interface CodexContext extends Omit<Context, 'job' | 'fixture'> {
   installDir: string
 }
 
-/** `bun add --exact` a pinned CLI into `dir`; returns its `.bin` directory, or undefined after a failed check. */
+/** Installs a pinned CLI with `install` into `dir`; returns its PATH entry, or undefined after a failed check. */
 async function installExact(
   ctx: Pick<Context, 'project' | 'deadline' | 'transcript' | 'checks' | 'cliEnv'>,
   name: 'codex' | 'droid',
-  pkg: string,
   pinned: string,
   dir: string,
+  install: CliInstall,
 ): Promise<string | undefined> {
   await Bun.write(join(dir, 'package.json'), `{"name": "${name}-cli-sandbox", "private": true}\n`)
-  const add = await exec(ctx, `install ${name}`, ['bun', 'add', '--exact', pkg], ctx.cliEnv, 240000, dir)
-  ctx.checks.push(check(`bun add --exact ${pkg} succeeds`, succeeded(add), diagnostic(add)))
+  const add = await exec(ctx, `install ${name}`, install.command, ctx.cliEnv, 240000, dir)
+  ctx.checks.push(check(`${install.command.join(' ')} succeeds`, succeeded(add), diagnostic(add)))
   if (!succeeded(add)) return undefined
-  const cli = installedCli(dir, name)
-  const version = await exec(ctx, 'harness version', [cli, '--version'], ctx.cliEnv, 60000)
+  const version = await exec(ctx, 'harness version', [install.cli, '--version'], ctx.cliEnv, 60000)
   // `codex-cli 0.179.0`, `1.27.0`: the version is the last word.
   const reported = version.stdout.trim().split(/\s/).at(-1) ?? ''
   console.log(`harness version: ${name} ${reported || '(none)'} (pinned ${pinned})`)
   ctx.checks.push(check(`${name} --version is ${pinned}`, succeeded(version) && reported === pinned))
-  return dirname(cli)
+  return install.bin
 }
 const codexConfig = (sources: Record<string, string>) =>
   [
@@ -793,10 +798,11 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   const codexHome = join(ctx.home, '.codex')
   const root = join(ctx.home, CODEX_ROOT)
   await mkdir(codexHome, {recursive: true})
-  const bin = await installExact(ctx, 'codex', codexPackage, CODEX_VERSION, ctx.installDir)
+  const install = codexInstall(ctx.installDir)
+  const bin = await installExact(ctx, 'codex', CODEX_VERSION, ctx.installDir, install)
   if (!bin) return 'not reached (codex did not install)'
-  const [cli] = codexCli(ctx.installDir)
-  const env = {...withPath(ctx.env, bin), CODEX_HOME: codexHome}
+  const {cli} = install
+  const env: Record<string, string> = {...withPath(ctx.env, bin), CODEX_HOME: codexHome}
   const codexEnv = {...withPath(ctx.cliEnv, bin), CODEX_HOME: codexHome}
   const source = join(ctx.home, 'sources', CODEX_PLUGIN)
   await cp(fixtureDir(CODEX_PLUGIN), source, {recursive: true})
@@ -838,6 +844,12 @@ async function codexLoadCheckIn(ctx: CodexContext): Promise<string> {
   const first = await sync('first forge sync')
   ran('first forge sync', first, codexMarketplaceAdd(root))
   ran('first forge sync', first, add(CODEX_PLUGIN))
+  if (process.platform === 'win32') {
+    const which = (name: string) => Bun.which(name, {PATH: env.PATH})
+    const record = await readJson(join(ctx.home, CODEX_ACTIVATION_RECORD_PATH))
+    const found = {codex: which('codex'), codexExe: which('codex.exe')}
+    ctx.checks.push(...npmCodexChecks(found, record, ctx.installDir, cli))
+  }
   await agrees('after the first sync', [CODEX_PLUGIN])
   const version = lockedVersion(await readJson(join(forge, 'forge.lock')), CODEX_PLUGIN, 'codex') ?? '(not locked)'
   const copy = join(codexHome, 'plugins', 'cache', USER_MARKETPLACE, CODEX_PLUGIN, version)

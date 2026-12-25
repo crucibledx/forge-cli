@@ -5,8 +5,8 @@ import {dirname, join} from 'node:path'
 import {useTmpDir} from '@test-helpers/tmp'
 import {describe, expect, it} from 'bun:test'
 
-import type {HarnessResolution, HarnessRun} from '@infrastructure/plugins'
-import {CODEX_ACTIVATION_RECORD_PATH} from '@infrastructure/plugins'
+import type {CodexResolution, HarnessRun} from '@infrastructure/plugins'
+import {CODEX_ACTIVATION_RECORD_PATH, resolveCodex} from '@infrastructure/plugins'
 
 import type {CodexActivationStep} from './codex-activation'
 import {movedHomeCommands, previewCodexActivation, runCodexActivation} from './codex-activation'
@@ -422,7 +422,7 @@ describe('0008 AC-12 Codex activation step', () => {
 })
 
 describe('0008 AC-13 finding codex in the step', () => {
-  const runWith = async (resolve: () => HarnessResolution, version?: string) => {
+  const runWith = async (resolve: () => CodexResolution, version?: string) => {
     const {home, codexHome, step} = await setup()
     const fake = fakeCodex(codexHome, (args) =>
       args === '--version' && version !== undefined ? {outcome: 'succeeded', exitCode: 0, stdout: version} : undefined,
@@ -442,7 +442,48 @@ describe('0008 AC-13 finding codex in the step', () => {
       'Codex activation needs codex.exe on PATH (found C:\\npm\\codex.cmd); see docs/plugins.md#enable-codex',
     ])
     expect(cmd.run.unfinished).toHaveLength(3)
-    expect([...missing.log, ...cmd.log]).toEqual([])
+    const shim = await runWith(() => ({missing: true, npmShim: 'C:\\npm\\prefix\\codex.cmd'}))
+    expect(shim.run.warnings).toEqual([
+      "Codex activation found npm's codex.cmd (C:\\npm\\prefix\\codex.cmd) but not the codex.exe its package bundles; reinstall Codex with npm or put codex.exe on PATH; see docs/plugins.md#enable-codex",
+    ])
+    expect(shim.run.unfinished).toHaveLength(3)
+    expect([...missing.log, ...cmd.log, ...shim.log]).toEqual([])
+  })
+
+  it("runs only the codex.exe npm's codex.cmd bundles, records it and falls back to it without codex on PATH", async () => {
+    const {home, codexHome, root, step, record} = await setup()
+    const prefix = join(getDir(), 'npm-prefix')
+    const exe = join(
+      prefix,
+      ...['node_modules', '@openai', 'codex', 'node_modules', '@openai', 'codex-win32-x64'],
+      ...['vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe'],
+    )
+    await mkdir(dirname(exe), {recursive: true})
+    await writeFile(exe, 'MZ')
+    await chmod(exe, 0o755)
+    const shim = join(prefix, 'codex.cmd')
+    await writeFile(shim, '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n')
+    const fake = fakeCodex(codexHome)
+    const started: string[] = []
+    const run = (path: string, args: readonly string[]) => (started.push(path), fake.run(CODEX, args))
+    let onPath: string | null = shim
+    const resolve = (recorded?: string) => resolveCodex(recorded, () => onPath, 'win32')
+    await runCodexActivation(step(), home, {resolve, run, timeoutMs: 120_000})
+    expect(fake.log).toEqual([
+      '--version',
+      `plugin marketplace add ${root}`,
+      'plugin add alpha@crucible-forge-user',
+      'plugin add beta@crucible-forge-user',
+    ])
+    expect(new Set(started)).toEqual(new Set([exe]))
+    expect((await record())?.codex).toBe(exe)
+    onPath = null
+    started.length = 0
+    const again = step({delivered: [A]})
+    await runCodexActivation(again, home, {resolve, run, timeoutMs: 120_000})
+    expect(again.warnings).toEqual([])
+    expect(fake.log.slice(4)).toEqual(['--version', 'plugin remove beta@crucible-forge-user'])
+    expect(new Set(started)).toEqual(new Set([exe]))
   })
 
   it('skips with one warning naming found and minimum for an old or unreadable version', async () => {

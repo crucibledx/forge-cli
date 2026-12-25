@@ -7,9 +7,9 @@ import {resolveExecutable} from '../fs/executable'
 
 export type HarnessResolution = {path: string} | {missing: true; shellScript?: string}
 
-const needsShell = (path: string) => process.platform === 'win32' && /\.(cmd|bat)$/i.test(path)
+const needsShell = (path: string, platform: NodeJS.Platform) => platform === 'win32' && /\.(cmd|bat)$/i.test(path)
 
-const isExecutableFile = (path: string) => {
+export const isExecutableFile = (path: string) => {
   try {
     accessSync(path, constants.X_OK)
     return statSync(path).isFile()
@@ -23,10 +23,15 @@ const isExecutableFile = (path: string) => {
  * file: a scheduled run's PATH often lacks the user's shell setup. A `.cmd` or `.bat` resolution counts as missing,
  * since running it takes a shell and forge spawns without one.
  */
-export function resolveHarnessCli(name: string, recorded?: string, which = resolveExecutable): HarnessResolution {
+export function resolveHarnessCli(
+  name: string,
+  recorded?: string,
+  which = resolveExecutable,
+  platform: NodeJS.Platform = process.platform,
+): HarnessResolution {
   const found = which(name) ?? (recorded && isExecutableFile(recorded) ? recorded : null)
   if (found === null) return {missing: true}
-  if (needsShell(found)) return {missing: true, shellScript: found}
+  if (needsShell(found, platform)) return {missing: true, shellScript: found}
   return {path: found}
 }
 
