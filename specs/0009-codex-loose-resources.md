@@ -217,22 +217,27 @@ Applies to files matching: `src/api/**`
   sources follows the source conflict strategy. A rule with `paths` or `globs` gets the `Applies to files matching:`
   line and `approximated`: `rule <file>: Codex has no path scoping; the scope is written as text`. A rule containing
   `<!-- forge:begin` or `<!-- forge:end` stops the sync: `rule <file> contains a forge block marker`.
-- **Placement.** Line ending: the file's first one, else LF; a UTF-8 BOM is kept. A missing or zero-byte file becomes
-  the block plus one line ending. An existing block has only the bytes from its begin marker to its end marker
-  replaced. Otherwise forge appends a line ending, the block and a line ending, so a file ending in a line ending gets
-  one blank line before the block, and one without gets none.
+- **Placement.** Line ending: the file's first one, else LF; a UTF-8 BOM is kept. A missing or zero-byte file, or one
+  holding only a BOM, becomes the (BOM and) block plus one line ending. An existing block has only the bytes from its
+  begin marker to its end marker replaced. Otherwise forge appends a line ending, the block and a line ending, so a
+  file ending in a line ending gets one blank line before the block, and one without gets none.
 - **Separator provenance.** The bytes around the markers belong to forge only if forge inserted them, so the entry
-  records it as `blockSeparators: {before, after}`: `{false, true}` for a created or zero-byte file, `{true, true}`
-  for an append, `{false, false}` for an adopted block (below). Replacing a block in place keeps the recorded value; a
-  restore (markers gone) records the append it performs.
-- **Removal.** Forge deletes the bytes from its begin marker to its end marker, plus each separator recorded as
-  inserted that is still there: the one line ending right after the end marker, and the one right before the begin
-  marker when it is preceded by a line ending or the start of the file, or when nothing follows the removed block. So
-  remove after add restores the original bytes, an adopted block leaves every byte outside its markers
-  (`before\n<block>\nafter\n` becomes `before\n\nafter\n`), and a user edit next to the block never joins two
-  lines. Whether a file left zero bytes, or only a BOM, is deleted is decided from the stored entry's `preexisting`
-  flag, which §5's engine receives: without it the file is deleted through a new `KEYED_DELETE` mutation
-  (`src/domain/sync/types.ts`), which the transaction backs up and restores like any write; with it the file is kept.
+  records it as `blockSeparators: {before: 'none' | 'blank-line' | 'terminator', after: boolean}`. `before` is
+  `blank-line` for an append to a file that ended in a line ending (forge's line ending made the empty line),
+  `terminator` for an append to one that did not (forge's line ending ended the user's last line), and `none` for a
+  created, zero-byte or BOM-only file and for an adopted block (below); `after` is true except for an adopted block.
+  Replacing a block in place keeps the recorded value; a restore (markers gone) records the append it performs.
+- **Removal.** Forge deletes the bytes from its begin marker to its end marker, then the one line ending right after
+  the end marker if `after` is true and it is there, then the one line ending right before the begin marker only when:
+  `before` is `blank-line` and that line ending is preceded by another line ending or the start of the file (the
+  empty line is still there), or `before` is `terminator` and nothing follows the removed block (the user's line is
+  last again). So remove after add restores the original bytes for both appends (`before\n` and `before`); when the
+  user deletes the blank line, `before\n<block>\n` with `blank-line` becomes `before\n`, while the same bytes with
+  `terminator` become `before`. An adopted block leaves every byte outside its markers (`before\n<block>\nafter\n`
+  becomes `before\n\nafter\n`), and a user edit next to the block never joins two lines. Whether a file left zero
+  bytes, or only a BOM, is deleted is decided from the stored entry's `preexisting` flag, which §5's engine receives:
+  without it the file is deleted through a new `KEYED_DELETE` mutation (`src/domain/sync/types.ts`), which the
+  transaction backs up and restores like any write; with it the file is kept.
 - **Ownership.** The keyed entry has one owned key, `block.rules` (0003's key format; `isOwnedKey` accepts it), whose
   hash is `hashOwnedValue` of the text from the start of the begin marker to the end of the end marker, LF-normalized.
   `keyedStateEntry` gains an optional `placement: {preexisting, blockSeparators}` argument and writes both onto the
@@ -277,8 +282,8 @@ Applies to files matching: `src/api/**`
 - **Plan and report.** Files as today, then `<file>: forge block (create|update|remove|restore)`, then the §1–§4
   lines. `--dry-run` writes nothing (BR-05).
 - **State** stays v3. The entry schema (`src/infrastructure/config/state.ts`) gains one optional, strict field,
-  `blockSeparators: {before: boolean; after: boolean}`, accepted only beside a `block.*` owned key; `preexisting` is
-  already allowed. Downgrading below v0.12.0 is unsupported, as for every state change.
+  `blockSeparators: {before: 'none' | 'blank-line' | 'terminator'; after: boolean}`, accepted only beside a `block.*`
+  owned key; `preexisting` is already allowed. Downgrading below v0.12.0 is unsupported, as for every state change.
 
 ### 6. Safety contract
 
@@ -361,7 +366,7 @@ Written before implementation. The implementing agent may not edit this section.
 | AC-14 | A2 | The trust note prints once in a project plan with a `.codex/agents/` target when `config.toml` has no trusted entry for the project, not when it has one, never at user scope; `config.toml` bytes unchanged | cli snapshot | dry-run snapshots: untrusted, trusted, global |
 | AC-15 | A2 | A symlinked project `.codex` or `.codex/agents`, or `$CODEX_HOME/agents`, drops Codex agents with §1's line; other harnesses are delivered; the sync-then-link cases of AC-6 hold for delivered agents | e2e | symlink fixtures; AC-6's sync-then-link cases for agents; Windows lane for the junction |
 | AC-16 | B | With `agents_md: true`, rules become one block per §4 in `$CODEX_HOME/AGENTS.md` (user config) and the project root `AGENTS.md` (project config): source then path order, frontmatter removed, scoped rules with the `Applies to` line and `approximated`; `isOwnedKey('block.rules')` holds | test + e2e | domain `markdown-block.ts` golden tests; e2e both scopes |
-| AC-17 | B | Create, update and remove per §4's placement and removal rules: for files with no final newline, one, two, zero bytes, a BOM, CRLF and mixed endings, text outside the block keeps its bytes and remove after add restores the original bytes exactly; the recorded `blockSeparators` match §4 for create, zero-byte, append and adopt; removing an adopted block between user paragraphs (`before\n<block>\nafter\n`, LF and CRLF, and at the start and end of the file) deletes only the marker-to-marker bytes; after user text is added before or after an appended or created block, or the blank line before an appended block is deleted, removal joins no two lines and changes no user byte | test | byte-equality tests per input shape and per edit |
+| AC-17 | B | Create, update and remove per §4's placement and removal rules: for files with no final newline, one, two, zero bytes, a BOM, CRLF and mixed endings, text outside the block keeps its bytes and remove after add restores the original bytes exactly; the recorded `blockSeparators` match §4 for create, zero-byte, BOM-only, append after a line ending, append without one, and adopt; the user deletes the blank line before a block appended to `before\n`, giving `before\n<block>\n`, and removal yields `before\n`, while the same bytes from an untouched append to `before` yield `before` (two distinct byte-equality cases); removing an adopted block between user paragraphs (`before\n<block>\nafter\n`, LF and CRLF, and at the start and end of the file) deletes only the marker-to-marker bytes; after user text is added before or after an appended or created block, or the blank line before an appended block is deleted, removal joins no two lines and changes no user byte | test | byte-equality tests per input shape and per edit |
 | AC-18 | B | Duplicate, misordered or missing markers, and a rule containing a marker, stop the sync with §4's error and write nothing | test + cli snapshot | one case each; exit code and snapshot |
 | AC-19 | B | An edited block is drift: sync stops, `--force` overwrites and lists it, `backup: true` keeps `.bak`; a block not in state is adopted when equal (recorded `preexisting` with no separators, and the file's bytes outside the markers are unchanged by sync and by a later `forge uninstall`) and is drift otherwise; a block whose markers are gone is restored and reported; `forge status` and `forge health` show §5's rows | e2e | edit, equal and unequal unknown, deleted blocks; status and health output |
 | AC-20 | B | With Codex enabled and no rules left or `agents_md` turned off, and on `forge uninstall` at both scopes, the block and its line endings are removed; a file without `preexisting` left empty is deleted through `KEYED_DELETE` and a preexisting one kept, also after several syncs; uninstall keeps an edited block with a warning and releases it; with Codex disabled the block is retained with the BR-02 warning. The block engine given identical `text`, `owned` and `desired` returns `deleteFile` true for a `placement` without `preexisting` and false with it; sync planning, keyed cleanup and uninstall pass the stored entry's placement; the state loader accepts `blockSeparators` only beside a `block.*` owned key | e2e + test | each trigger over created and preexisting files; engine tests with placement as the only difference; call-site tests; `keyedStateEntry` and state loader tests |
