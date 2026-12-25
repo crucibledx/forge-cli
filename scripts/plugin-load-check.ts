@@ -43,7 +43,7 @@ import {
   npmCodexChecks,
 } from './plugin-load-check-codex'
 import {repositoryRoot} from './repository-root'
-import {createTestSandbox, withPath} from './test-sandbox'
+import {createTestSandbox, type TestSandbox, withPath} from './test-sandbox'
 import {MACOS_SEQUENCE, type PluginLoadCheckJob, pluginLoadCheckJobs} from './validation-lanes'
 
 /**
@@ -146,6 +146,8 @@ export interface LoadCheckReport {
   mode: string
   checks: Check[]
   transcript: {label: string; text: string}[]
+  /** The sandbox path and error when removing it failed after the checks ran; a warning, never a failed check. */
+  cleanup?: string
 }
 
 const check = (name: string, ok: boolean, detail?: string): Check => ({check: name, ok, ...(detail ? {detail} : {})})
@@ -1043,9 +1045,17 @@ export async function loadCheck(
   } catch (error) {
     report.checks.push(check('load check setup', false, String(error).slice(-TRANSCRIPT_CHARS)))
   } finally {
-    sandbox.dispose()
+    disposeSandbox(report, sandbox)
   }
   return report
+}
+
+export function disposeSandbox(report: LoadCheckReport, sandbox: Pick<TestSandbox, 'root' | 'dispose'>): void {
+  try {
+    sandbox.dispose()
+  } catch (error) {
+    report.cleanup = `${sandbox.root}: ${String(error)}`
+  }
 }
 
 /** The jobs the CI matrix env selects; an empty LOAD_CHECK_FIXTURE is cover-all, like an unset one. */
@@ -1138,6 +1148,11 @@ export async function runLoadChecks(runs: readonly LoadCheckRun[], deps: RunDepe
     for (const item of report.checks) deps.log(JSON.stringify(item.ok ? {check: item.check, ok: true} : item))
     const ok = passed(report)
     deps.log(`${ok ? 'PASS' : 'FAIL'} ${name} (mode: ${report.mode})`)
+    if (report.cleanup) {
+      deps.log(`WARN ${name}: sandbox cleanup failed: ${report.cleanup}`)
+      if (deps.annotate)
+        deps.log(`::warning title=plugin-load-check (${name})::sandbox cleanup failed: ${report.cleanup}`)
+    }
     deps.summary(`| ${name} | ${ok ? 'PASS' : 'FAIL'} | ${cell(report.mode)} | ${seconds} |\n`)
     if (ok) continue
     failed.push(name)

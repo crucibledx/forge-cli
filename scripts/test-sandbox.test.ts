@@ -22,11 +22,47 @@ import {
   createTestSandbox,
   enclosingSchedulerTemplate,
   inheritedEnvironment,
+  removeSandbox,
   testEnvironment,
   withPath,
 } from './test-sandbox'
 
 const dir = useTmpDir('compiler-environment')
+const locked = (code: string) => Object.assign(new Error(`${code}: resource busy or locked, rm 'C:\\sandbox'`), {code})
+it.each(['EBUSY', 'EPERM', 'ENOTEMPTY'])('removes a Windows sandbox once a %s lock clears', (code) => {
+  let calls = 0
+  const sleeps: number[] = []
+  const remove = () => {
+    if (++calls < 3) throw locked(code)
+  }
+  removeSandbox('C:\\sandbox', {platform: 'win32', remove, sleep: (ms) => sleeps.push(ms)})
+  expect(calls).toBe(3)
+  expect(sleeps).toEqual([100, 200])
+})
+it('rethrows a Windows lock that outlasts every retry', () => {
+  let calls = 0
+  const remove = () => {
+    calls++
+    throw locked('EBUSY')
+  }
+  expect(() => removeSandbox('C:\\sandbox', {platform: 'win32', remove, sleep: () => {}})).toThrow('EBUSY')
+  expect(calls).toBe(10)
+})
+it.each([
+  ['linux', 'EBUSY'],
+  ['darwin', 'EBUSY'],
+  ['win32', 'EACCES'],
+] as const)('does not retry a %s removal that fails with %s', (platform, code) => {
+  let calls = 0
+  const sleeps: number[] = []
+  const remove = () => {
+    calls++
+    throw locked(code)
+  }
+  expect(() => removeSandbox('/sandbox', {platform, remove, sleep: (ms) => sleeps.push(ms)})).toThrow(code)
+  expect(calls).toBe(1)
+  expect(sleeps).toEqual([])
+})
 it.each([false, true])('AC-19 rejects unrepresentable canonical Git ceiling paths, linked=%s', (linked) => {
   const physical = join(dir(), `run${delimiter}1`)
   mkdirSync(physical)

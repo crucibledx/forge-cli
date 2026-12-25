@@ -136,6 +136,39 @@ export interface TestSandbox {
   dispose(): void
 }
 
+const REMOVAL_ATTEMPTS = 10
+const REMOVAL_RETRY_MS = 100
+const LOCKED_CODES = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY'])
+
+export interface RemovalPorts {
+  platform: NodeJS.Platform
+  remove: (path: string) => void
+  sleep: (ms: number) => void
+}
+
+const removalPorts: RemovalPorts = {
+  platform: process.platform,
+  remove: (path) => rmSync(path, {recursive: true, force: true}),
+  sleep: (ms) => Bun.sleepSync(ms),
+}
+
+/**
+ * On Windows a harness child or an antivirus scan can hold a file in the sandbox for a moment after the run ends, so
+ * a lock error is retried with a growing delay (about 4.5 s in all) before it is rethrown. POSIX never retries.
+ */
+export function removeSandbox(root: string, ports: RemovalPorts = removalPorts): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      ports.remove(root)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (ports.platform !== 'win32' || attempt >= REMOVAL_ATTEMPTS || !code || !LOCKED_CODES.has(code)) throw error
+      ports.sleep(REMOVAL_RETRY_MS * attempt)
+    }
+  }
+}
+
 /** Must run in a launcher, before importing any application or test modules. */
 export function createTestSandbox(prefix = 'forge-tests-', base = tmpdir(), timeoutMs = 30000): TestSandbox {
   const root = mkdtempSync(join(base, prefix))
@@ -191,11 +224,11 @@ export function createTestSandbox(prefix = 'forge-tests-', base = tmpdir(), time
         ensureWindowsScheduler(root, env, timeoutMs)
         return env
       },
-      dispose: () => rmSync(root, {recursive: true, force: true}),
+      dispose: () => removeSandbox(root),
     }
   } catch (error) {
     try {
-      rmSync(root, {recursive: true, force: true})
+      removeSandbox(root)
     } catch (cleanup) {
       throw new Error(`${String(error)}; Sandbox setup cleanup failed: ${String(cleanup)}`)
     }
