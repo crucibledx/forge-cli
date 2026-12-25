@@ -1,4 +1,5 @@
-import {isMap, isScalar, parse, parseDocument, Scalar} from 'yaml'
+import type {YAMLMap} from 'yaml'
+import {isAlias, isMap, isScalar, parse, parseDocument, Scalar} from 'yaml'
 
 /** Codex's `MAX_NAME_LEN` (`codex-rs/skills/src/parser.rs`, rust-v0.179.0). */
 export const CODEX_SKILL_NAME_MAX = 64
@@ -102,12 +103,17 @@ function frontmatterFields(text: string): {name: string; description: string} | 
   const root = doc.contents
   if (isEmptyValue(root)) return {name: '', description: ''}
   if (!isMap(root)) return null
-  const name = optionalText(root.get('name', true))
-  const description = optionalText(root.get('description', true))
+  // serde_yaml follows an alias to the node it names, so a field is checked as that node.
+  const field = (map: YAMLMap, key: string) => {
+    const node: unknown = map.get(key, true)
+    return isAlias(node) ? node.resolve(doc) : node
+  }
+  const name = optionalText(field(root, 'name'))
+  const description = optionalText(field(root, 'description'))
   if (name === undefined || description === undefined) return null
-  const metadata = root.get('metadata', true)
+  const metadata = field(root, 'metadata')
   if (metadata === undefined || isEmptyValue(metadata)) return {name, description}
-  return isMap(metadata) && optionalText(metadata.get('short-description', true)) !== undefined
+  return isMap(metadata) && optionalText(field(metadata, 'short-description')) !== undefined
     ? {name, description}
     : null
 }
