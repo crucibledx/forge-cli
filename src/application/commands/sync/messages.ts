@@ -192,6 +192,8 @@ function codexActivationMessages(uninstall: boolean) {
       `${skipped}: no codex on PATH. Install Codex ${minimum} or later or put it on PATH${again}; see docs/plugins.md#enable-codex.`,
     codexNeedsExe: (path: string) =>
       `Codex activation needs codex.exe on PATH (found ${path}); see docs/plugins.md#enable-codex`,
+    codexExeMissing: (path: string) =>
+      `Codex activation found npm's codex.cmd (${path}) but not the codex.exe its package bundles; reinstall Codex with npm or put codex.exe on PATH; see docs/plugins.md#enable-codex`,
     probeFailed: (command: string, exitCode: number | null, stderr: string) =>
       `${skipped}: \`${command}\` failed (exit ${exitCode ?? 'by signal'})${stderr ? `: ${stderr}` : ''}. Fix codex${again}.`,
     probeTimedOut: (command: string, seconds: number) =>

@@ -11,6 +11,7 @@ import {
   codexMcpChecks,
   codexRemovedChecks,
   migratedSkillChecks,
+  npmCodexChecks,
 } from './plugin-load-check-codex'
 
 const failing = (checks: {check: string; ok: boolean}[]) => checks.filter((item) => !item.ok).map((item) => item.check)
@@ -152,5 +153,27 @@ describe('0008-AC-22 codex load check', () => {
     ).toEqual([])
     expect(failing(codexRemovedChecks(undefined))).toEqual([])
     expect(failing(codexRemovedChecks('[broken'))).toEqual(['config.toml parses'])
+  })
+
+  it("on Windows requires npm's codex.cmd on PATH, no codex.exe there, and the bundled codex.exe in the record", () => {
+    const prefix = join(tmpdir(), 'codex-cli')
+    const bundled = join(prefix, 'node_modules', '@openai', 'codex', 'bin', 'codex.exe')
+    const shim = join(prefix, 'codex.cmd')
+    expect(
+      failing(npmCodexChecks({codex: shim, codexExe: null}, {codex: bundled, plugins: {}}, prefix, bundled)),
+    ).toEqual([])
+    expect(
+      failing(npmCodexChecks({codex: null, codexExe: '/elsewhere/codex.exe'}, undefined, prefix, bundled)),
+    ).toEqual([
+      `codex on PATH is npm's codex.cmd in ${prefix}`,
+      'PATH has no codex.exe',
+      `the activation record's codex is the bundled ${bundled}`,
+    ])
+    expect(
+      failing(npmCodexChecks({codex: join(tmpdir(), 'codex.cmd'), codexExe: null}, {codex: shim}, prefix, bundled)),
+    ).toEqual([
+      `codex on PATH is npm's codex.cmd in ${prefix}`,
+      `the activation record's codex is the bundled ${bundled}`,
+    ])
   })
 })

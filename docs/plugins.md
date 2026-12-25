@@ -430,8 +430,11 @@ that points to the user config. A `scope: project` plugin that lists `codex` in 
 you to move it to `~/.crucible/forge.config.yaml`.
 
 Forge needs Codex 0.179.0 or later. It uses the `codex` on `PATH`, or the one it used last time when `PATH` has none
-(a scheduled sync, for example). On Windows, activation needs `codex.exe` on `PATH`: npm's `codex.cmd` needs a shell,
-which forge never uses, so it counts as missing and the sync warns. Activation through `codex.cmd` is unsupported.
+(a scheduled sync, for example). On Windows, activation needs `codex.exe` on `PATH`, or npm's `codex.cmd` from
+`npm install -g @openai/codex`. Forge checks that the `codex.cmd` is npm's Codex shim, then runs the `codex.exe` the npm
+package bundles directly, never the `.cmd` or `codex.js` through Node.js, and uses that `codex.exe` next time. When the
+package holds no `codex.exe`, the sync warns: reinstall Codex with npm or put `codex.exe` on `PATH`. Other `.cmd` or
+`.bat` shims are unsupported: forge never runs them, so they count as missing and the sync warns.
 
 ### What Codex receives
 

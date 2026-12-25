@@ -1,4 +1,4 @@
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 
 import {z} from 'zod'
 
@@ -9,8 +9,8 @@ import {terminateTree} from '../e2e/framework/process'
  * Pinned harness CLIs and the owned-process runner shared by the CI lanes that drive them (harness-smoke,
  * plugin-load-check). Claude Code and Droid are exact npm versions run through bunx; callers point
  * BUN_INSTALL_CACHE_DIR into their sandbox, so local and CI runs fetch exactly these versions. Codex, and the Droid
- * that forge itself runs, are installed with `bun add --exact` into a sandbox directory instead, since forge must find
- * an executable on PATH that it can run without a shell.
+ * that forge itself runs, are installed into a sandbox directory instead (`bun add --exact`; Codex on Windows with
+ * `npm install -g --prefix`), since forge must find on PATH what it runs without a shell.
  */
 export const CLAUDE_VERSION = '2.1.332'
 export const DROID_VERSION = '1.27.0'
@@ -25,8 +25,43 @@ export const codexPackage = `@openai/codex@${CODEX_VERSION}`
  */
 export const installedCli = (installDir: string, name: string, platform = process.platform) =>
   join(installDir, 'node_modules', '.bin', platform === 'win32' ? `${name}.exe` : name)
-/** The installed Codex CLI, from the sandbox directory `bun add` put it in. */
-export const codexCli = (installDir: string) => [installedCli(installDir, 'codex')]
+
+/** How a load-check job installs a pinned CLI into a sandbox directory: the command, the PATH entry and the CLI. */
+export interface CliInstall {
+  command: string[]
+  bin: string
+  cli: string
+}
+
+export const bunInstall = (installDir: string, name: string, pkg: string, platform = process.platform): CliInstall => {
+  const cli = installedCli(installDir, name, platform)
+  return {command: ['bun', 'add', '--exact', pkg], bin: dirname(cli), cli}
+}
+
+/** The `codex.exe` that `npm install -g --prefix <prefix>` nests under the Codex package on Windows (spec 0008 §6). */
+export const npmBundledCodex = (prefix: string, arch = process.arch) => {
+  const [platformArch, triple] =
+    arch === 'arm64' ? ['arm64', 'aarch64-pc-windows-msvc'] : ['x64', 'x86_64-pc-windows-msvc']
+  return join(
+    prefix,
+    ...['node_modules', '@openai', 'codex', 'node_modules', '@openai', `codex-win32-${platformArch}`],
+    ...['vendor', triple, 'bin', 'codex.exe'],
+  )
+}
+
+/**
+ * The Codex install for the codex load-check job (spec 0008 §8). On Windows npm's global layout, so PATH holds npm's
+ * `codex.cmd`, which forge must follow to the bundled `codex.exe`; the job runs that `codex.exe` itself. Elsewhere
+ * `bun add --exact`.
+ */
+export const codexInstall = (installDir: string, platform = process.platform, arch = process.arch): CliInstall =>
+  platform === 'win32'
+    ? {
+        command: ['npm', 'install', '-g', '--prefix', installDir, codexPackage],
+        bin: installDir,
+        cli: npmBundledCodex(installDir, arch),
+      }
+    : bunInstall(installDir, 'codex', codexPackage, platform)
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 

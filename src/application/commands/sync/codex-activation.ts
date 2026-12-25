@@ -21,7 +21,7 @@ import {
   pluginId,
   USER_MARKETPLACE,
 } from '@domain/plugins'
-import type {HarnessResolution, HarnessRun} from '@infrastructure/plugins'
+import type {CodexResolution, HarnessRun} from '@infrastructure/plugins'
 import {
   CODEX_ACTIVATION_RECORD_PATH,
   CODEX_COMMAND_TIMEOUT_MS,
@@ -171,7 +171,7 @@ export async function previewCodexActivation(step: CodexActivationStep, home: st
 }
 
 export interface CodexActivationDependencies {
-  resolve?: (recorded?: string) => HarnessResolution
+  resolve?: (recorded?: string) => CodexResolution
   run?: (path: string, args: readonly string[], timeoutMs: number) => Promise<HarnessRun>
   timeoutMs?: number
 }
@@ -241,7 +241,8 @@ export async function runCodexActivation(
       const run = dependencies.run ?? runHarnessCli
       const timeout = dependencies.timeoutMs ?? activationTimeout()
       let blocked: string | undefined
-      if ('missing' in resolved)
+      if ('npmShim' in resolved) blocked = M.codexExeMissing(resolved.npmShim)
+      else if ('missing' in resolved)
         blocked = resolved.shellScript ? M.codexNeedsExe(resolved.shellScript) : M.codexMissing(CODEX_MIN_VERSION)
       else {
         const probe = await run(resolved.path, ['--version'], timeout)

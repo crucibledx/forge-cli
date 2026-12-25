@@ -10,8 +10,11 @@ export type DroidRun = HarnessRun
 export const DROID_OUTPUT_LIMIT = HARNESS_OUTPUT_LIMIT
 
 /** `droid` on PATH, else the recorded one while it is still executable (see `resolveHarnessCli`). */
-export const resolveDroid = (recorded?: string, which?: (name: string) => string | null): DroidResolution =>
-  resolveHarnessCli('droid', recorded, which)
+export const resolveDroid = (
+  recorded?: string,
+  which?: (name: string) => string | null,
+  platform?: NodeJS.Platform,
+): DroidResolution => resolveHarnessCli('droid', recorded, which, platform)
 
 export const runDroid = runHarnessCli
 

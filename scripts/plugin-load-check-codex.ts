@@ -8,6 +8,7 @@ import {USER_MARKETPLACE} from '../src/domain/plugins/activation'
 import {codexCommandSkips, codexMigratedSkillName} from '../src/domain/plugins/codex'
 import type {CodexState} from '../src/domain/plugins/codex-activation'
 import type {PluginComponent} from '../src/domain/plugins/types'
+import {samePath} from '../src/infrastructure/plugins/codex-state'
 
 /**
  * Spec 0008 AC-22: what the codex load-check job asserts about real Codex after `forge sync --global`. Each helper
@@ -210,6 +211,32 @@ export function codexMcpChecks(emitted: unknown, stdout: string, copy: string, e
     }
   }
   return checks
+}
+
+/**
+ * On Windows Codex came from `npm install -g --prefix <prefix>`: `codex` on PATH is npm's `codex.cmd` there, PATH
+ * has no `codex.exe`, and the activation record keeps the bundled `codex.exe` forge ran instead.
+ */
+export function npmCodexChecks(
+  found: {codex: string | null; codexExe: string | null},
+  record: unknown,
+  prefix: string,
+  bundled: string,
+): Check[] {
+  const recorded = z.object({codex: z.string()}).safeParse(record)
+  return [
+    check(
+      `codex on PATH is npm's codex.cmd in ${prefix}`,
+      found.codex !== null && samePath(found.codex, join(prefix, 'codex.cmd')),
+      found.codex ?? '(none)',
+    ),
+    check('PATH has no codex.exe', found.codexExe === null, found.codexExe ?? undefined),
+    check(
+      `the activation record's codex is the bundled ${bundled}`,
+      recorded.success && samePath(recorded.data.codex, bundled),
+      JSON.stringify(record ?? null),
+    ),
+  ]
 }
 
 /** After removal Codex's `config.toml` has no `crucible-forge-user` marketplace entry and no plugin table from it. */
