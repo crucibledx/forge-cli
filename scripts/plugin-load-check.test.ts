@@ -12,12 +12,14 @@ import {
   codexMarketplaceAdd,
   CRUCIBLE_LOOP_IF_RULES,
   crucibleLoopHookChecks,
+  disposeSandbox,
   droidListed,
   droidListShows,
   fixtureRules,
   FIXTURES,
   installedCopyChecks,
   layoutChecks,
+  type LoadCheckReport,
   type LoadCheckRun,
   lockedVersion,
   type RunDependencies,
@@ -385,5 +387,36 @@ describe('plugin load check sequence on macOS (spec 0008 §8)', () => {
     const {summary, deps: d} = deps(async (item) => ({...report(item, true), mode: 'fallback (a | b)'}))
     expect(await runLoadChecks([run], d)).toBe(true)
     expect(summary.at(-1)).toBe('| claude-code, user scope | PASS | fallback (a \\| b) | 0 |\n')
+  })
+  it('reports a failed sandbox cleanup as a warning with the path, never as a failed load check', async () => {
+    const [run] = selectRuns({})
+    const root = 'C:\\Temp\\forge-load-check-uSE7yZ'
+    const busy = Object.assign(new Error(`EBUSY: resource busy or locked, rm '${root}'`), {code: 'EBUSY'})
+    const passing: LoadCheckReport = report(run, true)
+    disposeSandbox(passing, {
+      root,
+      dispose: () => {
+        throw busy
+      },
+    })
+    expect(passing.checks).toEqual([{check: 'loaded', ok: true}])
+    expect(passing.cleanup).toBe(`${root}: Error: EBUSY: resource busy or locked, rm '${root}'`)
+    const {log, deps: d} = deps(async () => passing)
+    expect(await runLoadChecks([run], d)).toBe(true)
+    expect(log).toContain('PASS claude-code, user scope (mode: harness (test))')
+    expect(log).toContain(`WARN claude-code, user scope: sandbox cleanup failed: ${passing.cleanup}`)
+    expect(log).toContain(
+      `::warning title=plugin-load-check (claude-code, user scope)::sandbox cleanup failed: ${passing.cleanup}`,
+    )
+    expect(log.filter((line) => line.startsWith('::error'))).toEqual([])
+
+    const failing = {...report(run, false), cleanup: passing.cleanup}
+    const failed = deps(async () => failing)
+    expect(await runLoadChecks([run], failed.deps)).toBe(false)
+    expect(failed.log).toContain(`WARN claude-code, user scope: sandbox cleanup failed: ${passing.cleanup}`)
+
+    const clean: LoadCheckReport = report(run, true)
+    disposeSandbox(clean, {root, dispose: () => {}})
+    expect(clean).not.toHaveProperty('cleanup')
   })
 })
