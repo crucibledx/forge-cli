@@ -85,12 +85,48 @@ function ensureWindowsScheduler(root: string, env: Record<string, string>, timeo
   copyFileSync(windowsScheduler, executable)
 }
 
-export function allowlistedEnvironment(): Record<string, string> {
+export function allowlistedEnvironment(
+  source: Record<string, string | undefined> = process.env,
+): Record<string, string> {
   const env: Record<string, string> = {}
   for (const key of [...runtimeKeys, ...replayKeys]) {
-    if (process.env[key] !== undefined) env[key] = process.env[key]!
+    if (source[key] !== undefined) env[key] = source[key]!
   }
   return env
+}
+
+/**
+ * `env` with `dir` first on PATH, under the single key `PATH`. Windows variable names are case-insensitive, so an env
+ * copied from a Windows parent can carry `Path` (or another casing) next to `PATH`; left in, a child can read that
+ * copy, which lacks `dir`.
+ */
+export function withPath(
+  env: Record<string, string>,
+  dir: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const other = (key: string) => platform === 'win32' && key !== 'PATH' && key.toUpperCase() === 'PATH'
+  const current = env.PATH ?? Object.entries(env).find(([key]) => other(key))?.[1]
+  const rest = Object.fromEntries(Object.entries(env).filter(([key]) => !other(key)))
+  return {...rest, PATH: [dir, current].filter(Boolean).join(platform === 'win32' ? ';' : ':')}
+}
+
+/**
+ * The allowlisted parent variables, with `bin` and then Bun's directory first on PATH. On Windows `process.env`
+ * answers `PATH` and `Path` alike, so both are copied; `withPath` keeps only `PATH`, so no child reads a stale `Path`.
+ */
+export function inheritedEnvironment(
+  bin: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const env = allowlistedEnvironment(source)
+  const parent = env.PATH ?? env.Path
+  return withPath(
+    withPath(parent === undefined ? env : {...env, PATH: parent}, dirname(process.execPath), platform),
+    bin,
+    platform,
+  )
 }
 
 export interface TestSandbox {
@@ -126,8 +162,7 @@ export function createTestSandbox(prefix = 'forge-tests-', base = tmpdir(), time
       }
     }
     const env = {
-      ...allowlistedEnvironment(),
-      PATH: [bin, dirname(process.execPath), process.env.PATH ?? process.env.Path ?? ''].join(delimiter),
+      ...inheritedEnvironment(bin),
       HOME: home,
       USERPROFILE: home,
       TMPDIR: temp,

@@ -17,7 +17,14 @@ import {expect, it} from 'bun:test'
 
 import {runPipe} from '../e2e/framework/pipe'
 import {repositoryRoot} from './repository-root'
-import {allowlistedEnvironment, createTestSandbox, enclosingSchedulerTemplate, testEnvironment} from './test-sandbox'
+import {
+  allowlistedEnvironment,
+  createTestSandbox,
+  enclosingSchedulerTemplate,
+  inheritedEnvironment,
+  testEnvironment,
+  withPath,
+} from './test-sandbox'
 
 const dir = useTmpDir('compiler-environment')
 it.each([false, true])('AC-19 rejects unrepresentable canonical Git ceiling paths, linked=%s', (linked) => {
@@ -78,6 +85,67 @@ it.each(
   } finally {
     sandbox.dispose()
   }
+})
+/** `process.env` as Windows presents it: each variable is found under any casing of its name. */
+const windowsEnv = (vars: Record<string, string>) =>
+  new Proxy(vars, {
+    get: (target, key) =>
+      typeof key === 'string'
+        ? Object.entries(target).find(([name]) => name.toUpperCase() === key.toUpperCase())?.[1]
+        : undefined,
+  }) as Record<string, string | undefined>
+const pathKeys = (env: Record<string, string>) => Object.keys(env).filter((key) => key.toUpperCase() === 'PATH')
+const bunDir = dirname(process.execPath)
+it.each([
+  ['Path only', windowsEnv({Path: 'C:\\Windows', SystemRoot: 'C:\\Windows'})],
+  ['PATH only', windowsEnv({PATH: 'C:\\Windows', SystemRoot: 'C:\\Windows'})],
+  ['differently cased', windowsEnv({pAtH: 'C:\\Windows', SystemRoot: 'C:\\Windows'})],
+])('AC-19 a Windows sandbox has one PATH key, its bin first: parent with %s', (_, source) => {
+  const env = inheritedEnvironment('C:\\sandbox\\bin', source, 'win32')
+  expect(pathKeys(env)).toEqual(['PATH'])
+  expect(env.PATH).toBe(`C:\\sandbox\\bin;${bunDir};C:\\Windows`)
+})
+it('AC-19 a Windows sandbox keeps the parent PATH, not a stale Path next to it', () => {
+  const source = {PATH: 'C:\\fresh', Path: 'C:\\stale', SystemRoot: 'C:\\Windows'}
+  expect(inheritedEnvironment('C:\\sandbox\\bin', source, 'win32')).toEqual({
+    SystemRoot: 'C:\\Windows',
+    PATH: `C:\\sandbox\\bin;${bunDir};C:\\fresh`,
+  })
+})
+it('AC-19 a POSIX sandbox env is unchanged: bin first on PATH, other allowlisted keys as inherited', () => {
+  const source = {PATH: '/usr/bin', Path: 'kept', TERM: 'xterm', FORGE_SECRET: 'not inherited'}
+  expect(inheritedEnvironment('/sandbox/bin', source, 'linux')).toEqual({
+    PATH: `/sandbox/bin:${bunDir}:/usr/bin`,
+    Path: 'kept',
+    TERM: 'xterm',
+  })
+  expect(inheritedEnvironment('/sandbox/bin', {Path: '/opt/bin'}, 'darwin')).toEqual({
+    PATH: `/sandbox/bin:${bunDir}:/opt/bin`,
+    Path: '/opt/bin',
+  })
+})
+it('AC-19 the real sandbox env has the sandbox bin first on PATH, under one PATH key on Windows', () => {
+  const sandbox = createTestSandbox('path-key-', dir())
+  try {
+    if (process.platform === 'win32') expect(pathKeys(sandbox.env)).toEqual(['PATH'])
+    // On POSIX `Path` is an ordinary variable: an inherited one stays as it was.
+    else expect(Object.hasOwn(sandbox.env, 'Path') ? sandbox.env.Path : undefined).toBe(process.env.Path)
+    expect(sandbox.env.PATH.startsWith(join(sandbox.root, 'bin') + delimiter)).toBe(true)
+  } finally {
+    sandbox.dispose()
+  }
+})
+it('AC-19 withPath puts a directory first on PATH under one key, so a Windows child cannot read the stale Path', () => {
+  const env = {PATH: 'C:\\sandbox\\bin;C:\\Windows', Path: 'C:\\Windows', HOME: 'C:\\home'}
+  expect(withPath(env, 'C:\\cli\\.bin', 'win32')).toEqual({
+    PATH: 'C:\\cli\\.bin;C:\\sandbox\\bin;C:\\Windows',
+    HOME: 'C:\\home',
+  })
+  expect(withPath({Path: 'C:\\Windows'}, 'C:\\cli\\.bin', 'win32')).toEqual({PATH: 'C:\\cli\\.bin;C:\\Windows'})
+  expect(withPath({PATH: '/usr/bin', Path: 'kept'}, '/cli/.bin', 'linux')).toEqual({
+    PATH: '/cli/.bin:/usr/bin',
+    Path: 'kept',
+  })
 })
 it('AC-19 excludes inherited secrets from the earliest compiler environment', () => {
   const previous = process.env.FORGE_COMPILER_SECRET
