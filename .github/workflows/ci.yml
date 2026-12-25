@@ -121,7 +121,7 @@ jobs:
             }
           - {
               lane: native-macos,
-              os: macos-15,
+              os: macos-26,
               fixture: all,
               timeout: 15,
               checks: ['build', 'test:platform', 'test:compiled', 'test:plugin-load-check'],

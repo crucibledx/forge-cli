@@ -190,7 +190,7 @@ export function validateContracts(input: ReturnType<typeof contractInputs>): str
     ), 'Workflow matrix differs from registry')
   require(matrix.find((row: {lane: string}) => row.lane === 'native-windows')?.os === 'windows-latest' &&
     matrix.find((row: {lane: string}) => row.lane === 'native-macos')?.os ===
-      'macos-15', 'Native jobs must use the selected native hosted runners (no cross-compilation)')
+      'macos-26', 'Native jobs must use the selected native hosted runners (no cross-compilation)')
   // Hosted Intel macOS runners are being wound down: one advisory smoke job may use one, and no required job may.
   type Job = {'runs-on'?: string; 'timeout-minutes'?: number; steps?: Record<string, unknown>[]}
   const jobs = (ci.jobs ?? {}) as Record<string, Job>

@@ -222,13 +222,13 @@ export const pluginLoadCheckJobs = [
 ] as const
 export type PluginLoadCheckJob = (typeof pluginLoadCheckJobs)[number]
 /** The hosted runners every plugin-load-check job runs on: the native lanes' images plus Linux. */
-export const pluginLoadCheckRunners = ['ubuntu-latest', 'macos-15', 'windows-latest'] as const
+export const pluginLoadCheckRunners = ['ubuntu-latest', 'macos-26', 'windows-latest'] as const
 /**
  * The only macOS matrix row: native-macos's checks, then every load-check job in sequence (`LOAD_CHECK_FIXTURE=all`),
- * under one timeout sized for both. GitHub cannot reliably provide more than one `macos-15` runner per PR (spec 0008
+ * under one timeout sized for both. GitHub cannot reliably provide more than one macOS arm64 runner per PR (spec 0008
  * §8).
  */
-export const MACOS_SEQUENCE = {lane: 'native-macos', os: 'macos-15', fixture: 'all', timeoutMinutes: 15} as const
+export const MACOS_SEQUENCE = {lane: 'native-macos', os: 'macos-26', fixture: 'all', timeoutMinutes: 15} as const
 /** The runners lanes may use. Intel macOS is not one: only the advisory smoke job runs there (spec 0008 §8). */
 export const ciRunners = pluginLoadCheckRunners
 /** The one job on hosted Intel macOS, outside the lanes matrix and the gate. */
