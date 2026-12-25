@@ -65,6 +65,13 @@ function detectHarness(
     else projectEvidence.push(label)
   }
 
+  for (const dir of harness.detection.markerDirectories ?? []) {
+    const fullPath = resolvePath(projectRoot, homeDir, dir)
+    if (!statSync(fullPath, {throwIfNoEntry: false})?.isDirectory()) continue
+    if (isGlobal(dir)) globalEvidence.push(`${dir}/ found`)
+    else projectEvidence.push(`${dir}/ found`)
+  }
+
   for (const file of harness.detection.files) {
     const fullPath = resolvePath(projectRoot, homeDir, file)
     if (!existsSync(fullPath)) continue

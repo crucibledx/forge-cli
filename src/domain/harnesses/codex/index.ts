@@ -9,7 +9,7 @@ import type {HarnessDefinition} from '../types'
 export const codex: HarnessDefinition = {
   id: 'codex',
   name: 'Codex',
-  detection: {directories: ['.codex', '~/.codex'], files: [], env: ['CODEX_HOME']},
+  detection: {directories: ['~/.codex'], markerDirectories: ['.codex'], files: [], env: ['CODEX_HOME']},
   targetMappings: [{sourceGlob: 'skills/**', destination: {project: '.agents/skills/', global: '.agents/skills/'}}],
   components: {skill: {project: '.agents/skills/', global: '~/.agents/skills/', format: F.SKILL_DIR}},
   plugin: {emit: 'codex', activate: 'codex-cli', scopes: ['user']},

@@ -147,7 +147,12 @@ describe('codex (spec 0008 §1)', () => {
   it('0008-AC-1 is detected from ~/.codex, $CODEX_HOME or a project .codex/ and delivers user plugins by CLI', () => {
     expect(getHarness('codex')).toBe(codex)
     expect(codex.name).toBe('Codex')
-    expect(codex.detection).toEqual({directories: ['.codex', '~/.codex'], files: [], env: ['CODEX_HOME']})
+    expect(codex.detection).toEqual({
+      directories: ['~/.codex'],
+      markerDirectories: ['.codex'],
+      files: [],
+      env: ['CODEX_HOME'],
+    })
     expect(codex.plugin).toEqual({emit: 'codex', activate: 'codex-cli', scopes: ['user']})
     expect(codex.plugin?.register).toBeUndefined()
   })

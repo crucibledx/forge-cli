@@ -187,7 +187,6 @@ describe('0008-AC-31 forge init and Codex without prompts', () => {
       await mkdir(join(home, '.codex'), {recursive: true})
       await Bun.write(join(home, '.codex', 'config.toml'), '')
       await mkdir(join(proj, '.codex'), {recursive: true})
-      await Bun.write(join(proj, '.codex', 'config.toml'), '')
       await Bun.write(join(proj, 'CLAUDE.md'), '# Claude')
       const {exitCode, output} = await runCommand(proj, 'init', ['--yes'], {HOME: home, CODEX_HOME: ''})
       expect(exitCode).toBe(0)
@@ -197,6 +196,23 @@ describe('0008-AC-31 forge init and Codex without prompts', () => {
         {id: 'claude-code', enabled: true},
         {id: 'codex', enabled: true},
       ])
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'in a project with only an empty .codex/, --yes enables Codex alone (spec 0009 AC-8)',
+    async () => {
+      const dir = getDir()
+      const home = join(dir, 'home')
+      const proj = join(dir, 'proj')
+      await mkdir(join(home, '.codex'), {recursive: true})
+      await Bun.write(join(home, '.codex', 'config.toml'), '')
+      await mkdir(join(proj, '.codex'), {recursive: true})
+      const {exitCode, output} = await runCommand(proj, 'init', ['--yes'], {HOME: home, CODEX_HOME: ''})
+      expect(exitCode).toBe(0)
+      expect(output).toContain('.codex/ found')
+      expect((await readConfig(proj)).harnesses).toEqual([{id: 'codex', enabled: true}])
     },
     TIMEOUT_MS,
   )

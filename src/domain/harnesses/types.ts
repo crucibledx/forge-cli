@@ -18,6 +18,8 @@ export interface TargetMapping {
 
 export interface DetectionRule {
   directories: string[]
+  /** Folders that are evidence by existing, even empty, unlike `directories`, which need a file inside. */
+  markerDirectories?: string[]
   /** Environment variables naming a directory of the harness's user config, e.g. `CODEX_HOME`. */
   env?: string[]
   // TODO: use pattern in files,

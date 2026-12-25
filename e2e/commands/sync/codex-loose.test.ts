@@ -67,7 +67,7 @@ describe('0009-AC-2 Codex skill skip rules', () => {
       skills: {
         good: {'SKILL.md': '---\nname: good\ndescription: Fine\n---\n'},
         plain: {'SKILL.md': '# No frontmatter\n'},
-        broken: {'SKILL.md': '---\nname: [broken\ndescription: d\n---\n'},
+        broken: {'SKILL.md': '---\nname: broken\ndescription: "unterminated\n---\n'},
         long: {'SKILL.md': `---\nname: ${'n'.repeat(65)}\ndescription: d\n---\n`},
         silent: {'SKILL.md': '---\nname: silent\n---\n'},
       },
