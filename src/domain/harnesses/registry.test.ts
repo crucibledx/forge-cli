@@ -144,14 +144,25 @@ describe('AC-11 plugin capability', () => {
 })
 
 describe('codex (spec 0008 §1)', () => {
-  it('0008-AC-1 is detected from ~/.codex or $CODEX_HOME, maps no loose resource and delivers user plugins by CLI', () => {
+  it('0008-AC-1 is detected from ~/.codex or $CODEX_HOME and delivers user plugins by CLI', () => {
     expect(getHarness('codex')).toBe(codex)
     expect(codex.name).toBe('Codex')
-    expect(codex.detection).toEqual({directories: ['~/.codex'], files: [], env: ['CODEX_HOME']})
-    expect(codex.targetMappings).toEqual([])
-    expect(codex.components).toEqual({})
+    expect(codex.detection).toEqual({directories: ['.codex', '~/.codex'], files: [], env: ['CODEX_HOME']})
     expect(codex.plugin).toEqual({emit: 'codex', activate: 'codex-cli', scopes: ['user']})
     expect(codex.plugin?.register).toBeUndefined()
+  })
+})
+
+describe('codex loose resources (spec 0009 §1)', () => {
+  it('0009-AC-1 delivers skills to the .agents/skills/ folders at both scopes and owns them', () => {
+    expect(codex.targetMappings).toEqual([
+      {sourceGlob: 'skills/**', destination: {project: '.agents/skills/', global: '.agents/skills/'}},
+    ])
+    expect(codex.components).toEqual({
+      skill: {project: '.agents/skills/', global: '~/.agents/skills/', format: COMPONENT_FORMATS.SKILL_DIR},
+    })
+    expect(resolveHarnessByPath('.agents/skills/a/SKILL.md')?.id).toBe('codex')
+    expect(resolveHarnessByPath('.agents/plugins/marketplace.json')).toBeUndefined()
   })
 })
 

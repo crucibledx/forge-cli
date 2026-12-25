@@ -27,7 +27,6 @@ export const INIT_MESSAGES = {
     return `Existing ${configDisplayPath()} found. Edit it manually or run \`${forgeCommand('config')}\`.`
   },
   configWrittenTo: (path: string) => `Config written to ${path}`,
-  codexProjectHint: 'Codex plugins are delivered from ~/.crucible/forge.config.yaml',
 
   harnesses: {
     select: AP.select,

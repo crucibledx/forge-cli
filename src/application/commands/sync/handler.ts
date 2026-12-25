@@ -16,6 +16,7 @@ import {
 import {PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
 import {isGlobalMode} from '@domain/scope'
+import {CODEX_ID, codexListedTwiceLine, codexSkillLines, codexUpgradeLine} from '@domain/sync/codex-loose'
 import {detectLocalConflict} from '@domain/sync/conflict'
 import {resolveSourceConflicts, SourceConflictError} from '@domain/sync/merge'
 import {CONFIG_PATH, STATE_PATH, validatePathGraph} from '@domain/sync/plan'
@@ -101,8 +102,10 @@ export async function runSyncWithDependencies(
   const started = Date.now()
   const logger = createFileLogger()
   let config: ProjectConfig | undefined
+  const notices: string[] = []
   const persist = (success: boolean, summaries: SyncFileSummary[], error?: unknown) =>
     persistOutcome({
+      notices,
       dryRun: Boolean(options.dryRun),
       started,
       config,
@@ -175,6 +178,19 @@ export async function runSyncWithDependencies(
       path: scope === PLUGIN_SCOPES.USER ? `~/${item.path}` : item.path,
     }))
     displayPlan(summaries, config.sources, syncConfig, options.dryRun, shownKeys)
+    if (enabled.has(CODEX_ID)) {
+      const global = scope === PLUGIN_SCOPES.USER
+      codexSkillLines(resolved, global).forEach(renderer.renderWarning)
+      const listedTwice = codexListedTwiceLine(definitions, resolved, global)
+      if (listedTwice) renderer.renderInfo(listedTwice)
+      const upgrade = codexUpgradeLine(summaries, state, global)
+      if (upgrade) {
+        renderer.renderInfo(upgrade)
+        // A scheduled sync runs with --silent and no terminal, so its file log is where this note reaches the user.
+        logger.warn(upgrade)
+        notices.push(upgrade)
+      }
+    }
     overridden.forEach((item) => renderer.renderWarning(M.output.forced(item)))
     const next = withKeyedEntries(reconcileState(state, resolved, summaries, new Date().toISOString()), keyed)
     // Test-only commit-failure injection (e2e AC-14): wraps the transaction's replace so the named operation
