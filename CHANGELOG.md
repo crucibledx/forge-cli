@@ -5,6 +5,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.11.0] — 2026-12-25
+
+Descriptions and Windows release: compile no longer rewrites plugin descriptions by default, Codex activation works
+with npm's Codex install on Windows, and CI load-checks plugins in the real harness CLIs on macOS and Windows too. See
+[Compile](https://github.com/crucibledx/forge-cli/blob/main/docs/compile.md) and
+[Plugin delivery](https://github.com/crucibledx/forge-cli/blob/main/docs/plugins.md).
+
+### Added
+
+- **Codex activation on Windows with npm's Codex** — with Codex installed by `npm install -g @openai/codex`, `forge sync --global` activates Codex plugins through npm's `codex.cmd`. Forge checks that the `codex.cmd` is npm's Codex shim, then runs the `codex.exe` that the npm package bundles directly, and keeps it for the next sync (a scheduled sync with no `codex` on `PATH`, for example). It never runs the `.cmd` itself or `codex.js` through Node.js. When the package holds no `codex.exe`, the sync warns: reinstall Codex with npm or put `codex.exe` on `PATH`. Any other `.cmd` or `.bat` shim is still never run, counts as missing and gets a warning.
+
+### Changed
+
+- **Descriptions are delivered unchanged by default** — compile no longer rewrites description text. A description over its listing's cap (Droid skills and droids, Claude Code skills, commands and subagents) is delivered byte for byte with one `description-over-cap` warning in the compile manifest, naming its length, the cap and what the harness shows of it. Agents past their listing budget keep their descriptions, with a `budget-overflow` warning. Neither warning fails `forge compile --check`. The new `compile.minify: true` (default `false`) turns the old edits back on: over-cap descriptions are shortened (`description-minified`) and agent descriptions are cut to fit the budget (`description-shrunk`).
+- **Droid skill description cap is 200** — Droid skill descriptions are measured the way Droid 1.27.0 measures them, in code points after collapsing each run of whitespace to one space and trimming the ends, against a cap of 200 instead of 199. Droid shows a description of up to 200 characters whole, so one of exactly 200 is no longer warned about or shortened. `compile.harnesses.droid.skill_description` still overrides the cap.
+- **Recompiled plugins** — the compiler version is now 11, so the first sync after upgrading recompiles and relocks the plugins it delivers and says `recompiled for <harness>: the compiler version changed (10 -> 11)` for a lock written by 0.10.0. Descriptions that 0.10.0 shortened are then delivered whole unless `compile.minify` is `true`. Until that sync, `forge compile --check` exits 1 because the lock would change: a project that runs it in CI needs the relocked lock committed.
+- **Load-check lanes on macOS and Windows** — CI's plugin load check, which installs fixture plugins with the built forge binary and asks each pinned harness CLI whether it loaded them, runs each of its 10 jobs on Linux and on Windows, and all of them in one sequential job on macOS after the native macOS checks, so a PR needs one macOS runner. That required macOS job runs on `macos-26`. A non-required `macos-15-intel` job builds and runs the compiled-binary tests. `check:contracts` rejects changes to this layout.
+
+### Fixed
+
+- **Windows test sandbox `PATH`** — on Windows the test launcher's sandbox environment has exactly one `PATH` key, with the sandbox's `bin` first. Before, a stale `Path` copied from the parent hid the sandbox's `bin` from child processes that read `Path`.
 ## [0.10.0] — 2026-12-23
 
 Codex and plugin commands release: forge delivers user plugins to Codex and installs them with the codex CLI, and
