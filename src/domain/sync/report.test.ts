@@ -69,4 +69,20 @@ describe('buildSyncReport', () => {
     expect(report.success).toBe(false)
     expect(report.error).toBe('Source unreachable')
   })
+  it('keeps one-time plan notices, and leaves the key out when there are none', () => {
+    const base = {
+      startTime: Date.now(),
+      sources: ['team'],
+      harnesses: ['codex'],
+      synced: 1,
+      skipped: 0,
+      conflicts: 0,
+      errors: 0,
+      driftDetails: [],
+      success: true,
+    }
+    expect(buildSyncReport({...base, notices: ['Codex: note']}).notices).toEqual(['Codex: note'])
+    expect('notices' in buildSyncReport({...base, notices: []})).toBe(false)
+    expect('notices' in buildSyncReport(base)).toBe(false)
+  })
 })

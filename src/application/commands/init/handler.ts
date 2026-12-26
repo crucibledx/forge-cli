@@ -1,6 +1,5 @@
-import {existsSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {basename, join, relative} from 'node:path'
+import {basename, relative} from 'node:path'
 
 import type {ProjectConfig, Source} from '@domain/config/types'
 import type {HarnessConfig} from '@domain/harnesses'
@@ -51,14 +50,13 @@ export const runInit: InitCommandAction = async (options) => {
   renderer.renderNewline()
 
   // 3. Ask which harnesses to enable — detected ones pre-selected. --harness answers it; --yes takes the detected ones.
-  // A harness forge delivers plugins to at user scope only (Codex) is never preselected for a project config.
+  // `~/.codex` and `$CODEX_HOME` are Codex's user config, so a project preselects Codex only for its own `.codex/`.
   const runScope = isGlobalMode() ? 'user' : 'project'
-  const deliversHere = (id: string) =>
-    scan.allHarnesses.find((h) => h.id === id)?.plugin?.scopes?.includes(runScope) ?? true
-  const detectedIds = scan.detectionResults.filter((r) => r.detected && deliversHere(r.id)).map((r) => r.id)
+  const detectedIds = scan.detectionResults
+    .filter((r) => r.detected && (runScope === 'user' || r.id !== CODEX || r.scope === 'project'))
+    .map((r) => r.id)
   // Enabling Codex is the opt-in to running the codex CLI after each user sync (spec 0008 §6), so init says so.
   const codexNote = PS.codexInstallNote(homeDisplayPath(resolveCodexHome(process.env, homedir(), process.cwd())))
-  if (runScope === 'project' && existsSync(join(projectRoot, '.codex'))) renderer.renderDim(M.codexProjectHint)
   let harnesses: HarnessConfig[]
   if (options.harness !== undefined) harnesses = parseHarnessFlag(options.harness, scan.allHarnesses)
   else if (options.yes) {

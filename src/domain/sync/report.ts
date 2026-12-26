@@ -23,6 +23,8 @@ export interface SyncReport {
   drift: SyncReportDrift
   success: boolean
   error?: string
+  /** One-time notes from the plan, such as spec 0009's Codex upgrade line; absent when there are none. */
+  notices?: string[]
 }
 
 export function buildSyncReport(opts: {
@@ -36,6 +38,7 @@ export function buildSyncReport(opts: {
   driftDetails: DriftEntry[]
   success: boolean
   error?: string
+  notices?: string[]
 }): SyncReport {
   const drifted = opts.driftDetails.filter((d) => d.status !== DRIFT_STATUSES.IN_SYNC)
   return {
@@ -56,5 +59,6 @@ export function buildSyncReport(opts: {
     },
     success: opts.success,
     error: opts.error,
+    ...(opts.notices?.length && {notices: opts.notices}),
   }
 }

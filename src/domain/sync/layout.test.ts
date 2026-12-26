@@ -3,10 +3,11 @@ import '../harnesses/cursor'
 import '../harnesses/windsurf'
 import '../harnesses/copilot'
 import '../harnesses/cline'
+import '../harnesses/codex'
 
 import {describe, expect, it} from 'bun:test'
 
-import {detectSourceLayout, partitionByLayout, SOURCE_LAYOUTS} from './layout'
+import {detectSourceLayout, getHarnessDirMap, partitionByLayout, SOURCE_LAYOUTS} from './layout'
 import type {SourceFile} from './types'
 
 function files(...paths: string[]): SourceFile[] {
@@ -71,5 +72,26 @@ describe('partitionByLayout', () => {
     const result = partitionByLayout(files('.claude/rules/api.md', '.cursor/rules/api.mdc'))
     expect(result.preStructured).toHaveLength(2)
     expect(result.canonical).toHaveLength(0)
+  })
+})
+
+describe('0009-AC-7 shared roots', () => {
+  it('reads .agents/skills/ as Codex pre-structured, and other .agents/ files as no layout', () => {
+    expect(getHarnessDirMap()['.agents/skills']).toBe('codex')
+    expect(getHarnessDirMap()['.agents']).toBeUndefined()
+    expect(detectSourceLayout(files('.agents/skills/deploy/SKILL.md'))).toBe(SOURCE_LAYOUTS.PRE_STRUCTURED)
+    expect(detectSourceLayout(files('.agents/plugins/marketplace.json', 'skills/deploy/SKILL.md'))).toBe(
+      SOURCE_LAYOUTS.CANONICAL,
+    )
+    expect(detectSourceLayout(files('.agents/plugins/marketplace.json', '.claude/rules/api.md'))).toBe(
+      SOURCE_LAYOUTS.PRE_STRUCTURED,
+    )
+  })
+
+  it('matches a harness folder as a path prefix, not a name prefix', () => {
+    expect(detectSourceLayout(files('.agents/skills-old/x.md', 'rules/api.md'))).toBe(SOURCE_LAYOUTS.CANONICAL)
+    expect(detectSourceLayout(files('.claudex/rules/api.md'))).toBe(SOURCE_LAYOUTS.CANONICAL)
+    const result = partitionByLayout(files('.agents/skills/deploy/SKILL.md', '.agents/plugins/marketplace.json'))
+    expect(result.preStructured.map((file) => file.relativePath)).toEqual(['.agents/skills/deploy/SKILL.md'])
   })
 })

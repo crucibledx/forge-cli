@@ -2,26 +2,25 @@ import {readdir, readFile} from 'node:fs/promises'
 import {join, relative, sep} from 'node:path'
 
 import {getAllHarnesses} from '@domain/harnesses'
+import {harnessFolder} from '@domain/sync/layout'
 import type {SyncState} from '@domain/sync/state'
 import type {SourceFile} from '@domain/sync/types'
 
 import {createConfinement} from './confinement'
 
-function getKnownHarnessDirs(): Set<string> {
-  const dirs = new Set<string>()
-  for (const harness of getAllHarnesses()) {
-    for (const mapping of harness.targetMappings) {
-      const topDir = mapping.destination.project.split('/')[0]
-      if (topDir) dirs.add(topDir)
-    }
-  }
-  return dirs
-}
+/**
+ * A dot-folder path the walk enters: a harness folder (`.claude`, `.agents/skills`), a folder inside one, or a parent
+ * of one, so a shared root such as `.agents/` is read only along its harness folders.
+ */
+const onHarnessFolder = (path: string, harnessDirs: readonly string[]) =>
+  harnessDirs.some((dir) => dir === path || dir.startsWith(`${path}/`) || path.startsWith(`${dir}/`))
 
 export async function collectFiles(baseDir: string): Promise<SourceFile[]> {
   const files: SourceFile[] = []
-  const harnessDirs = getKnownHarnessDirs()
-  await walk(baseDir, baseDir, files, harnessDirs, true)
+  const harnessDirs = getAllHarnesses().flatMap((harness) =>
+    harness.targetMappings.map((mapping) => harnessFolder(mapping.destination.project)),
+  )
+  await walk(baseDir, baseDir, files, harnessDirs, '')
   return files
 }
 
@@ -59,23 +58,24 @@ async function walk(
   baseDir: string,
   currentDir: string,
   files: SourceFile[],
-  harnessDirs: Set<string>,
-  isTopLevel: boolean,
+  harnessDirs: readonly string[],
+  currentPath: string,
 ): Promise<void> {
   const entries = await readdir(currentDir, {withFileTypes: true})
 
   for (const entry of entries) {
+    const path = currentPath ? `${currentPath}/${entry.name}` : entry.name
     if (entry.name.startsWith('.')) {
       // At top level, allow known harness dot-directories (.claude, .cursor, etc.)
-      if (!(isTopLevel && entry.isDirectory() && harnessDirs.has(entry.name))) continue
-    }
+      if (!(currentPath === '' && entry.isDirectory() && onHarnessFolder(path, harnessDirs))) continue
+    } else if (path.startsWith('.') && !onHarnessFolder(path, harnessDirs)) continue
 
     const fullPath = join(currentDir, entry.name)
 
     if (entry.isSymbolicLink()) continue
 
     if (entry.isDirectory()) {
-      await walk(baseDir, fullPath, files, harnessDirs, false)
+      await walk(baseDir, fullPath, files, harnessDirs, path)
     } else if (entry.isFile()) {
       const content = await readFile(fullPath, 'utf-8')
       const relativePath = relative(baseDir, fullPath).split(sep).join('/')

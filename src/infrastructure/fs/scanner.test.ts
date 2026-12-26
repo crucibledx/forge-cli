@@ -1,4 +1,4 @@
-import {mkdir, writeFile} from 'node:fs/promises'
+import {mkdir, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {useTmpDir} from '@test-helpers/tmp'
@@ -110,6 +110,29 @@ describe('scanForHarnesses', () => {
     await mkdir(join(fakeHome, '.codex'), {recursive: true})
     await writeFile(join(fakeHome, '.codex', 'config.toml'), '', 'utf-8')
     expect(scanForHarnesses(dir, [codex], fakeHome, {})[0]).toMatchObject({detected: true, scope: 'global'})
+  })
+
+  it('0009-AC-8 detects Codex from an existing project .codex/, even an empty one, as project evidence', async () => {
+    const dir = getDir()
+    const fakeHome = join(dir, 'home')
+    await writeFile(join(dir, '.codex'), 'not a folder', 'utf-8')
+    expect(scanForHarnesses(dir, [codex], fakeHome, {})[0].detected).toBe(false)
+    const proj = join(dir, 'proj')
+    await mkdir(join(proj, '.codex'), {recursive: true})
+    expect(scanForHarnesses(proj, [codex], fakeHome, {})[0]).toMatchObject({
+      detected: true,
+      scope: 'project',
+      evidence: '.codex/ found',
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')('0009-AC-8 treats a looping .codex link as no evidence', async () => {
+    const dir = getDir()
+    await symlink(join(dir, '.codex'), join(dir, '.codex'))
+    expect(scanForHarnesses(dir, [codex, cursorDef], join(dir, 'home'), {}).map((r) => r.detected)).toEqual([
+      false,
+      false,
+    ])
   })
 
   it('scope is "project" when detected in both project and global', async () => {

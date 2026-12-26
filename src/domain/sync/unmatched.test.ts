@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'bun:test'
 
 import {claudeCode} from '../harnesses/claude-code'
+import {codex} from '../harnesses/codex'
 import {droid} from '../harnesses/droid'
 import {findUnmatched} from './unmatched'
 
@@ -32,5 +33,14 @@ describe('findUnmatched', () => {
   it('leaves canonical folders to the not-delivered report, unless the source is read as pre-structured', () => {
     expect(unmatched(['rules/r.md'])).toEqual([])
     expect(unmatched(['rules/r.md'], [], false)).toEqual(['rules/r.md'])
+  })
+})
+
+describe('0009-AC-7 Codex folders', () => {
+  it('ignores other .agents/ files, lists an unresolved one in .agents/skills/, and leaves it out when Codex is off', () => {
+    const paths = ['.agents/plugins/marketplace.json', '.agents/README.md', '.agents/skills/s/SKILL.md']
+    expect(findUnmatched(paths, new Set(), [codex], false)).toEqual(['.agents/skills/s/SKILL.md'])
+    expect(findUnmatched(paths, new Set(['.agents/skills/s/SKILL.md']), [codex], false)).toEqual([])
+    expect(findUnmatched(paths, new Set(), [droid], false)).toEqual([])
   })
 })

@@ -94,4 +94,19 @@ describe('collectFiles', () => {
     expect(paths).toContain('real-dir/file.md')
     expect(paths).not.toContain('linked-dir/file.md')
   })
+  it('0009-AC-7 reads harness dot-folders, and a shared root such as .agents/ only along its harness folders', async () => {
+    const dir = getDir()
+    for (const [path, content] of [
+      ['.claude/rules/a.md', 'claude'],
+      ['.agents/skills/s/SKILL.md', 'skill'],
+      ['.agents/plugins/marketplace.json', '{}'],
+      ['.agents/README.md', 'readme'],
+      ['.codex/config.toml', 'model = "o3"'],
+    ]) {
+      await mkdir(join(dir, path, '..'), {recursive: true})
+      await writeFile(join(dir, path), content, 'utf-8')
+    }
+    const paths = (await collectFiles(dir)).map((f) => f.relativePath).sort()
+    expect(paths).toEqual(['.agents/skills/s/SKILL.md', '.claude/rules/a.md'])
+  })
 })

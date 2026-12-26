@@ -17,9 +17,20 @@ interface SyncOutcome {
   success: boolean
   summaries: SyncFileSummary[]
   error?: unknown
+  /** One-time plan notes the run printed, kept for a scheduled run that printed nothing. */
+  notices?: string[]
 }
 /** Reporting is incidental: never reverse a committed result or write during preview. */
-export async function persistOutcome({dryRun, started, config, reports, success, summaries, error}: SyncOutcome) {
+export async function persistOutcome({
+  dryRun,
+  started,
+  config,
+  reports,
+  success,
+  summaries,
+  error,
+  notices = [],
+}: SyncOutcome) {
   if (dryRun) return
   const service = reports ?? createReportService()
   const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error)
@@ -35,6 +46,7 @@ export async function persistOutcome({dryRun, started, config, reports, success,
     driftDetails: [],
     success,
     error: message === undefined ? undefined : redact(message),
+    notices,
   })
   try {
     await service.writeReport(redactData(report))

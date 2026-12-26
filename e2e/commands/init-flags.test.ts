@@ -162,7 +162,24 @@ describe('0008-AC-31 forge init and Codex without prompts', () => {
   )
 
   it(
-    'in a project, --yes leaves a detected Codex out and a .codex/ folder prints the user-config hint',
+    'in a project, --yes leaves out a Codex detected only in the home folder',
+    async () => {
+      const dir = getDir()
+      const home = join(dir, 'home')
+      const proj = join(dir, 'proj')
+      await mkdir(join(home, '.codex'), {recursive: true})
+      await Bun.write(join(home, '.codex', 'config.toml'), '')
+      await Bun.write(join(proj, 'CLAUDE.md'), '# Claude')
+      const {exitCode, output} = await runCommand(proj, 'init', ['--yes'], {HOME: home, CODEX_HOME: ''})
+      expect(exitCode).toBe(0)
+      expect(output).not.toContain('Codex: forge installs it')
+      expect((await readConfig(proj)).harnesses).toEqual([{id: 'claude-code', enabled: true}])
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'in a project with .codex/, --yes preselects Codex and prints no user-config line (spec 0009 AC-8)',
     async () => {
       const dir = getDir()
       const home = join(dir, 'home')
@@ -173,9 +190,29 @@ describe('0008-AC-31 forge init and Codex without prompts', () => {
       await Bun.write(join(proj, 'CLAUDE.md'), '# Claude')
       const {exitCode, output} = await runCommand(proj, 'init', ['--yes'], {HOME: home, CODEX_HOME: ''})
       expect(exitCode).toBe(0)
-      expect(output).toContain(M.codexProjectHint)
+      expect(output).not.toContain('Codex plugins are delivered from')
       expect(output).not.toContain('Codex: forge installs it')
-      expect((await readConfig(proj)).harnesses).toEqual([{id: 'claude-code', enabled: true}])
+      expect((await readConfig(proj)).harnesses).toEqual([
+        {id: 'claude-code', enabled: true},
+        {id: 'codex', enabled: true},
+      ])
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'in a project with only an empty .codex/, --yes enables Codex alone (spec 0009 AC-8)',
+    async () => {
+      const dir = getDir()
+      const home = join(dir, 'home')
+      const proj = join(dir, 'proj')
+      await mkdir(join(home, '.codex'), {recursive: true})
+      await Bun.write(join(home, '.codex', 'config.toml'), '')
+      await mkdir(join(proj, '.codex'), {recursive: true})
+      const {exitCode, output} = await runCommand(proj, 'init', ['--yes'], {HOME: home, CODEX_HOME: ''})
+      expect(exitCode).toBe(0)
+      expect(output).toContain('.codex/ found')
+      expect((await readConfig(proj)).harnesses).toEqual([{id: 'codex', enabled: true}])
     },
     TIMEOUT_MS,
   )
