@@ -1,5 +1,5 @@
-import type {YAMLMap} from 'yaml'
-import {isAlias, isMap, isScalar, parse, parseDocument, Scalar} from 'yaml'
+import type {Document, YAMLMap} from 'yaml'
+import {isAlias, isMap, isScalar, parse, parseDocument, Scalar, visit} from 'yaml'
 
 /** Codex's `MAX_NAME_LEN` (`codex-rs/skills/src/parser.rs`, rust-v0.179.0). */
 export const CODEX_SKILL_NAME_MAX = 64
@@ -96,13 +96,29 @@ function optionalText(node: unknown): string | undefined {
   return typeof node.value === 'string' ? node.value : (node.source ?? String(node.value))
 }
 
+/**
+ * serde_yaml rejects the whole document when an alias names no earlier anchor, even under a key it ignores. The yaml
+ * package keeps such an alias without an error and resolves it to undefined.
+ */
+function hasUnresolvedAlias(doc: Document): boolean {
+  let unresolved = false
+  visit(doc, {
+    Alias(_, alias) {
+      if (alias.resolve(doc) !== undefined) return undefined
+      unresolved = true
+      return visit.BREAK
+    },
+  })
+  return unresolved
+}
+
 /** Codex's typed `SkillFrontmatter` (optional string `name` and `description`, a `metadata` struct), or null. */
 function frontmatterFields(text: string): {name: string; description: string} | null {
   const doc = parseDocument(text)
   if (doc.errors.length) return null
   const root = doc.contents
   if (isEmptyValue(root)) return {name: '', description: ''}
-  if (!isMap(root)) return null
+  if (!isMap(root) || hasUnresolvedAlias(doc)) return null
   // serde_yaml follows an alias to the node it names, so a field is checked as that node.
   const field = (map: YAMLMap, key: string) => {
     const node: unknown = map.get(key, true)
