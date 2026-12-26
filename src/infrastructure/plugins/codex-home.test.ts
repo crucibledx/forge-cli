@@ -1,4 +1,4 @@
-import {mkdir, mkdtemp, realpath, rm, symlink, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -6,8 +6,7 @@ import {afterEach, beforeEach, describe, expect, it} from 'bun:test'
 
 import {getAllHarnesses} from '@domain/harnesses'
 
-import {findLinkedPaths} from '../fs/linked'
-import {codexHomeDestination} from './codex-state'
+import {codexHomeDestination, homeRelative, withoutLongPathPrefix} from './codex-state'
 
 const others = getAllHarnesses().filter(({id}) => id !== 'codex')
 const linkType = process.platform === 'win32' ? 'junction' : 'dir'
@@ -62,22 +61,54 @@ describe('0009-AC-4 codexHomeDestination', () => {
     await writeFile(join(home, 'codex-file'), '')
     expect((await destination(join(home, 'codex-file'))).problem).toEqual({kind: 'missing'})
   })
-})
 
-describe('0009-AC-6 findLinkedPaths', () => {
-  const candidates = [{path: '.agents'}, {path: '.agents/skills'}]
-
-  it('finds a linked inner folder and skips paths that do not exist', async () => {
-    await mkdir(join(home, '.agents'))
-    await mkdir(join(dir, 'elsewhere'))
-    await symlink(join(dir, 'elsewhere'), join(home, '.agents', 'skills'), linkType)
-    expect(await findLinkedPaths(home, candidates)).toEqual([{path: '.agents/skills'}])
-    expect(await findLinkedPaths(join(home, 'nothing'), candidates)).toEqual([])
+  it.skipIf(process.platform === 'win32')('reports a symlink loop as missing', async () => {
+    await symlink(join(home, 'loop'), join(home, 'loop'))
+    expect((await destination(join(home, 'loop'))).problem).toEqual({kind: 'missing'})
   })
 
-  it('reports only the outermost link', async () => {
-    await mkdir(join(dir, 'elsewhere', 'skills'), {recursive: true})
-    await symlink(join(dir, 'elsewhere'), join(home, '.agents'), linkType)
-    expect(await findLinkedPaths(home, candidates)).toEqual([{path: '.agents'}])
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'reports a home under an unreadable folder as missing',
+    async () => {
+      await mkdir(join(home, 'locked', 'codex'), {recursive: true})
+      await chmod(join(home, 'locked'), 0o000)
+      try {
+        expect((await destination(join(home, 'locked', 'codex'))).problem).toEqual({kind: 'missing'})
+      } finally {
+        await chmod(join(home, 'locked'), 0o755)
+      }
+    },
+  )
+})
+
+describe('0009-AC-5 homeRelative', () => {
+  it('gives a portable path inside the home, an empty one for the home and null outside', async () => {
+    expect(await homeRelative(join(home, 'tools', 'codex'), home)).toBe('tools/codex')
+    expect(await homeRelative(home, home)).toBe('')
+    expect(await homeRelative(join(dir, 'outside'), home)).toBeNull()
+    expect(await homeRelative(join(home, '..home'), home)).toBe('..home')
+  })
+
+  it('matches a path under the real home when the home is given through a link', async () => {
+    await symlink(home, join(dir, 'home-link'), linkType)
+    expect(await homeRelative(join(home, '.codex'), join(dir, 'home-link'))).toBe('.codex')
+  })
+
+  it('follows a recorded home that is a link only when asked', async () => {
+    await mkdir(join(home, 'tools', 'codex'), {recursive: true})
+    await symlink(join(home, 'tools', 'codex'), join(home, 'codex-link'), linkType)
+    expect(await homeRelative(join(home, 'codex-link'), home)).toBe('codex-link')
+    expect(await homeRelative(join(home, 'codex-link'), home, true)).toBe('tools/codex')
+  })
+})
+
+describe('withoutLongPathPrefix', () => {
+  it.each([
+    ['\\\\?\\C:\\Users\\me\\.codex', 'C:\\Users\\me\\.codex'],
+    ['\\\\?\\UNC\\server\\share\\me', '\\\\server\\share\\me'],
+    ['C:\\Users\\me', 'C:\\Users\\me'],
+    ['/home/me/.codex', '/home/me/.codex'],
+  ])('%s -> %s', (path, expected) => {
+    expect(withoutLongPathPrefix(path)).toBe(expected)
   })
 })

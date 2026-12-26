@@ -5,7 +5,7 @@
 
 import {createHash} from 'node:crypto'
 import {existsSync} from 'node:fs'
-import {mkdir, readdir, readFile, rename, rm, symlink, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 import {describe, expect, it} from 'bun:test'
@@ -76,18 +76,21 @@ describe('0009-AC-4 $CODEX_HOME resolution', () => {
     ['relative and missing', 'gone', [], unusable('~/gone', 'missing: create it or run codex once')],
     ['the home directory', '.', [], unusable('~', 'your home directory')],
     ['inside ~/.factory', '.factory/codex', ['.factory/codex'], unusable('~/.factory/codex', "inside Droid's folder")],
-  ])('%s: prints its line in the dry run and the sync, and still delivers skills', async (_, codexHome, made, line) => {
-    const run = await setup(['codex'], codexHome)
-    for (const folder of made) await mkdir(join(run.home, folder), {recursive: true})
-    for (const args of [['--dry-run'], []]) {
-      const result = await run.user('sync', ...args)
-      expect(result.exitCode).toBe(0)
-      if (line) expect(result.output).toContain(line)
-      else expect(result.output).not.toContain('$CODEX_HOME (')
-    }
-    expect(existsSync(join(run.home, '.agents', 'skills', SKILL))).toBe(true)
-    for (const folder of made) expect(await readdir(join(run.home, folder))).toEqual([])
-  })
+  ])(
+    '%s: the dry run and the sync print the expected $CODEX_HOME line, and skills still land',
+    async (_, codexHome, made, line) => {
+      const run = await setup(['codex'], codexHome)
+      for (const folder of made) await mkdir(join(run.home, folder), {recursive: true})
+      for (const args of [['--dry-run'], []]) {
+        const result = await run.user('sync', ...args)
+        expect(result.exitCode).toBe(0)
+        if (line) expect(result.output).toContain(line)
+        else expect(result.output).not.toContain('$CODEX_HOME (')
+      }
+      expect(existsSync(join(run.home, '.agents', 'skills', SKILL))).toBe(true)
+      for (const folder of made) expect(await readdir(join(run.home, folder))).toEqual([])
+    },
+  )
 
   it('follows a symlinked CODEX_HOME to its real folder: usable inside the home, rejected outside', async () => {
     const run = await setup(['codex'], 'codex-link')
@@ -113,8 +116,10 @@ describe('0009-AC-4 $CODEX_HOME resolution', () => {
     await rm(join(run.home, '.codex', 'agents'), {recursive: true})
     await mkdir(join(run.home, '.factory', 'codex', 'agents'), {recursive: true})
     await track(run.home, ['.factory/codex/agents/reviewer.toml'])
-    const run2 = {...run, env: {...run.env, CODEX_HOME: join(run.home, '.factory', 'codex')}}
-    const result = await runCommand(run.home, '--global', ['sync'], run2.env)
+    const result = await runCommand(run.home, '--global', ['sync'], {
+      ...run.env,
+      CODEX_HOME: join(run.home, '.factory', 'codex'),
+    })
     expect(result.exitCode).toBe(0)
     expect(result.output).toContain(unusable('~/.factory/codex', "inside Droid's folder"))
     expect(result.output).toContain(`${RETAINED}: .factory/codex/agents/reviewer.toml`)
@@ -125,6 +130,59 @@ describe('0009-AC-4 $CODEX_HOME resolution', () => {
     expect(after.files['.codex/agents/reviewer.toml']).toEqual(before.files['.codex/agents/reviewer.toml'])
     expect(after.files['.factory/codex/agents/reviewer.toml']).toBeDefined()
   })
+
+  it('resolves a relative CODEX_HOME against the working directory of a user-scope run', async () => {
+    const run = await setup(['codex'], 'tools/codex')
+    await mkdir(join(run.home, 'tools', 'codex'), {recursive: true})
+    const fromProject = () => runCommand(run.proj, '--global', ['sync', '--dry-run'], run.env)
+    const missing = await fromProject()
+    expect(missing.exitCode).toBe(0)
+    expect(missing.output).toContain(unusable('~/proj/tools/codex', 'missing: create it or run codex once'))
+    await mkdir(join(run.proj, 'tools', 'codex'), {recursive: true})
+    const found = await fromProject()
+    expect(found.exitCode).toBe(0)
+    expect(found.output).not.toContain('$CODEX_HOME (')
+  })
+
+  const unresolvable = [
+    [
+      'a symlink loop',
+      'loop',
+      async (home: string) => {
+        await symlink(join(home, 'loop'), join(home, 'loop'))
+      },
+    ],
+    [
+      'under an unreadable folder',
+      'locked/codex',
+      async (home: string) => {
+        await mkdir(join(home, 'locked', 'codex'), {recursive: true})
+        await chmod(join(home, 'locked'), 0o000)
+      },
+    ],
+  ] as const
+  it
+    .skipIf(process.platform === 'win32' || process.getuid?.() === 0)
+    .each(
+      unresolvable.flatMap(([name, codexHome, make]) =>
+        [true, false].map((codex) => [name, codex, codexHome, make] as const),
+      ),
+    )(
+    'a CODEX_HOME %s (Codex enabled: %p) reads as missing and the sync still succeeds',
+    async (_, codex, codexHome, make) => {
+      const run = await setup(codex ? ['codex', 'claude-code'] : ['claude-code'], codexHome)
+      await make(run.home)
+      try {
+        const result = await run.user('sync')
+        expect(result.exitCode).toBe(0)
+        if (codex) expect(result.output).toContain(unusable(`~/${codexHome}`, 'missing: create it or run codex once'))
+        else expect(result.output).not.toContain('$CODEX_HOME (')
+        expect(existsSync(join(run.home, '.claude', 'skills', SKILL))).toBe(true)
+      } finally {
+        if (existsSync(join(run.home, 'locked'))) await chmod(join(run.home, 'locked'), 0o755)
+      }
+    },
+  )
 
   it('prints no $CODEX_HOME line at project scope', async () => {
     const run = await setup(['codex'], 'gone')
@@ -207,59 +265,81 @@ describe('0009-AC-6 symlinked Codex skill folders', () => {
     },
   )
 
-  /** Syncs Codex and Claude Code, then moves the delivered `.agents/skills` away and links it back. */
-  async function syncThenLink(scope: (typeof scopes)[number]) {
+  /** Syncs Codex and Claude Code, then moves the delivered `link` folder away and links it back. */
+  async function syncThenLink(scope: (typeof scopes)[number], link = '.agents/skills') {
     const run = await setup(['codex', 'claude-code'], '.codex')
     await mkdir(join(run.home, '.codex'), {recursive: true})
     const root = rootOf(run, scope)
     expect((await run[scope]('sync')).exitCode).toBe(0)
-    const target = join(run.dir, 'moved-skills')
-    await rename(join(root, '.agents', 'skills'), target)
-    await symlink(target, join(root, '.agents', 'skills'), LINK_TYPE)
+    const target = join(run.dir, 'moved')
+    await rename(join(root, link), target)
+    await symlink(target, join(root, link), LINK_TYPE)
     const state = await readState(root)
     const linked = Object.fromEntries(
       Object.entries(state.files).filter(([path]) => path.startsWith('.agents/skills/')),
     )
     expect(Object.keys(linked).length).toBeGreaterThan(0)
-    const bytes = await readFile(join(target, SKILL))
-    return {run, root, target, linked, bytes}
+    const skill = link === '.agents' ? join(target, 'skills', SKILL) : join(target, SKILL)
+    const bytes = await readFile(skill)
+    const raw = (entries: SyncState['files']) => Object.keys(linked).map((path) => JSON.stringify(entries[path]))
+    return {run, root, skill, linked, bytes, raw}
   }
 
-  it.each(scopes)('%s scope: sync, status and health leave tracked entries behind a new link alone', async (scope) => {
-    const {run, root, target, linked, bytes} = await syncThenLink(scope)
-    const count = Object.keys(linked).length
-    const sync = await run[scope]('sync')
-    expect(sync.exitCode).toBe(0)
-    expect(sync.output).toContain(
-      `Codex: forge keeps ${count} tracked items behind ${shown(scope, '.agents/skills')} as they are until it is a real folder again`,
-    )
-    const state = await readState(root)
-    for (const [path, entry] of Object.entries(linked)) expect(state.files[path]).toEqual(entry)
-    expect(existsSync(join(root, '.claude', 'skills', SKILL))).toBe(true)
-    for (const command of ['status', 'health']) {
-      const result = await run[scope](command)
+  it.each(scopes.flatMap((scope) => ['.agents/skills', '.agents'].map((link) => [scope, link] as const)))(
+    '%s scope, %s linked after a sync: sync, status and health leave the tracked entries behind it alone',
+    async (scope, link) => {
+      const {run, root, skill, linked, bytes, raw} = await syncThenLink(scope, link)
+      const count = Object.keys(linked).length
+      const sync = await run[scope]('sync')
+      expect(sync.exitCode).toBe(0)
+      expect(sync.output).toContain(
+        `Codex: forge keeps ${count} tracked items behind ${shown(scope, link)} as they are until it is a real folder again`,
+      )
+      expect(raw((await readState(root)).files)).toEqual(raw(linked))
+      expect(existsSync(join(root, '.claude', 'skills', SKILL))).toBe(true)
+      for (const command of ['status', 'health']) {
+        const result = await run[scope](command)
+        expect(result.exitCode).toBe(0)
+        for (const path of Object.keys(linked))
+          expect(result.output).toContain(`${shown(scope, path)}: not checked; ${shown(scope, link)} is a symlink`)
+      }
+      expect(await readFile(skill)).toEqual(bytes)
+      await rm(join(root, link), {recursive: true})
+      await mkdir(join(root, link))
+      const restored = await run[scope]('sync')
+      expect(restored.exitCode).toBe(0)
+      expect(restored.output).not.toContain('tracked items behind')
+      expect(await readFile(join(root, '.agents', 'skills', SKILL))).toEqual(bytes)
+    },
+  )
+
+  it.each(scopes)(
+    '%s scope: with keep_local false, entries behind the link are neither deleted nor read',
+    async (scope) => {
+      const {run, root, skill, linked, bytes, raw} = await syncThenLink(scope)
+      const empty = join(run.dir, 'empty-source')
+      await mkdir(empty)
+      await writeConfig(
+        root,
+        buildConfigYaml({assistants: ['codex', 'claude-code'], localSource: {path: empty}, sync: {keep_local: false}}),
+      )
+      const result = await run[scope]('sync')
       expect(result.exitCode).toBe(0)
-      for (const path of Object.keys(linked))
-        expect(result.output).toContain(`${path}: not checked; .agents/skills is a symlink`)
-    }
-    expect(await readFile(join(target, SKILL))).toEqual(bytes)
-    await rm(join(root, '.agents', 'skills'), {recursive: true})
-    await mkdir(join(root, '.agents', 'skills'))
-    const restored = await run[scope]('sync')
-    expect(restored.exitCode).toBe(0)
-    expect(restored.output).not.toContain('tracked items behind')
-    expect(await readFile(join(root, '.agents', 'skills', SKILL))).toEqual(bytes)
-  })
+      expect(existsSync(join(root, '.claude', 'skills', SKILL))).toBe(false)
+      expect(raw((await readState(root)).files)).toEqual(raw(linked))
+      expect(await readFile(skill)).toEqual(bytes)
+    },
+  )
 
   it.each(scopes)('%s scope: uninstall leaves the linked target and names what it no longer tracks', async (scope) => {
-    const {run, target, linked, bytes} = await syncThenLink(scope)
+    const {run, skill, linked, bytes} = await syncThenLink(scope)
     const result = await run[scope]('uninstall', '--yes')
     expect(result.exitCode).toBe(0)
     const paths = Object.keys(linked).sort()
     expect(result.output).toContain(
       `Codex: ${shown(scope, '.agents/skills')} is a symlink; forge leaves ${paths.length} tracked items behind it and no longer tracks them: ${paths.join(', ')}`,
     )
-    expect(await readFile(join(target, SKILL))).toEqual(bytes)
+    expect(await readFile(skill)).toEqual(bytes)
     expect(existsSync(join(rootOf(run, scope), '.claude', 'skills', SKILL))).toBe(false)
   })
 })

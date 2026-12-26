@@ -21,14 +21,14 @@ const substitute = (destination: string, vars: DestinationVars): string | null =
 
 /**
  * Spec 0009 §1: the definitions with every `$VAR` in a destination replaced by its value. A mapping whose destination
- * at this run's scope names a variable without a value is left out, so nothing is written there. Returns new objects
+ * at the run's scope (`global`: user scope) names a variable without a value is left out, so nothing is written there. Returns new objects
  * and never changes the registry.
  */
 export function withDestinationVars(
   harnesses: readonly HarnessDefinition[],
   vars: DestinationVars,
+  global = isGlobalMode(),
 ): HarnessDefinition[] {
-  const global = isGlobalMode()
   return harnesses.map((harness) => ({
     ...harness,
     targetMappings: harness.targetMappings.flatMap((mapping): TargetMapping[] => {

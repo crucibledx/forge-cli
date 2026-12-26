@@ -17,7 +17,7 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {getSourceLoader} from '@infrastructure/source'
 
 import {SHARED_MESSAGES} from '../shared'
-import {notCheckedLines, prepareCodexRun} from '../shared/codex-run'
+import {codexEnabledIn, notCheckedLines, prepareCodexRun} from '../shared/codex-run'
 import {allDrift, readPluginStatus} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {compileHealth} from './compile'
@@ -59,7 +59,7 @@ export const runHealth: HealthCommandAction = async () => {
   // Sync drift
   const syncState = await loadSyncState(projectRoot)
   if (syncState.lastSync) {
-    const codex = await prepareCodexRun(projectRoot, isGlobalMode())
+    const codex = await prepareCodexRun(projectRoot, isGlobalMode(), codexEnabledIn(config))
     const {state: checked, linked} = splitLinkedEntries(
       syncState,
       codex.links.map(({path}) => path),
@@ -68,7 +68,7 @@ export const runHealth: HealthCommandAction = async () => {
     const drift = detectDrift(checked, diskContents)
     const driftedCount = drift.files.filter((f) => f.status !== 'in_sync').length
     renderer.renderDim(M.syncDrift(driftedCount))
-    notCheckedLines(linked).forEach(renderer.renderWarning)
+    notCheckedLines(linked, isGlobalMode()).forEach(renderer.renderWarning)
   } else {
     renderer.renderDim(M.syncDrift(0))
   }

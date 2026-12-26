@@ -26,7 +26,7 @@ import {PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS, readCachedOutput, readPluginLock} 
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {loadSourceFiles} from '@infrastructure/source'
 
-import {notCheckedLines, prepareCodexRun} from '../shared/codex-run'
+import {codexEnabledIn, notCheckedLines, prepareCodexRun} from '../shared/codex-run'
 import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
 import {defaultedOutOfScopeHarnesses, readPluginStatus} from '../shared/plugin-status'
 import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
@@ -53,7 +53,7 @@ export const runStatus: StatusCommandAction = async () => {
     await showPlugins(projectRoot, syncState, config)
     return
   }
-  const codex = await prepareCodexRun(projectRoot, isGlobalMode())
+  const codex = await prepareCodexRun(projectRoot, isGlobalMode(), codexEnabledIn(config))
   const links = codex.links.map(({path}) => path)
   const {state: checked, linked} = splitLinkedEntries(syncState, links)
   const diskContents = await readDiskContents(projectRoot, checked)
@@ -71,7 +71,7 @@ export const runStatus: StatusCommandAction = async () => {
 
   logger.debug('status checked', {driftCount: summary.files.length, hasRemote: !!remoteContents})
   displayDrift(summary, codex.harnesses)
-  notCheckedLines(linked).forEach(renderer.renderWarning)
+  notCheckedLines(linked, isGlobalMode()).forEach(renderer.renderWarning)
   await showPlugins(projectRoot, syncState, config)
 }
 

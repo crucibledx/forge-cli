@@ -145,7 +145,7 @@ export async function runSyncWithDependencies(
     validatePluginScopes(config.plugins ?? [], scope)
     const enabled = new Set(config.harnesses.filter((harness) => harness.enabled).map((harness) => harness.id))
     const global = scope === PLUGIN_SCOPES.USER
-    const codex = await prepareCodexRun(boundary.root, global)
+    const codex = await prepareCodexRun(boundary.root, global, enabled.has(CODEX_ID))
     const definitions = [...enabled].map((id) => codex.harnesses.find((harness) => harness.id === id) ?? getHarness(id))
     logger.info('sync acquisition started', {
       sources: config.sources.map((source) => source.name),

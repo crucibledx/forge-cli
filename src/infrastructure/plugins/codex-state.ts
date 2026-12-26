@@ -82,12 +82,15 @@ export interface CodexHomeDestination {
   problem: CodexHomeProblem | null
 }
 
-/** Strips the Windows `\\?\` prefix a resolved path may carry. */
-const unprefixed = (path: string) => path.replace(/^\\\\\?\\/, '')
+/** Strips the Windows `\\?\` prefix a resolved path may carry, keeping a UNC path a UNC path. */
+export const withoutLongPathPrefix = (path: string) => path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')
+
+const MISSING_HOME = {kind: CODEX_HOME_PROBLEMS.MISSING} as const
 
 /**
  * Spec 0009 §1: `$CODEX_HOME` with symlinks resolved, as a destination relative to the home, or why it cannot be one.
- * `others` are the harnesses whose folders it must not be inside.
+ * `others` are the harnesses whose folders it must not be inside. A home forge cannot resolve, for any reason, reads as
+ * missing, as Codex fails to resolve it too.
  */
 export async function codexHomeDestination(
   env: Readonly<Record<string, string | undefined>>,
@@ -99,16 +102,33 @@ export async function codexHomeDestination(
   let real: string
   try {
     real = await realpath(path)
-    if (!(await stat(real)).isDirectory()) return {path, relative: null, problem: {kind: CODEX_HOME_PROBLEMS.MISSING}}
-  } catch (error) {
-    if (!isAbsent(error)) throw error
-    return {path, relative: null, problem: {kind: CODEX_HOME_PROBLEMS.MISSING}}
+    if (!(await stat(real)).isDirectory()) return {path, relative: null, problem: MISSING_HOME}
+  } catch {
+    return {path, relative: null, problem: MISSING_HOME}
   }
-  const relativePath = relative(unprefixed(await realpath(home)), unprefixed(real))
-    .split(sep)
-    .join('/')
+  const relativePath = portableRelative(await realpath(home).catch(() => home), real)
   const problem = codexHomeProblem(relativePath, others)
   return {path, relative: problem ? null : relativePath, problem}
+}
+
+const portableRelative = (from: string, to: string) =>
+  relative(withoutLongPathPrefix(from), withoutLongPathPrefix(to)).split(sep).join('/')
+
+const isInside = (relativePath: string) =>
+  relativePath !== '..' && !relativePath.startsWith('../') && !/^([a-z]:)?\//i.test(relativePath)
+
+/**
+ * `path` relative to the home (portable, `''` for the home itself), against the home as given or its real path, since
+ * a working directory that resolved symlinks yields the latter; null outside it. With `follow`, an existing path is
+ * taken at its real path first.
+ */
+export async function homeRelative(path: string, home: string, follow = false): Promise<string | null> {
+  const target = follow ? await realpath(path).catch(() => path) : path
+  for (const base of [home, await realpath(home).catch(() => home)]) {
+    const relativePath = portableRelative(base, target)
+    if (isInside(relativePath)) return relativePath
+  }
+  return null
 }
 
 /** A directory forge could not list for a reason other than its absence, such as `EACCES`. */
