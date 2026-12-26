@@ -21,8 +21,11 @@ export function getHarnessIds(): string[] {
 }
 
 /** The single harness with a mapped destination matching `owns`, or undefined when none or several match. */
-function resolveOwner(owns: (destination: string) => boolean): HarnessDefinition | undefined {
-  const owners = harnessesRegistry.filter((harness) =>
+function resolveOwner(
+  owns: (destination: string) => boolean,
+  harnesses: readonly HarnessDefinition[],
+): HarnessDefinition | undefined {
+  const owners = harnesses.filter((harness) =>
     harness.targetMappings.some(({destination}) =>
       owns(portablePath(isGlobalMode() ? (destination.global ?? destination.project) : destination.project)),
     ),
@@ -34,16 +37,22 @@ function resolveOwner(owns: (destination: string) => boolean): HarnessDefinition
  * Derives the harness ID from a target file path by matching against
  * registered targetMappings destinations.
  */
-export function resolveHarnessByPath(targetPath: string): HarnessDefinition | undefined {
+export function resolveHarnessByPath(
+  targetPath: string,
+  harnesses: readonly HarnessDefinition[] = harnessesRegistry,
+): HarnessDefinition | undefined {
   const path = portablePath(targetPath)
-  return resolveOwner((destination) => path.startsWith(`${destination}/`))
+  return resolveOwner((destination) => path.startsWith(`${destination}/`), harnesses)
 }
 
 /**
  * A harness's settings file sits in the folder that holds its mapped targets, e.g. `.claude/settings.local.json`
  * beside `.claude/skills/`, so ownership comes from that folder; a root-level or shared folder has no owner.
  */
-export function resolveHarnessBySettingsPath(settingsPath: string): HarnessDefinition | undefined {
+export function resolveHarnessBySettingsPath(
+  settingsPath: string,
+  harnesses: readonly HarnessDefinition[] = harnessesRegistry,
+): HarnessDefinition | undefined {
   const folder = portablePath(settingsPath).split('/').slice(0, -1).join('/')
-  return folder ? resolveOwner((destination) => destination.startsWith(`${folder}/`)) : undefined
+  return folder ? resolveOwner((destination) => destination.startsWith(`${folder}/`), harnesses) : undefined
 }

@@ -1,9 +1,11 @@
 import type {Dirent} from 'node:fs'
-import {readdir, readFile, rm, stat} from 'node:fs/promises'
-import {join, resolve} from 'node:path'
+import {readdir, readFile, realpath, rm, stat} from 'node:fs/promises'
+import {join, relative, resolve, sep} from 'node:path'
 
 import {z} from 'zod'
 
+import type {CodexHomeProblem, HarnessDefinition} from '@domain/harnesses'
+import {CODEX_HOME_PROBLEMS, codexHomeProblem} from '@domain/harnesses'
 import type {CodexEntry, CodexPluginState, CodexRecord, CodexState} from '@domain/plugins'
 import {CODEX_ENTRIES, USER_MARKETPLACE} from '@domain/plugins'
 
@@ -71,6 +73,43 @@ export const isVersionSegment = (name: string) => name !== '.' && name !== '..' 
 
 const isAbsent = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? String(error)
+
+export interface CodexHomeDestination {
+  /** `$CODEX_HOME` as resolved, before symlinks. */
+  path: string
+  /** Its real path relative to the real home, portable; null when it cannot take deliveries. */
+  relative: string | null
+  problem: CodexHomeProblem | null
+}
+
+/** Strips the Windows `\\?\` prefix a resolved path may carry. */
+const unprefixed = (path: string) => path.replace(/^\\\\\?\\/, '')
+
+/**
+ * Spec 0009 §1: `$CODEX_HOME` with symlinks resolved, as a destination relative to the home, or why it cannot be one.
+ * `others` are the harnesses whose folders it must not be inside.
+ */
+export async function codexHomeDestination(
+  env: Readonly<Record<string, string | undefined>>,
+  home: string,
+  cwd: string,
+  others: readonly HarnessDefinition[],
+): Promise<CodexHomeDestination> {
+  const path = resolveCodexHome(env, home, cwd)
+  let real: string
+  try {
+    real = await realpath(path)
+    if (!(await stat(real)).isDirectory()) return {path, relative: null, problem: {kind: CODEX_HOME_PROBLEMS.MISSING}}
+  } catch (error) {
+    if (!isAbsent(error)) throw error
+    return {path, relative: null, problem: {kind: CODEX_HOME_PROBLEMS.MISSING}}
+  }
+  const relativePath = relative(unprefixed(await realpath(home)), unprefixed(real))
+    .split(sep)
+    .join('/')
+  const problem = codexHomeProblem(relativePath, others)
+  return {path, relative: problem ? null : relativePath, problem}
+}
 
 /** A directory forge could not list for a reason other than its absence, such as `EACCES`. */
 class UnreadableDirectory extends Error {

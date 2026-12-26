@@ -13,6 +13,7 @@ import {describeCron, nextCronRun} from '@domain/scheduler'
 import {isGlobalMode} from '@domain/scope'
 import type {DriftSummary} from '@domain/sync/drift'
 import {detectDrift, detectFullDrift} from '@domain/sync/drift'
+import {behindLink, splitLinkedEntries} from '@domain/sync/linked'
 import {resolveSourceConflicts} from '@domain/sync/merge'
 import {resolveTargets} from '@domain/sync/resolver'
 import type {SyncState, SyncStateEntry} from '@domain/sync/state'
@@ -25,6 +26,7 @@ import {PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS, readCachedOutput, readPluginLock} 
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {loadSourceFiles} from '@infrastructure/source'
 
+import {notCheckedLines, prepareCodexRun} from '../shared/codex-run'
 import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
 import {defaultedOutOfScopeHarnesses, readPluginStatus} from '../shared/plugin-status'
 import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
@@ -51,18 +53,25 @@ export const runStatus: StatusCommandAction = async () => {
     await showPlugins(projectRoot, syncState, config)
     return
   }
-  const diskContents = await readDiskContents(projectRoot, syncState)
+  const codex = await prepareCodexRun(projectRoot, isGlobalMode())
+  const links = codex.links.map(({path}) => path)
+  const {state: checked, linked} = splitLinkedEntries(syncState, links)
+  const diskContents = await readDiskContents(projectRoot, checked)
 
   // Try to fetch remote state for richer drift info
-  const remoteContents = await fetchRemoteContents(config)
+  const fetched = await fetchRemoteContents(config, codex.harnesses)
+  const remoteContents =
+    fetched &&
+    Object.fromEntries(Object.entries(fetched).filter(([path]) => !links.some((link) => behindLink(path, link))))
 
   const scope = isGlobalMode() ? PLUGIN_SCOPES.USER : PLUGIN_SCOPES.PROJECT
   const summary = remoteContents
-    ? sourceDrift(syncState, diskContents, remoteContents, await lockedPluginRules(projectRoot, scope))
-    : detectDrift(syncState, diskContents)
+    ? sourceDrift(checked, diskContents, remoteContents, await lockedPluginRules(projectRoot, scope))
+    : detectDrift(checked, diskContents)
 
   logger.debug('status checked', {driftCount: summary.files.length, hasRemote: !!remoteContents})
-  displayDrift(summary)
+  displayDrift(summary, codex.harnesses)
+  notCheckedLines(linked).forEach(renderer.renderWarning)
   await showPlugins(projectRoot, syncState, config)
 }
 
@@ -186,12 +195,15 @@ function sourceDrift(
 }
 
 /** Null when a source cannot be read; with no sources configured, every tracked file is out of source. */
-async function fetchRemoteContents(config: ProjectConfig): Promise<Record<string, string> | null> {
+async function fetchRemoteContents(
+  config: ProjectConfig,
+  harnesses: readonly HarnessDefinition[],
+): Promise<Record<string, string> | null> {
   if (config.sources.length === 0) return {}
 
   try {
     // Sync deliberately retains disabled targets; status must still compare them to their real upstream.
-    const harnessDefs = config.harnesses.map((a) => getHarness(a.id))
+    const harnessDefs = config.harnesses.map((a) => harnesses.find(({id}) => id === a.id) ?? getHarness(a.id))
     const allResolved = []
 
     for (const source of config.sources) {

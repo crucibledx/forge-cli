@@ -13,8 +13,9 @@ export function findUnmatched(
   resolved: ReadonlySet<string>,
   harnesses: readonly HarnessDefinition[],
   canonical: boolean,
+  all?: readonly HarnessDefinition[],
 ): string[] {
-  const harnessDirs = Object.keys(getHarnessDirMap())
+  const harnessDirs = Object.keys(getHarnessDirMap(all))
   const enabledDirs = new Set(
     harnesses.flatMap((harness) => harness.targetMappings.map((mapping) => harnessFolder(mapping.destination.project))),
   )

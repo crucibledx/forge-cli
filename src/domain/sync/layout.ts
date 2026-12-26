@@ -1,4 +1,5 @@
 import {getAllHarnesses} from '../harnesses/registry'
+import type {HarnessDefinition} from '../harnesses/types'
 import type {SourceFile} from './types'
 
 export const SOURCE_LAYOUTS = {
@@ -47,9 +48,9 @@ export const inSharedRoot = (path: string) => SHARED_ROOTS.has(path.split('/')[0
  * Known harness folders that signal a pre-structured source, e.g. `.claude` or `.agents/skills`.
  * Maps folder → harness id.
  */
-export function getHarnessDirMap(): Record<string, string> {
+export function getHarnessDirMap(harnesses: readonly HarnessDefinition[] = getAllHarnesses()): Record<string, string> {
   const map: Record<string, string> = {}
-  for (const harness of getAllHarnesses()) {
+  for (const harness of harnesses) {
     for (const mapping of harness.targetMappings) {
       const folder = harnessFolder(mapping.destination.project)
       if (folder && !map[folder]) {
