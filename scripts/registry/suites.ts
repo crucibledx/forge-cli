@@ -79,6 +79,10 @@ export const testSuites = {
     'src/infrastructure/plugins/droid-cli.test.ts',
     'src/infrastructure/plugins/harness-cli.test.ts',
     'src/infrastructure/plugins/codex-state.test.ts',
+    'src/infrastructure/plugins/codex-home.test.ts',
+    'src/infrastructure/fs/linked.test.ts',
+    'src/application/commands/shared/codex-link-reads.test.ts',
+    'e2e/commands/sync/codex-home.test.ts',
   ],
   performance: ['e2e/contracts/performance.test.ts', 'e2e/contracts/performance-wrapper.test.ts'],
   contracts: [

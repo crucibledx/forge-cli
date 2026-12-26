@@ -1,5 +1,5 @@
 import {formatTimeAgo} from '@domain/format'
-import type {HarnessId} from '@domain/harnesses'
+import type {HarnessDefinition, HarnessId} from '@domain/harnesses'
 import {getHarness, resolveHarnessByPath} from '@domain/harnesses'
 import type {DriftSummary} from '@domain/sync/drift'
 import {DRIFT_STATUSES} from '@domain/sync/drift'
@@ -12,13 +12,13 @@ import {STATUS_MESSAGES as M} from './messages'
 
 export {formatTimeAgo}
 
-function harnessIdForPath(targetPath: string): HarnessId {
-  return resolveHarnessByPath(targetPath)?.id ?? 'unknown'
+function harnessIdForPath(targetPath: string, harnesses?: readonly HarnessDefinition[]): HarnessId {
+  return resolveHarnessByPath(targetPath, harnesses)?.id ?? 'unknown'
 }
 
 // ─── Display ─────────────────────────────────────────────────────────────────
 
-export function displayDrift(summary: DriftSummary): void {
+export function displayDrift(summary: DriftSummary, harnesses?: readonly HarnessDefinition[]): void {
   renderer.renderInfo(M.output.lastSync(formatTimeAgo(summary.lastSync)))
   renderer.renderNewline()
 
@@ -27,7 +27,7 @@ export function displayDrift(summary: DriftSummary): void {
     return
   }
 
-  const byHarness = Object.groupBy(summary.files, (f) => harnessIdForPath(f.targetPath))
+  const byHarness = Object.groupBy(summary.files, (f) => harnessIdForPath(f.targetPath, harnesses))
 
   for (const [harnessId, files] of Object.entries(byHarness)) {
     if (!files) continue

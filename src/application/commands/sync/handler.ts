@@ -16,8 +16,16 @@ import {
 import {PLUGIN_SCOPES} from '@domain/plugins'
 import {redact} from '@domain/redact'
 import {isGlobalMode} from '@domain/scope'
-import {CODEX_ID, codexListedTwiceLine, codexSkillLines, codexUpgradeLine} from '@domain/sync/codex-loose'
+import {
+  CODEX_ID,
+  codexListedTwiceLine,
+  codexSkillLines,
+  codexUpgradeLine,
+  dropLinkedCodexTargets,
+  linkKeptLines,
+} from '@domain/sync/codex-loose'
 import {detectLocalConflict} from '@domain/sync/conflict'
+import {splitLinkedEntries} from '@domain/sync/linked'
 import {resolveSourceConflicts, SourceConflictError} from '@domain/sync/merge'
 import {CONFIG_PATH, STATE_PATH, validatePathGraph} from '@domain/sync/plan'
 import {reconcileState} from '@domain/sync/reconcile'
@@ -44,6 +52,7 @@ import {loadSourceFiles} from '@infrastructure/source'
 import {setTelemetryContext} from '@infrastructure/telemetry'
 
 import {SHARED_MESSAGES} from '../shared'
+import {codexHomeLines, findCodexLinks, prepareCodexRun} from '../shared/codex-run'
 import {CommandError} from '../types'
 import {activateAfterCommit, plannedDroidSettings, pluginActivation, previewActivation, stepRuns} from './activation'
 import {activateCodexAfterCommit, previewCodexActivation} from './codex-activation'
@@ -135,7 +144,9 @@ export async function runSyncWithDependencies(
     validateConfig(config, true, configured || (await pluginInstallExists(boundary.root, scope)))
     validatePluginScopes(config.plugins ?? [], scope)
     const enabled = new Set(config.harnesses.filter((harness) => harness.enabled).map((harness) => harness.id))
-    const definitions = [...enabled].map(getHarness)
+    const global = scope === PLUGIN_SCOPES.USER
+    const codex = await prepareCodexRun(global, enabled.has(CODEX_ID))
+    const definitions = [...enabled].map((id) => codex.harnesses.find((harness) => harness.id === id) ?? getHarness(id))
     logger.info('sync acquisition started', {
       sources: config.sources.map((source) => source.name),
       harnesses: [...enabled],
@@ -161,14 +172,37 @@ export async function runSyncWithDependencies(
     })
     refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]
-    const state = await loadSyncState(boundary.root)
+    const loaded = await loadSyncState(boundary.root)
+    const links = await findCodexLinks(boundary.root, codex, global, [
+      ...resolved.filter(({harnessId}) => harnessId === CODEX_ID).map(({targetPath}) => targetPath),
+      ...Object.keys(loaded.files),
+    ])
+    const linkLines: string[] = []
+    if (enabled.has(CODEX_ID)) {
+      const dropped = dropLinkedCodexTargets(resolved, links, global)
+      resolved = dropped.targets
+      linkLines.push(...dropped.lines)
+    }
+    // Entries behind a Codex link leave the run before anything reads them and return to the next state unchanged.
+    const {state, linked} = splitLinkedEntries(
+      loaded,
+      links.map(({path}) => path),
+    )
+    linkLines.push(...linkKeptLines(linked, links, global))
+    const homeLines = enabled.has(CODEX_ID) ? await codexHomeLines(codex, loaded) : []
     const {summaries, mutations, warnings, overridden, keyed, keyChanges} = await buildPlan(
       boundary.root,
       resolved,
       state,
       syncConfig,
       enabled,
-      {force: Boolean(options.force), keyed: plugins.keyed, files: plugins.files, prune: plugins.prune},
+      {
+        force: Boolean(options.force),
+        keyed: plugins.keyed,
+        files: plugins.files,
+        prune: plugins.prune,
+        harnesses: codex.harnesses,
+      },
     )
     warnings.forEach(renderer.renderWarning)
     const activation = plugins.report?.activation
@@ -178,12 +212,12 @@ export async function runSyncWithDependencies(
       path: scope === PLUGIN_SCOPES.USER ? `~/${item.path}` : item.path,
     }))
     displayPlan(summaries, config.sources, syncConfig, options.dryRun, shownKeys)
+    linkLines.forEach(renderer.renderWarning)
     if (enabled.has(CODEX_ID)) {
-      const global = scope === PLUGIN_SCOPES.USER
       codexSkillLines(resolved, global).forEach(renderer.renderWarning)
       const listedTwice = codexListedTwiceLine(definitions, resolved, global)
       if (listedTwice) renderer.renderInfo(listedTwice)
-      const upgrade = codexUpgradeLine(summaries, state, global)
+      const upgrade = codexUpgradeLine(summaries, loaded, global, codex.harnesses)
       if (upgrade) {
         renderer.renderInfo(upgrade)
         // A scheduled sync runs with --silent and no terminal, so its file log is where this note reaches the user.
@@ -192,7 +226,11 @@ export async function runSyncWithDependencies(
       }
     }
     overridden.forEach((item) => renderer.renderWarning(M.output.forced(item)))
-    const next = withKeyedEntries(reconcileState(state, resolved, summaries, new Date().toISOString()), keyed)
+    const reconciled = withKeyedEntries(reconcileState(state, resolved, summaries, new Date().toISOString()), keyed)
+    const next = {
+      ...reconciled,
+      files: Object.assign({}, reconciled.files, ...linked.map(({entries}) => entries)) as SyncState['files'],
+    }
     // Test-only commit-failure injection (e2e AC-14): wraps the transaction's replace so the named operation
     // fails after every earlier operation — the keyed settings merge included — has landed, sending the commit
     // through the rollback path. It fires once: compensation restores a pre-existing target through the same
@@ -225,6 +263,8 @@ export async function runSyncWithDependencies(
       if (stepRuns(activation)) await previewActivation(activation, homedir())
       if (plugins.report?.codexActivation) await previewCodexActivation(plugins.report.codexActivation, homedir())
       if (plugins.report) renderPluginReport(plugins.report, true)
+      // Spec 0009 §1: after 0008 §6's activation lines.
+      homeLines.forEach(renderer.renderWarning)
       return run
     }
     if (hooks.confirm && !(await hooks.confirm())) return run
@@ -259,6 +299,7 @@ export async function runSyncWithDependencies(
     if (plugins.report) await activateAfterCommit(plugins.report, homedir())
     if (plugins.report?.codexActivation) await activateCodexAfterCommit(plugins.report.codexActivation, homedir())
     if (plugins.report) renderPluginReport(plugins.report, false)
+    homeLines.forEach(renderer.renderWarning)
     await persist(true, summaries)
     return {...run, applied: true}
   } catch (error) {
@@ -373,6 +414,8 @@ export interface PlanOptions {
   files?: ManagedFile[]
   /** Forge-owned untracked files to delete when present. */
   prune?: string[]
+  /** The run's definitions with destination variables resolved; default: the registry. */
+  harnesses?: readonly HarnessDefinition[]
 }
 
 export async function buildPlan(
@@ -425,7 +468,7 @@ export async function buildPlan(
   // Validate desired/state/metadata aliases before planning can read any candidate.
   validatePathGraph(graph)
   const active = selected.filter((target) => {
-    const owner = resolveHarnessByPath(target.targetPath)
+    const owner = resolveHarnessByPath(target.targetPath, options.harnesses)
     if (owner?.id === target.harnessId && enabled.has(owner.id)) return true
     warnings.push(`Retaining target with disabled, unknown, ambiguous or mismatched ownership: ${target.targetPath}`)
     return false
@@ -489,7 +532,7 @@ export async function buildPlan(
   }
   for (const [path, entry] of Object.entries(state.files)) {
     if (desired.has(path) || isKeyedEntry(entry)) continue
-    const owner = resolveHarnessByPath(path)
+    const owner = resolveHarnessByPath(path, options.harnesses)
     if (!owner || !enabled.has(owner.id)) {
       warnings.push(`Retaining tracked path with disabled, unknown or ambiguous ownership: ${path}`)
       continue
@@ -543,7 +586,7 @@ export async function buildPlan(
       const file = keyedFiles.find((item) => item.path === path)
       const entry = state.files[path]
       if (!file) {
-        const owner = resolveHarnessBySettingsPath(path)
+        const owner = resolveHarnessBySettingsPath(path, options.harnesses)
         if (!owner || !enabled.has(owner.id)) {
           warnings.push(`Retaining tracked path with disabled, unknown or ambiguous ownership: ${path}`)
           keyed[path] = entry

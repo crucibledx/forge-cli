@@ -2,6 +2,8 @@ import {lstat} from 'node:fs/promises'
 
 import {CONFIG_PATH, STATE_PATH} from '@domain/config/paths'
 import {isGlobalMode} from '@domain/scope'
+import {CODEX_LOOSE_MESSAGES as CM, shown} from '@domain/sync/codex-loose'
+import {splitLinkedEntries} from '@domain/sync/linked'
 import type {SyncState} from '@domain/sync/state'
 import {isKeyedEntry} from '@domain/sync/state'
 import * as prompts from '@infrastructure/cli/prompts'
@@ -21,6 +23,7 @@ import {
 } from '@infrastructure/plugins'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 
+import {codexEnabledIn, findCodexLinks, prepareCodexRun} from '../shared/codex-run'
 import {commitOwnedKeyRemoval, planOwnedKeyRemoval} from '../shared/keyed.cleanup'
 import {deleteSourceFiles} from '../shared/source.cleanup'
 import {CommandError} from '../types'
@@ -54,7 +57,13 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   }
   // Unreadable or ambiguous tracked state must refuse before the prompt and before any scheduler or file change, and
   // so must a Droid settings file the activation teardown writes to even when state records no key in it.
-  const syncState = await loadSyncState(projectRoot)
+  // Spec 0009 §1: entries behind a Codex link stay where they are and leave state without being read.
+  const loaded = await loadSyncState(projectRoot)
+  const codexRun = await prepareCodexRun(isGlobalMode(), codexEnabledIn(config))
+  const {state: syncState, linked} = splitLinkedEntries(
+    loaded,
+    (await findCodexLinks(projectRoot, codexRun, isGlobalMode(), Object.keys(loaded.files))).map(({path}) => path),
+  )
   const preview = isGlobalMode() ? await planUninstallActivation(projectRoot, config) : undefined
   await planOwnedKeyRemoval(projectRoot, syncState, preview?.keep)
   // So must a path to remove that leads through a symlink below the project root: the removal would land outside it.
@@ -93,6 +102,10 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
 
   // 3. Remove synced files. Backups hold local edits forge replaced, so they stay and are named.
   await removeSyncedFiles(projectRoot, syncState)
+  for (const {link, entries} of linked) {
+    const paths = Object.keys(entries).sort()
+    renderer.renderWarning(CM.linkLeft(shown(link, isGlobalMode()), paths.length, paths))
+  }
   const backups = await keptBackups(confinement, syncState)
   if (backups.length) renderer.renderDim(M.backupsKept(backups))
 

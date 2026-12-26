@@ -6,6 +6,7 @@ import {redact} from '@domain/redact'
 import {describeCron} from '@domain/scheduler'
 import {isGlobalMode} from '@domain/scope'
 import {detectDrift} from '@domain/sync/drift'
+import {splitLinkedEntries} from '@domain/sync/linked'
 import * as renderer from '@infrastructure/cli/renderer'
 import {loadSyncState} from '@infrastructure/config'
 import {readDiskContents} from '@infrastructure/fs'
@@ -16,6 +17,7 @@ import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {getSourceLoader} from '@infrastructure/source'
 
 import {SHARED_MESSAGES} from '../shared'
+import {codexEnabledIn, findCodexLinks, notCheckedLines, prepareCodexRun} from '../shared/codex-run'
 import {allDrift, readPluginStatus} from '../shared/plugin-status'
 import {CommandError} from '../types'
 import {compileHealth} from './compile'
@@ -57,10 +59,17 @@ export const runHealth: HealthCommandAction = async () => {
   // Sync drift
   const syncState = await loadSyncState(projectRoot)
   if (syncState.lastSync) {
-    const diskContents = await readDiskContents(projectRoot, syncState)
-    const drift = detectDrift(syncState, diskContents)
+    const codex = await prepareCodexRun(isGlobalMode(), codexEnabledIn(config))
+    const links = await findCodexLinks(projectRoot, codex, isGlobalMode(), Object.keys(syncState.files))
+    const {state: checked, linked} = splitLinkedEntries(
+      syncState,
+      links.map(({path}) => path),
+    )
+    const diskContents = await readDiskContents(projectRoot, checked)
+    const drift = detectDrift(checked, diskContents)
     const driftedCount = drift.files.filter((f) => f.status !== 'in_sync').length
     renderer.renderDim(M.syncDrift(driftedCount))
+    notCheckedLines(linked, isGlobalMode()).forEach(renderer.renderWarning)
   } else {
     renderer.renderDim(M.syncDrift(0))
   }

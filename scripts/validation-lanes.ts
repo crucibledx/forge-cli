@@ -150,6 +150,8 @@ export const validationLanes: readonly ValidationLane[] = [
       '0003-AC-14',
       '0008-AC-10',
       '0008-AC-13',
+      '0009-AC-4',
+      '0009-AC-6',
     ],
     br_ids: ['BR-02', 'BR-06', 'BR-07', 'BR-09', 'BR-10', 'BR-11', 'BR-12'],
     checks: [run('build'), run('test:platform'), run('test:compiled')],
@@ -173,6 +175,8 @@ export const validationLanes: readonly ValidationLane[] = [
       '0003-AC-14',
       '0008-AC-10',
       '0008-AC-13',
+      '0009-AC-4',
+      '0009-AC-6',
     ],
     br_ids: ['BR-02', 'BR-06', 'BR-07', 'BR-09', 'BR-10', 'BR-11', 'BR-12'],
     checks: [run('build'), run('test:platform'), run('test:compiled')],
@@ -296,5 +300,8 @@ export const acceptanceIds = [
   '0008-AC-16',
   '0008-AC-17',
   '0008-AC-20',
+  // Spec 0009's $CODEX_HOME resolution (BR-14) and Codex paths behind links (BR-07), Windows junctions included.
+  '0009-AC-4',
+  '0009-AC-6',
 ]
 export const businessRuleIds = Array.from({length: 14}, (_, i) => `BR-${String(i + 1).padStart(2, '0')}`)

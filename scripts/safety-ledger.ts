@@ -100,9 +100,12 @@ export const safetyLedger: SafetyRule[] = [
     layer: SAFETY_LAYERS.INFRASTRUCTURE,
     example: 'Canonicalize the chosen root and reject links below it',
     counterexample: 'Follow a metadata/backup symlink or a sibling-prefix path',
-    ac_ids: ['AC-9', 'AC-12', 'AC-13', '0006-AC-5', '0007-AC-5', '0007-AC-6', '0008-AC-5'],
+    ac_ids: ['AC-9', 'AC-12', 'AC-13', '0006-AC-5', '0007-AC-5', '0007-AC-6', '0008-AC-5', '0009-AC-6'],
     tests: [
       'src/infrastructure/fs/confinement.test.ts',
+      'src/infrastructure/fs/linked.test.ts',
+      'src/application/commands/shared/codex-link-reads.test.ts',
+      'e2e/commands/sync/codex-home.test.ts',
       'e2e/commands/sync/safety/confinement.test.ts',
       'e2e/commands/sync/safety/planning.test.ts',
       'e2e/commands/sync/safety.test.ts',
@@ -200,7 +203,12 @@ export const safetyLedger: SafetyRule[] = [
     layer: SAFETY_LAYERS.APPLICATION,
     example: 'Change $CODEX_HOME only through the codex CLI; forge reads config.toml and the plugin cache',
     counterexample: 'Write, merge or delete a file under $CODEX_HOME from forge',
-    ac_ids: ['0008-AC-15'],
-    tests: ['e2e/commands/sync/plugins-codex-activation.test.ts', 'e2e/fixtures/codex-activation.ts'],
+    ac_ids: ['0008-AC-15', '0009-AC-4'],
+    tests: [
+      'e2e/commands/sync/plugins-codex-activation.test.ts',
+      'e2e/fixtures/codex-activation.ts',
+      'src/infrastructure/plugins/codex-home.test.ts',
+      'e2e/commands/sync/codex-home.test.ts',
+    ],
   },
 ]
