@@ -167,25 +167,21 @@ export function linkKeptLines(
 
 /**
  * Spec 0009 §1, moved `$CODEX_HOME`: the earlier home is the folder of a tracked `block.rules` entry that is not in the
- * current home, else `recorded` (the activation record's home, home-relative) when it is not the current one. Null
- * when neither names one or nothing is tracked under it.
+ * current home, else `recorded` (the activation record's home, home-relative) when it is not the current one, with
+ * how many tracked items lie under it. Null when neither names one.
  */
 export function movedCodexHome(
   state: SyncState,
   isCurrent: (folder: string) => boolean,
   recorded?: string,
 ): {folder: string; count: number} | null {
-  const block = Object.entries(state.files).find(
-    ([path, entry]) => path.endsWith(`/${AGENTS_FILE}`) && Object.hasOwn(entry.ownedKeys ?? {}, RULES_BLOCK_KEY),
-  )
-  const blockFolder = block?.[0].slice(0, -AGENTS_FILE.length - 1)
-  const folder =
-    blockFolder !== undefined && !isCurrent(blockFolder)
-      ? blockFolder
-      : recorded !== undefined && !isCurrent(recorded)
-        ? recorded
-        : undefined
+  const blockFolder = Object.entries(state.files)
+    .filter(
+      ([path, entry]) => path.endsWith(`/${AGENTS_FILE}`) && Object.hasOwn(entry.ownedKeys ?? {}, RULES_BLOCK_KEY),
+    )
+    .map(([path]) => path.slice(0, -AGENTS_FILE.length - 1))
+    .find((folder) => !isCurrent(folder))
+  const folder = blockFolder ?? (recorded !== undefined && !isCurrent(recorded) ? recorded : undefined)
   if (folder === undefined) return null
-  const count = Object.keys(state.files).filter((path) => behindLink(path, folder)).length
-  return count ? {folder, count} : null
+  return {folder, count: Object.keys(state.files).filter((path) => behindLink(path, folder)).length}
 }

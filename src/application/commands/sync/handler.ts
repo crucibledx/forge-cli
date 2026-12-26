@@ -52,7 +52,7 @@ import {loadSourceFiles} from '@infrastructure/source'
 import {setTelemetryContext} from '@infrastructure/telemetry'
 
 import {SHARED_MESSAGES} from '../shared'
-import {codexHomeLines, prepareCodexRun} from '../shared/codex-run'
+import {codexHomeLines, findCodexLinks, prepareCodexRun} from '../shared/codex-run'
 import {CommandError} from '../types'
 import {activateAfterCommit, plannedDroidSettings, pluginActivation, previewActivation, stepRuns} from './activation'
 import {activateCodexAfterCommit, previewCodexActivation} from './codex-activation'
@@ -145,7 +145,7 @@ export async function runSyncWithDependencies(
     validatePluginScopes(config.plugins ?? [], scope)
     const enabled = new Set(config.harnesses.filter((harness) => harness.enabled).map((harness) => harness.id))
     const global = scope === PLUGIN_SCOPES.USER
-    const codex = await prepareCodexRun(boundary.root, global, enabled.has(CODEX_ID))
+    const codex = await prepareCodexRun(global, enabled.has(CODEX_ID))
     const definitions = [...enabled].map((id) => codex.harnesses.find((harness) => harness.id === id) ?? getHarness(id))
     logger.info('sync acquisition started', {
       sources: config.sources.map((source) => source.name),
@@ -172,19 +172,23 @@ export async function runSyncWithDependencies(
     })
     refuseDuplicateEnables(plugins.report, Boolean(options.force))
     resolved = [...resolved, ...plugins.targets]
+    const loaded = await loadSyncState(boundary.root)
+    const links = await findCodexLinks(boundary.root, codex, global, [
+      ...resolved.filter(({harnessId}) => harnessId === CODEX_ID).map(({targetPath}) => targetPath),
+      ...Object.keys(loaded.files),
+    ])
     const linkLines: string[] = []
     if (enabled.has(CODEX_ID)) {
-      const dropped = dropLinkedCodexTargets(resolved, codex.links, global)
+      const dropped = dropLinkedCodexTargets(resolved, links, global)
       resolved = dropped.targets
       linkLines.push(...dropped.lines)
     }
-    const loaded = await loadSyncState(boundary.root)
     // Entries behind a Codex link leave the run before anything reads them and return to the next state unchanged.
     const {state, linked} = splitLinkedEntries(
       loaded,
-      codex.links.map(({path}) => path),
+      links.map(({path}) => path),
     )
-    linkLines.push(...linkKeptLines(linked, codex.links, global))
+    linkLines.push(...linkKeptLines(linked, links, global))
     const homeLines = enabled.has(CODEX_ID) ? await codexHomeLines(codex, loaded) : []
     const {summaries, mutations, warnings, overridden, keyed, keyChanges} = await buildPlan(
       boundary.root,

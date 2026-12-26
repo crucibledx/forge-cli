@@ -1,6 +1,6 @@
 /**
- * E2E tests for spec 0009 part A1b: `$CODEX_HOME` resolved once per run (AC-4), a moved `$CODEX_HOME` (AC-5), and
- * Codex paths that are symlinks or junctions (AC-6).
+ * E2E tests for spec 0009 part A1b: `$CODEX_HOME` resolved once per run (0009-AC-4), a moved `$CODEX_HOME`
+ * (0009-AC-5), and Codex paths that are symlinks or junctions (0009-AC-6).
  */
 
 import {createHash} from 'node:crypto'
@@ -194,12 +194,12 @@ describe('0009-AC-4 $CODEX_HOME resolution', () => {
 })
 
 describe('0009-AC-5 CODEX_HOME changed between runs', () => {
-  async function movedFrom(source: 'record' | 'block' | 'none') {
+  async function movedFrom(source: 'record' | 'block' | 'none', trackedUnderOld = true) {
     const run = await setup(['codex'], 'old')
     await mkdir(join(run.home, 'old'))
     await mkdir(join(run.home, 'new'))
     expect((await run.user('sync')).exitCode).toBe(0)
-    await track(run.home, ['old/agents/reviewer.toml'])
+    if (trackedUnderOld) await track(run.home, ['old/agents/reviewer.toml'])
     if (source === 'block') await track(run.home, ['old/AGENTS.md'], {'block.rules': sha256('block')})
     if (source === 'record') {
       const record = join(run.home, '.crucible', 'forge', 'marketplaces', 'codex-activation.json')
@@ -226,6 +226,12 @@ describe('0009-AC-5 CODEX_HOME changed between runs', () => {
     expect(existsSync(join(run.home, '.agents', 'skills', SKILL))).toBe(true)
     const after = await readState(run.home)
     for (const [path, entry] of Object.entries(before.files)) expect(after.files[path]).toEqual(entry)
+  })
+
+  it('names the recorded home even when nothing is tracked under it', async () => {
+    const {result} = await movedFrom('record', false)
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain(moved('old', 0))
   })
 
   it('without either source prints only the ownership warnings', async () => {
@@ -262,6 +268,24 @@ describe('0009-AC-6 symlinked Codex skill folders', () => {
       )
       expect(existsSync(join(root, '.claude', 'skills', SKILL))).toBe(true)
       expect(await readdir(target)).toEqual([])
+    },
+  )
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a run without Codex never inspects an unused .agents folder, even one it cannot search',
+    async () => {
+      const run = await setup(['claude-code'])
+      await mkdir(join(run.proj, '.agents', 'skills'), {recursive: true})
+      await chmod(join(run.proj, '.agents'), 0o600)
+      try {
+        for (const command of [['sync'], ['status'], ['health'], ['uninstall', '--yes']]) {
+          const result = await run.project(command[0], ...command.slice(1))
+          expect(result.exitCode).toBe(0)
+          if (command[0] === 'sync') expect(existsSync(join(run.proj, '.claude', 'skills', SKILL))).toBe(true)
+        }
+      } finally {
+        await chmod(join(run.proj, '.agents'), 0o755)
+      }
     },
   )
 

@@ -71,9 +71,11 @@ it('0009-AC-6 sync, status and health read nothing through a link that replaced 
       await runStatus({})
       await runHealth({})
       const real = await fsPromises.realpath(root)
+      // Windows paths compare case-insensitively.
+      const key = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path)
       const under = (...prefixes: string[]) =>
-        reads!.filter((path) => prefixes.some((prefix) => path.startsWith(prefix)))
-      expect(under(join(real, '.claude'))).not.toEqual([])
+        reads!.filter((path) => prefixes.some((prefix) => key(path).startsWith(key(prefix))))
+      expect(under(join(root, '.claude'), join(real, '.claude'))).not.toEqual([])
       expect(
         under(join(root, '.agents'), join(real, '.agents'), elsewhere, await fsPromises.realpath(elsewhere)),
       ).toEqual([])

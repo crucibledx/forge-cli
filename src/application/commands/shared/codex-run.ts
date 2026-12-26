@@ -12,37 +12,43 @@ import {
   shown,
 } from '@domain/sync/codex-loose'
 import type {LinkedEntries} from '@domain/sync/linked'
+import {behindLink} from '@domain/sync/linked'
 import type {SyncState} from '@domain/sync/state'
 import {findLinkedPaths} from '@infrastructure/fs/linked'
 import type {CodexHomeDestination} from '@infrastructure/plugins'
 import {codexHomeDestination, homeRelative, readCodexActivationRecord, samePath} from '@infrastructure/plugins'
 
-/** What spec 0009 §1 resolves once per run: the definitions with `$CODEX_HOME` and the Codex paths that are links. */
+/** What spec 0009 §1 resolves once per run: the definitions with `$CODEX_HOME` substituted. */
 export interface CodexRun {
   harnesses: HarnessDefinition[]
   /** User scope with Codex enabled only. */
   home?: CodexHomeDestination
-  links: CodexLinkCandidate[]
 }
 
-/**
- * `$CODEX_HOME` is resolved only for a user-scope run with Codex enabled, so other users never depend on it. Links are
- * checked either way: a tracked path behind one must never be read.
- */
-export async function prepareCodexRun(
-  root: string,
-  global: boolean,
-  codexEnabled: boolean,
-  home = homedir(),
-): Promise<CodexRun> {
+/** `$CODEX_HOME` is resolved only for a user-scope run with Codex enabled, so other users never depend on it. */
+export async function prepareCodexRun(global: boolean, codexEnabled: boolean, home = homedir()): Promise<CodexRun> {
   const all = getAllHarnesses()
   const others = all.filter(({id}) => id !== CODEX_ID)
   const codexHome =
     global && codexEnabled ? await codexHomeDestination(process.env, home, process.cwd(), others) : undefined
-  const harnesses = withDestinationVars(all, {CODEX_HOME: codexHome?.relative ?? null}, global)
-  const codex = harnesses.find(({id}) => id === CODEX_ID)
-  const links = codex ? await findLinkedPaths(root, codexLinkCandidates(codex, global)) : []
-  return {harnesses, home: codexHome, links}
+  return {harnesses: withDestinationVars(all, {CODEX_HOME: codexHome?.relative ?? null}, global), home: codexHome}
+}
+
+/**
+ * Spec 0009 §1: the Codex paths that are symlinks or junctions, among those `paths` (the run's Codex targets and tracked
+ * entries) lie under. A tracked path behind a link must never be read, so they are checked with Codex disabled too; a
+ * folder nothing uses is never inspected.
+ */
+export async function findCodexLinks(
+  root: string,
+  run: CodexRun,
+  global: boolean,
+  paths: readonly string[],
+): Promise<CodexLinkCandidate[]> {
+  const codex = run.harnesses.find(({id}) => id === CODEX_ID)
+  if (!codex) return []
+  const used = codexLinkCandidates(codex, global).filter(({path}) => paths.some((item) => behindLink(item, path)))
+  return findLinkedPaths(root, used)
 }
 
 export const codexEnabledIn = (config: {harnesses: readonly {id: string; enabled?: boolean}[]}) =>

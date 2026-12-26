@@ -23,7 +23,7 @@ import {
 } from '@infrastructure/plugins'
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 
-import {codexEnabledIn, prepareCodexRun} from '../shared/codex-run'
+import {codexEnabledIn, findCodexLinks, prepareCodexRun} from '../shared/codex-run'
 import {commitOwnedKeyRemoval, planOwnedKeyRemoval} from '../shared/keyed.cleanup'
 import {deleteSourceFiles} from '../shared/source.cleanup'
 import {CommandError} from '../types'
@@ -58,9 +58,11 @@ export async function runUninstall(options: {yes?: boolean} = {}): Promise<void>
   // Unreadable or ambiguous tracked state must refuse before the prompt and before any scheduler or file change, and
   // so must a Droid settings file the activation teardown writes to even when state records no key in it.
   // Spec 0009 §1: entries behind a Codex link stay where they are and leave state without being read.
+  const loaded = await loadSyncState(projectRoot)
+  const codexRun = await prepareCodexRun(isGlobalMode(), codexEnabledIn(config))
   const {state: syncState, linked} = splitLinkedEntries(
-    await loadSyncState(projectRoot),
-    (await prepareCodexRun(projectRoot, isGlobalMode(), codexEnabledIn(config))).links.map(({path}) => path),
+    loaded,
+    (await findCodexLinks(projectRoot, codexRun, isGlobalMode(), Object.keys(loaded.files))).map(({path}) => path),
   )
   const preview = isGlobalMode() ? await planUninstallActivation(projectRoot, config) : undefined
   await planOwnedKeyRemoval(projectRoot, syncState, preview?.keep)

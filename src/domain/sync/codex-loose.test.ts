@@ -177,9 +177,17 @@ describe('0009-AC-5 movedCodexHome', () => {
     })
   })
 
-  it('is null without a source or with nothing tracked under the earlier home', () => {
+  it('skips a block.rules entry in the current home for one in an earlier home', () => {
+    expect(movedCodexHome(tracked('new/AGENTS.md', 'old/AGENTS.md', 'old/agents/a.toml'), isNew)).toEqual({
+      folder: 'old',
+      count: 2,
+    })
+  })
+
+  it('names a known earlier home with nothing tracked under it, and is null without a source', () => {
+    expect(movedCodexHome(tracked('.agents/skills/x/SKILL.md'), isNew, 'old')).toEqual({folder: 'old', count: 0})
     expect(movedCodexHome(tracked('old/agents/a.toml'), isNew)).toBeNull()
-    expect(movedCodexHome(tracked('.agents/skills/x/SKILL.md'), isNew, 'old')).toBeNull()
+    expect(movedCodexHome(tracked('new/AGENTS.md', 'old/agents/a.toml'), isNew)).toBeNull()
   })
 
   it('words the line and the unusable-home line as spec 0009 §1 does', () => {

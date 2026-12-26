@@ -26,7 +26,7 @@ import {PLUGIN_CACHE_DIRS, PLUGIN_LOCK_PATHS, readCachedOutput, readPluginLock} 
 import {getSchedulerBackend} from '@infrastructure/scheduler'
 import {loadSourceFiles} from '@infrastructure/source'
 
-import {codexEnabledIn, notCheckedLines, prepareCodexRun} from '../shared/codex-run'
+import {codexEnabledIn, findCodexLinks, notCheckedLines, prepareCodexRun} from '../shared/codex-run'
 import {PLUGIN_STATUS_MESSAGES as PS} from '../shared/messages'
 import {defaultedOutOfScopeHarnesses, readPluginStatus} from '../shared/plugin-status'
 import {PLUGIN_SOURCE_NAME} from '../sync/plugins'
@@ -53,8 +53,10 @@ export const runStatus: StatusCommandAction = async () => {
     await showPlugins(projectRoot, syncState, config)
     return
   }
-  const codex = await prepareCodexRun(projectRoot, isGlobalMode(), codexEnabledIn(config))
-  const links = codex.links.map(({path}) => path)
+  const codex = await prepareCodexRun(isGlobalMode(), codexEnabledIn(config))
+  const links = (await findCodexLinks(projectRoot, codex, isGlobalMode(), Object.keys(syncState.files))).map(
+    ({path}) => path,
+  )
   const {state: checked, linked} = splitLinkedEntries(syncState, links)
   const diskContents = await readDiskContents(projectRoot, checked)
 
